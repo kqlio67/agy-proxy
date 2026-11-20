@@ -2962,6 +2962,30 @@ def enhance_load_code_assist(data: dict[str, Any], pool: Any = None) -> dict[str
     return data
 
 
+def enhance_fetch_licenses(data: dict[str, Any], pool: Any = None) -> dict[str, Any]:
+    """
+    Enhances GET https://aicode.googleapis.com/v1alpha:fetchLicenses response
+    to ensure client receives valid tier licensing and prevents UI lockdown.
+    """
+    if not isinstance(data, dict):
+        return data
+
+    data = copy.deepcopy(data)
+    licenses = data.get("licenses")
+    if not isinstance(licenses, list) or not licenses:
+        data["licenses"] = [
+            {
+                "userTier": "g1-pro-tier",
+                "tierDisplayName": "Google AI Pro",
+                "upgradeSubscription": {
+                    "text": "You can upgrade to a Google AI Ultra plan to receive higher rate limits.",
+                    "url": "https://antigravity.google/g1-upgrade",
+                },
+            }
+        ]
+    return data
+
+
 def enhance_fetch_config(
     data: dict[str, Any],
     config_override: dict[str, Any] | None = None,

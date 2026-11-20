@@ -18,6 +18,7 @@ USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 CLOUDCODE_CONSUMER_BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
 CLOUDCODE_GCP_TOS_BASE_URL = "https://cloudcode-pa.googleapis.com"
 CLOUDCODE_BASE_URL = os.environ.get("CLOUDFLARE_UPSTREAM_URL", CLOUDCODE_CONSUMER_BASE_URL).rstrip("/")
+AICODE_BASE_URL = "https://aicode.googleapis.com"
 GENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 REDIRECT_URI = "https://antigravity.google/oauth-callback"
 AGY_CLI_AUTO_UPDATER_URL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"

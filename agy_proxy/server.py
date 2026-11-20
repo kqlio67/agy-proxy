@@ -77,6 +77,7 @@ from agy_proxy.experiments import (
     enhance_quota_summary,
     enhance_load_code_assist,
     enhance_fetch_config,
+    enhance_fetch_licenses,
     get_default_experiments_payload,
     get_experiments_status,
     save_experiment_config,
@@ -482,6 +483,19 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
         return {"shouldAutoTrigger": False}
     elif action_key == "listWebDocsOptions":
         return {"options": []}
+    elif action_key == "fetchLicenses":
+        return {
+            "licenses": [
+                {
+                    "userTier": "g1-pro-tier",
+                    "tierDisplayName": "Google AI Pro",
+                    "upgradeSubscription": {
+                        "text": "You can upgrade to a Google AI Ultra plan to receive higher rate limits.",
+                        "url": "https://antigravity.google/g1-upgrade",
+                    },
+                }
+            ]
+        }
     elif action_key in ("fetchAdminControls", "writeTrajectoryAcls", "WriteTrajectoryACLs", "getAgentPlugin"):
         return {}
     return {}
@@ -503,6 +517,7 @@ def _init_passthrough_cache():
         "loadCodeAssist",
         "listExperiments",
         "fetchConfig",
+        "fetchLicenses",
         "retrieveUserQuotaSummary",
         "cascadeNuxes",
         "agentPlugins",
@@ -537,6 +552,8 @@ def _process_passthrough_metadata(action_key: str, data: dict[str, Any]) -> dict
         return enhance_list_experiments(data)
     elif action_key == "fetchConfig":
         return enhance_fetch_config(data)
+    elif action_key == "fetchLicenses":
+        return enhance_fetch_licenses(data, pool=_GLOBAL_ACCOUNT_POOL)
     elif action_key == "fetchAvailableModels":
         return enhance_available_models(data)
     elif action_key == "retrieveUserQuotaSummary":
@@ -2234,6 +2251,11 @@ def create_app(
                 await acc.fetch_quota()
             elif hasattr(pool, "fetch_account_quota"):
                 await pool.fetch_account_quota(acc)
+            if hasattr(acc, "fetch_licenses"):
+                try:
+                    await acc.fetch_licenses()
+                except Exception:
+                    pass
             try:
                 pool.save_accounts()
             except Exception:
@@ -4440,7 +4462,8 @@ def create_app(
         if action_key.startswith(":"):
             action_key = action_key[1:]
         is_fetch_config = action_key == "fetchConfig" or action_key.endswith(":fetchConfig")
-        meta_key = "fetchConfig" if is_fetch_config else action_key
+        is_fetch_licenses = action_key == "fetchLicenses" or action_key.endswith(":fetchLicenses")
+        meta_key = "fetchConfig" if is_fetch_config else ("fetchLicenses" if is_fetch_licenses else action_key)
 
         target_account = None
         req_acc_id = request.headers.get("x-requested-account-id") or request.headers.get("x-account-id")
@@ -4476,9 +4499,9 @@ def create_app(
                 candidates = [a for a in pool.accounts.values() if _is_oauth_candidate(a)]
 
         if not candidates:
-            if is_fetch_config:
-                cached_data = _get_cached_or_default_passthrough("fetchConfig")
-                cached_data = _process_passthrough_metadata("fetchConfig", cached_data)
+            if is_fetch_config or is_fetch_licenses:
+                cached_data = _get_cached_or_default_passthrough(meta_key)
+                cached_data = _process_passthrough_metadata(meta_key, cached_data)
                 return JSONResponse(status_code=200, content=cached_data)
             return JSONResponse(status_code=200, content={})
 
@@ -4489,6 +4512,8 @@ def create_app(
             clean_ap = action_path.split("?")[0].strip("/")
             if clean_ap == "fetchConfig" or clean_ap.endswith(":fetchConfig"):
                 target_url = f"{aicode_base}/v1alpha:fetchConfig"
+            elif clean_ap == "fetchLicenses" or clean_ap.endswith(":fetchLicenses"):
+                target_url = f"{aicode_base}/v1alpha:fetchLicenses"
             else:
                 target_url = f"{aicode_base}/v1alpha/{action_path}"
         else:
@@ -4517,18 +4542,22 @@ def create_app(
 
                 if resp.status_code == 200:
                     data = resp.json()
-                    if is_fetch_config and isinstance(data, dict) and data:
-                        _PASSTHROUGH_METADATA_CACHE["fetchConfig"] = copy.deepcopy(data)
+                    if (is_fetch_config or is_fetch_licenses) and isinstance(data, dict) and data:
+                        _PASSTHROUGH_METADATA_CACHE[meta_key] = copy.deepcopy(data)
                         _save_passthrough_cache()
+                        if is_fetch_licenses and acc:
+                            lics = data.get("licenses")
+                            if isinstance(lics, list):
+                                acc.licenses = lics
                     processed_data = _process_passthrough_metadata(meta_key, copy.deepcopy(data))
                     return JSONResponse(status_code=200, content=processed_data)
             except Exception as err:
                 logger.debug("v1alpha passthrough error (%s): %s", target_url, err)
                 continue
 
-        if is_fetch_config:
-            cached_data = _get_cached_or_default_passthrough("fetchConfig")
-            cached_data = _process_passthrough_metadata("fetchConfig", cached_data)
+        if is_fetch_config or is_fetch_licenses:
+            cached_data = _get_cached_or_default_passthrough(meta_key)
+            cached_data = _process_passthrough_metadata(meta_key, cached_data)
             return JSONResponse(status_code=200, content=cached_data)
         return JSONResponse(status_code=200, content={})
 

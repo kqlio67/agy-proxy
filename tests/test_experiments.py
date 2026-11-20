@@ -762,6 +762,13 @@ def test_v2_28_2_flags_fetch_config_and_nuxes():
         for e in body.get("availableExperiences", [])
     )
 
+    lic_resp = client.get("/v1alpha:fetchLicenses")
+    assert lic_resp.status_code == 200
+    lic_body = lic_resp.json()
+    assert "licenses" in lic_body
+    assert isinstance(lic_body["licenses"], list)
+    assert lic_body["licenses"][0]["userTier"] == "g1-pro-tier"
+
     nuxes_path = Path(__file__).resolve().parent.parent / "agy_proxy" / "default_nuxes.json"
     nuxes_data = json.loads(nuxes_path.read_text(encoding="utf-8"))
     uids = {n.get("uid") for n in nuxes_data.get("cascadeNuxes", [])}

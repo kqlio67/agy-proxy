@@ -49,6 +49,7 @@ class BaseAccountSession:
         self.unsupported_models: set[str] = set(kwargs.get("unsupported_models") or [])
         self.is_gcp_tos: bool = bool(kwargs.get("is_gcp_tos", False))
         self.available_credits: list[dict[str, Any]] = list(kwargs.get("available_credits") or [])
+        self.licenses: list[dict[str, Any]] = list(kwargs.get("licenses") or [])
         self._lock = asyncio.Lock()
         self._http_client: httpx.AsyncClient | None = None
 
@@ -285,6 +286,11 @@ class BaseAccountSession:
             return "api-key"
         if self.auth_method == "gemini_web":
             return "gemini-web"
+        licenses = getattr(self, "licenses", None) or []
+        if isinstance(licenses, list) and licenses and isinstance(licenses[0], dict):
+            lic_tier = licenses[0].get("userTier")
+            if lic_tier:
+                return str(lic_tier).strip()
         tier_info = getattr(self, "tier_info", {}) or {}
         return tier_info.get("id") or "free-tier"
 
@@ -295,6 +301,11 @@ class BaseAccountSession:
             return "AI Studio PayG"
         if self.auth_method == "gemini_web":
             return "Gemini Web Pro"
+        licenses = getattr(self, "licenses", None) or []
+        if isinstance(licenses, list) and licenses and isinstance(licenses[0], dict):
+            lic_display = licenses[0].get("tierDisplayName")
+            if lic_display:
+                return str(lic_display).strip()
         if tid == "g1-ultra-tier":
             return "Google AI Ultra"
         if tid == "g1-pro-tier":
@@ -302,6 +313,17 @@ class BaseAccountSession:
         if tid == "standard-tier" or getattr(self, "is_gcp_tos", False):
             return "GCP Enterprise"
         return "Free Tier"
+
+    @property
+    def upgrade_subscription(self) -> dict[str, Any] | None:
+        licenses = getattr(self, "licenses", None) or []
+        if isinstance(licenses, list) and licenses and isinstance(licenses[0], dict):
+            sub = licenses[0].get("upgradeSubscription")
+            if isinstance(sub, dict):
+                return sub
+        tier_info = getattr(self, "tier_info", {}) or {}
+        sub = tier_info.get("upgradeSubscription")
+        return sub if isinstance(sub, dict) else None
 
     @property
     def ai_credits(self) -> dict[str, Any]:
@@ -362,6 +384,8 @@ class BaseAccountSession:
             "is_gcp_tos": bool(getattr(self, "is_gcp_tos", False)),
             "tier_id": self.tier_id,
             "tier_badge": self.tier_badge,
+            "licenses": list(getattr(self, "licenses", None) or []),
+            "upgrade_subscription": self.upgrade_subscription,
             "has_g1_credits": self.has_g1_credits,
             "available_credits": list(getattr(self, "available_credits", None) or []),
             "ai_credits": self.ai_credits,

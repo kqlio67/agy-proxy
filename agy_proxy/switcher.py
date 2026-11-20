@@ -419,6 +419,9 @@ def format_agy_quota_display(account: AccountSession) -> str:
     """
     email_label = getattr(account, "email", None) or getattr(account, "account_id", "Unknown")
     lines = ["└ Models & Quota", "", f"Account: {email_label}"]
+    tier_badge = getattr(account, "tier_badge", None)
+    if tier_badge:
+        lines.append(f"Plan: {tier_badge}")
 
     qs = getattr(account, "quota_summary", None) or {}
     groups = qs.get("groups", [])

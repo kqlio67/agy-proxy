@@ -550,6 +550,7 @@ class AccountPool:
                         id_token=item.get("id_token"),
                         proxy_url=proxy_val,
                         tier_info=item.get("tier_info"),
+                        licenses=item.get("licenses"),
                     )
 
                     _restore_stats(acc, item)
@@ -1017,6 +1018,8 @@ class AccountPool:
                     await a.get_valid_token()
                     await a.fetch_user_info()
                     await a.initialize_project()
+                    if hasattr(a, "fetch_licenses"):
+                        await a.fetch_licenses()
                     await a.fetch_cloudcode_user_info()
                     await a.fetch_quota()
                     await a.fetch_models()

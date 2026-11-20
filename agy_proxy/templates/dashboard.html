@@ -6238,13 +6238,25 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       }
 
       // Tier / Subscription Badge
-      const tid = acc.tier_id || (acc.tier_info ? acc.tier_info.id : (isApiKey ? 'api-key' : (isWeb ? 'gemini-web' : 'free-tier')));
+      const hasArgon = Boolean(qDetails && qDetails.argon && qDetails.argon.has_dedicated_bucket);
+      const tierDisplay = (acc.licenses && acc.licenses[0] && acc.licenses[0].tierDisplayName) || acc.tier_badge || acc.tier_name || '';
+      let tid = acc.tier_id || (acc.tier_info ? acc.tier_info.id : (isApiKey ? 'api-key' : (isWeb ? 'gemini-web' : 'free-tier')));
+      if (tid === 'free-tier' && !isApiKey && !isWeb) {
+        if (tierDisplay.toLowerCase().includes('ultra')) tid = 'g1-ultra-tier';
+        else if (tierDisplay.toLowerCase().includes('pro') || hasArgon) tid = 'g1-pro-tier';
+        else if (tierDisplay.toLowerCase().includes('enterprise') || acc.is_gcp_tos) tid = 'standard-tier';
+      }
+
+      let authBadgeHtml = '';
       let tierBadgeHtml = '';
       if (tid === 'g1-ultra-tier') {
+        authBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-semibold border border-indigo-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Google OAuth 2.0 Account"><i class="fa-solid fa-shield-halved text-indigo-400 text-[9px]"></i><span>OAuth</span></span>';
         tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-fuchsia-500/20 text-fuchsia-300 font-semibold border border-fuchsia-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Google AI Ultra Plan"><i class="fa-solid fa-gem text-fuchsia-400 text-[9px]"></i><span>AI Ultra</span></span>';
       } else if (tid === 'g1-pro-tier') {
+        authBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-semibold border border-indigo-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Google OAuth 2.0 Account"><i class="fa-solid fa-shield-halved text-indigo-400 text-[9px]"></i><span>OAuth</span></span>';
         tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-semibold border border-cyan-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Google AI Pro Plan"><i class="fa-solid fa-crown text-cyan-400 text-[9px]"></i><span>AI Pro</span></span>';
       } else if (tid === 'standard-tier') {
+        authBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-semibold border border-indigo-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Google OAuth 2.0 Account"><i class="fa-solid fa-shield-halved text-indigo-400 text-[9px]"></i><span>OAuth</span></span>';
         tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-semibold border border-blue-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="GCP Enterprise Assistant"><i class="fa-solid fa-building text-blue-400 text-[9px]"></i><span>Enterprise</span></span>';
       } else if (isApiKey) {
         tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-semibold border border-amber-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Google AI Studio PayG API Key"><i class="fa-solid fa-key text-amber-400 text-[9px]"></i><span>AI Studio</span></span>';
@@ -6256,6 +6268,12 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         }
       } else {
         tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-semibold border border-indigo-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Google OAuth 2.0 Account"><i class="fa-solid fa-shield-halved text-indigo-400 text-[9px]"></i><span>OAuth</span></span>';
+      }
+
+      const upgradeSub = acc.upgrade_subscription || (acc.licenses && acc.licenses[0] && acc.licenses[0].upgradeSubscription) || null;
+      let upgradeLinkHtml = '';
+      if (upgradeSub && upgradeSub.url) {
+        upgradeLinkHtml = `<a href="${esc(upgradeSub.url)}" target="_blank" rel="noopener noreferrer" class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 hover:text-purple-200 font-semibold border border-purple-500/30 flex items-center gap-1 shrink-0 shadow-sm transition" title="${esc(upgradeSub.text || 'Upgrade plan')}"><i class="fa-solid fa-arrow-up-right-from-square text-[8px]"></i><span>Upgrade</span></a>`;
       }
 
       const gcpTosBadgeHtml = (Boolean(acc.is_gcp_tos) && !isApiKey && !isWeb)
@@ -6292,7 +6310,9 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                   ${acc.is_primary 
                     ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-semibold border border-amber-500/30 flex items-center space-x-1 shrink-0 shadow-sm"><i class="fa-solid fa-star text-amber-400 text-[8px]"></i><span>Primary</span></span>' 
                     : `<button onclick="setPrimaryAccount('${safeAccIdJs}')" class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full glass-pill text-slate-300 hover:text-white transition flex items-center space-x-1 shrink-0" title="Set as primary active account"><i class="fa-regular fa-star text-[8px]"></i><span>Set Primary</span></button>`}
+                  ${authBadgeHtml}
                   ${tierBadgeHtml}
+                  ${upgradeLinkHtml}
                   ${gcpTosBadgeHtml}
                   ${aiCreditsBadgeHtml}
                   ${agyActiveCardBadge}
@@ -6413,14 +6433,19 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         agyActiveTableBadge = `<span class="text-[9px] px-2 py-0.5 rounded-full ${badgeColor} font-semibold border inline-flex items-center space-x-1" title="Active session in ${agyActiveBadges.join(' and ')}"><span class="w-1.5 h-1.5 rounded-full ${dotColor} animate-pulse mr-1"></span>${badgeText}</span>`;
       }
 
-      // Tier / Subscription Badge
-      const tid = acc.tier_id || (acc.tier_info ? acc.tier_info.id : (isApiKey ? 'api-key' : (isWeb ? 'gemini-web' : 'free-tier')));
+      // Subscription Plan Badge (Google AI Pro, Ultra, Enterprise, Free Starter)
+      const rowTid = acc.tier_id || (acc.tier_info ? acc.tier_info.id : (isApiKey ? 'api-key' : (isWeb ? 'gemini-web' : 'free-tier')));
+      const rowTierDisplay = (acc.licenses && acc.licenses[0] && acc.licenses[0].tierDisplayName) || acc.tier_badge || acc.tier_name || '';
+      const rowIsUltra = rowTid === 'g1-ultra-tier' || rowTierDisplay.toLowerCase().includes('ultra');
+      const rowIsPro = rowTid === 'g1-pro-tier' || rowTierDisplay.toLowerCase().includes('pro') || (Boolean(qDetails.argon && qDetails.argon.has_dedicated_bucket) && !isApiKey && !isWeb);
+      const rowIsEnterprise = rowTid === 'standard-tier' || rowTierDisplay.toLowerCase().includes('enterprise');
+
       let tierBadgeHtml = '';
-      if (tid === 'g1-ultra-tier') {
+      if (rowIsUltra) {
         tierBadgeHtml = '<span class="text-[9px] px-2 py-0.5 rounded-full bg-fuchsia-500/20 text-fuchsia-300 font-semibold border border-fuchsia-500/30 inline-flex items-center gap-1 shadow-sm" title="Google AI Ultra Plan"><i class="fa-solid fa-gem text-fuchsia-400 text-[8px]"></i><span>AI Ultra</span></span>';
-      } else if (tid === 'g1-pro-tier') {
+      } else if (rowIsPro) {
         tierBadgeHtml = '<span class="text-[9px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-semibold border border-cyan-500/30 inline-flex items-center gap-1 shadow-sm" title="Google AI Pro Plan"><i class="fa-solid fa-crown text-cyan-400 text-[8px]"></i><span>AI Pro</span></span>';
-      } else if (tid === 'standard-tier') {
+      } else if (rowIsEnterprise) {
         tierBadgeHtml = '<span class="text-[9px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-semibold border border-blue-500/30 inline-flex items-center gap-1 shadow-sm" title="GCP Enterprise Assistant"><i class="fa-solid fa-building text-blue-400 text-[8px]"></i><span>Enterprise</span></span>';
       } else if (isApiKey) {
         tierBadgeHtml = '<span class="text-[9px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-semibold border border-amber-500/30 inline-flex items-center gap-1 shadow-sm" title="Google AI Studio PayG API Key"><i class="fa-solid fa-key text-amber-400 text-[8px]"></i><span>AI Studio</span></span>';

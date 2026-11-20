@@ -3155,6 +3155,52 @@ class TestGcpTosAndAiCredits(unittest.TestCase):
 
         asyncio.run(run_test())
 
+    def test_fetch_licenses_and_tier_properties(self):
+        async def run_test():
+            acc = AntigravityOAuthSession(
+                account_id="acc_licenses_1",
+                email="lic_user@gmail.com",
+                refresh_token="rf_lic",
+                access_token="ya29.valid_lic",
+                expiry_timestamp=time.time() + 3600,
+            )
+
+            mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.json = MagicMock(return_value={
+                "licenses": [
+                    {
+                        "userTier": "g1-pro-tier",
+                        "tierDisplayName": "Google AI Pro",
+                        "upgradeSubscription": {
+                            "text": "You can upgrade to a Google AI Ultra plan to receive higher rate limits.",
+                            "url": "https://antigravity.google/g1-upgrade",
+                        },
+                    }
+                ]
+            })
+
+            mock_client = MagicMock()
+            mock_client.get = AsyncMock(return_value=mock_resp)
+
+            with patch.object(acc, "get_http_client", return_value=mock_client):
+                lics = await acc.fetch_licenses()
+
+            self.assertEqual(len(lics), 1)
+            self.assertEqual(acc.tier_id, "g1-pro-tier")
+            self.assertEqual(acc.tier_badge, "Google AI Pro")
+            self.assertIsNotNone(acc.upgrade_subscription)
+            self.assertEqual(acc.upgrade_subscription["url"], "https://antigravity.google/g1-upgrade")
+
+            # Check to_dict serialization
+            d = acc.to_dict()
+            self.assertEqual(d["tier_id"], "g1-pro-tier")
+            self.assertEqual(d["tier_badge"], "Google AI Pro")
+            self.assertEqual(len(d["licenses"]), 1)
+            self.assertEqual(d["upgrade_subscription"]["url"], "https://antigravity.google/g1-upgrade")
+
+        asyncio.run(run_test())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ from typing import Any
 
 from agy_proxy.auth.base import AccountSession
 from agy_proxy.auth.constants import (
+    AICODE_BASE_URL,
     CLOUDCODE_BASE_URL,
     DEFAULT_CLIENT_ID,
     DEFAULT_CLIENT_SECRET,
@@ -82,6 +83,7 @@ class AntigravityOAuthSession(AccountSession):
         self.client_secret = client_secret
         self.id_token = kwargs.get("id_token")
         self.tier_info: dict[str, Any] = kwargs.get("tier_info") or {}
+        self.licenses: list[dict[str, Any]] = list(kwargs.get("licenses") or [])
         if not self.available_credits and isinstance(self.tier_info.get("paidTier"), dict):
             paid_credits = self.tier_info["paidTier"].get("availableCredits")
             if isinstance(paid_credits, list):
@@ -251,6 +253,11 @@ class AntigravityOAuthSession(AccountSession):
                 logger.info("[%s] Discovered project: %s (Tier: %s / %s)", self.email, self.project_id, self.tier_id, self.tier_badge)
                 # Automatically ensure account is onboarded to grant backend serviceUsage permissions
                 await self.onboard_user(tier_id=self.tier_info.get("id", "free-tier"))
+                # Also discover active subscription licenses and tier from v1alpha:fetchLicenses
+                try:
+                    await self.fetch_licenses()
+                except Exception:
+                    pass
             else:
                 logger.warning("[%s] loadCodeAssist returned %d", self.email, resp.status_code)
                 if not self.project_id:
@@ -324,6 +331,39 @@ class AntigravityOAuthSession(AccountSession):
         except Exception as e:
             logger.debug("[%s] fetchAdminControls error: %s", self.email, e)
         return {}
+
+    async def fetch_licenses(self) -> list[dict[str, Any]]:
+        """Fetches user subscription licenses and tier details from aicode.googleapis.com."""
+        headers = await self.get_auth_headers()
+        client = await self.get_http_client()
+        url = f"{AICODE_BASE_URL}/v1alpha:fetchLicenses"
+        try:
+            resp = await client.get(url, headers=headers, timeout=10.0)
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict):
+                    licenses = data.get("licenses", [])
+                    if isinstance(licenses, list):
+                        self.licenses = licenses
+                        if licenses and isinstance(licenses[0], dict):
+                            lic = licenses[0]
+                            tier_id = lic.get("userTier")
+                            tier_name = lic.get("tierDisplayName")
+                            if not hasattr(self, "tier_info") or not isinstance(self.tier_info, dict):
+                                self.tier_info = {}
+                            if tier_id:
+                                self.tier_info["id"] = tier_id
+                            if tier_name:
+                                self.tier_info["name"] = tier_name
+                            upgrade_sub = lic.get("upgradeSubscription")
+                            if upgrade_sub and isinstance(upgrade_sub, dict):
+                                self.tier_info["upgradeSubscription"] = upgrade_sub
+                        return self.licenses
+            else:
+                logger.debug("[%s] fetchLicenses returned status %d", self.email, resp.status_code)
+        except Exception as e:
+            logger.debug("[%s] fetchLicenses error: %s", self.email, e)
+        return getattr(self, "licenses", [])
 
     async def fetch_quota(self) -> dict[str, Any]:
         """Fetches live quota summary and bucket remaining fractions."""
@@ -764,6 +804,10 @@ class AntigravityOAuthSession(AccountSession):
                     await self.fetch_cloudcode_user_info()
                 except Exception:
                     pass
+                try:
+                    await self.fetch_licenses()
+                except Exception:
+                    pass
             try:
                 result["quota_summary"] = await self.fetch_quota() or {}
                 if getattr(self, "disabled_reason", None) or (isinstance(result["quota_summary"], dict) and result["quota_summary"].get("error") == "TOS_VIOLATION"):
@@ -794,6 +838,8 @@ class AntigravityOAuthSession(AccountSession):
         d = super().to_dict()
         d["tier_id"] = self.tier_id
         d["tier_badge"] = self.tier_badge
+        d["licenses"] = list(getattr(self, "licenses", None) or [])
+        d["upgrade_subscription"] = self.upgrade_subscription
         d["has_g1_credits"] = self.has_g1_credits
         d["is_gcp_tos"] = bool(getattr(self, "is_gcp_tos", False))
         d["available_credits"] = list(getattr(self, "available_credits", None) or [])
