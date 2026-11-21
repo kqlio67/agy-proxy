@@ -3201,6 +3201,38 @@ class TestGcpTosAndAiCredits(unittest.TestCase):
 
         asyncio.run(run_test())
 
+    def test_reload_preserves_licenses_and_refresh_all_fetches_licenses(self):
+        async def run_test():
+            pool = AccountPool(accounts_file=self.accounts_file)
+            acc = AntigravityOAuthSession(
+                account_id="acc_reload_lic",
+                email="pro_reload@gmail.com",
+                refresh_token="rf_reload",
+                access_token="ya29.valid_reload",
+                expiry_timestamp=time.time() + 3600,
+            )
+            acc.licenses = [{"userTier": "g1-pro-tier", "tierDisplayName": "Google AI Pro"}]
+            acc.tier_info = {"id": "g1-pro-tier", "name": "Google AI Pro"}
+            pool.accounts[acc.account_id] = acc
+            pool.save_accounts()
+
+            # Simulate external modification reload: licenses and tier_info must survive
+            pool.load_accounts()
+            reloaded = pool.accounts["acc_reload_lic"]
+            self.assertEqual(reloaded.tier_id, "g1-pro-tier")
+            self.assertEqual(reloaded.tier_badge, "Google AI Pro")
+            self.assertEqual(len(reloaded.licenses), 1)
+
+            # Verify refresh_all_quotas also calls fetch_licenses
+            reloaded.fetch_quota = AsyncMock(return_value={})
+            reloaded.fetch_licenses = AsyncMock(return_value=[])
+            pool.last_quota_refresh_time = 0.0
+            await pool.refresh_all_quotas(min_interval=0.0)
+            reloaded.fetch_quota.assert_awaited_once()
+            reloaded.fetch_licenses.assert_awaited_once()
+
+        asyncio.run(run_test())
+
 
 if __name__ == "__main__":
     unittest.main()

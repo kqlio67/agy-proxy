@@ -327,6 +327,11 @@ class AccountPool:
                 "last_used_model": getattr(a, "last_used_model", None),
                 "last_client_type": getattr(a, "last_client_type", None),
                 "quota_summary": getattr(a, "quota_summary", None),
+                "licenses": getattr(a, "licenses", None),
+                "tier_info": getattr(a, "tier_info", None),
+                "available_models": getattr(a, "available_models", None),
+                "available_credits": getattr(a, "available_credits", None),
+                "supports_claude_5_5": getattr(a, "supports_claude_5_5", None),
                 "region_code": getattr(a, "region_code", None),
                 "enabled": getattr(a, "enabled", True),
                 "auth_method": getattr(a, "auth_method", "consumer"),
@@ -493,6 +498,15 @@ class AccountPool:
             quota = prev.get("quota_summary") or item.get("quota_summary")
             if quota and not getattr(acc, "quota_summary", None):
                 acc.quota_summary = quota
+            licenses = prev.get("licenses") or item.get("licenses")
+            if licenses and not getattr(acc, "licenses", None):
+                acc.licenses = list(licenses)
+            tier_info = prev.get("tier_info") or item.get("tier_info")
+            if tier_info and not getattr(acc, "tier_info", None):
+                acc.tier_info = dict(tier_info)
+            credits = prev.get("available_credits") or item.get("available_credits")
+            if credits and not getattr(acc, "available_credits", None):
+                acc.available_credits = list(credits)
             models = prev.get("available_models") or item.get("available_models")
             if models and not getattr(acc, "available_models", None):
                 if isinstance(models, list):
@@ -1088,6 +1102,8 @@ class AccountPool:
         for acc in list(self.accounts.values()):
             if acc.enabled and acc.auth_method == "consumer":
                 tasks.append(acc.fetch_quota())
+                if hasattr(acc, "fetch_licenses"):
+                    tasks.append(acc.fetch_licenses())
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         return True
@@ -1627,6 +1643,8 @@ class AccountPool:
                         await acc.refresh_access_token()
                         await acc.fetch_user_info()
                         await acc.initialize_project()
+                        if hasattr(acc, "fetch_licenses"):
+                            await acc.fetch_licenses()
                         await acc.fetch_cloudcode_user_info()
                         await acc.fetch_quota()
                         await acc.fetch_models()
@@ -1659,6 +1677,10 @@ class AccountPool:
                             matched_acc.project_id = acc.project_id
                         if acc.region_code:
                             matched_acc.region_code = acc.region_code
+                        if getattr(acc, "tier_info", None):
+                            matched_acc.tier_info = acc.tier_info
+                        if getattr(acc, "licenses", None):
+                            matched_acc.licenses = acc.licenses
                         self.save_accounts()
                         return matched_acc
 
@@ -1688,6 +1710,8 @@ class AccountPool:
                 await acc.refresh_access_token()
                 await acc.fetch_user_info()
                 await acc.initialize_project()
+                if hasattr(acc, "fetch_licenses"):
+                    await acc.fetch_licenses()
                 await acc.fetch_quota()
                 await acc.fetch_models()
             except Exception as meta_err:
@@ -1707,6 +1731,10 @@ class AccountPool:
                 matched_acc.is_gcp_tos = acc.is_gcp_tos
                 if acc.available_credits:
                     matched_acc.available_credits = acc.available_credits
+                if getattr(acc, "tier_info", None):
+                    matched_acc.tier_info = acc.tier_info
+                if getattr(acc, "licenses", None):
+                    matched_acc.licenses = acc.licenses
                 self.save_accounts()
                 return matched_acc
 
@@ -1819,6 +1847,8 @@ class AccountPool:
             try:
                 await acc.fetch_user_info()
                 await acc.initialize_project()
+                if hasattr(acc, "fetch_licenses"):
+                    await acc.fetch_licenses()
                 await acc.fetch_cloudcode_user_info()
                 await acc.fetch_quota()
                 await acc.fetch_models()
@@ -1852,6 +1882,8 @@ class AccountPool:
                 if acc.region_code:
                     matched_acc.region_code = acc.region_code
                 matched_acc.tier_info = acc.tier_info
+                if getattr(acc, "licenses", None):
+                    matched_acc.licenses = acc.licenses
                 matched_acc.quota_summary = acc.quota_summary
                 matched_acc.available_models = acc.available_models
                 self.save_accounts()

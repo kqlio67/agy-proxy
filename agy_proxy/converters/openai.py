@@ -64,6 +64,7 @@ def openai_to_cloudcode_payload(
                     system_parts.append({"text": cleaned})
             elif isinstance(content, list):
                 for p in content:
+                    p = to_dict(p)
                     if isinstance(p, dict) and p.get("type") == "text":
                         cleaned = clean_system_prompt_text(p.get("text", ""))
                         if cleaned:
@@ -109,6 +110,7 @@ def openai_to_cloudcode_payload(
                 parts.append({"text": content})
             elif isinstance(content, list):
                 for part in content:
+                    part = to_dict(part)
                     if not isinstance(part, dict):
                         continue
                     p_type = part.get("type")
@@ -117,7 +119,11 @@ def openai_to_cloudcode_payload(
                         if txt:
                             parts.append({"text": txt})
                     elif p_type == "image_url":
-                        img_url = part.get("image_url", {}).get("url", "")
+                        img_val = part.get("image_url", {})
+                        if isinstance(img_val, dict):
+                            img_url = img_val.get("url", "")
+                        else:
+                            img_url = getattr(img_val, "url", str(img_val))
                         mime_type, b64_data = _extract_media_from_url(img_url)
                         if b64_data:
                             parts.append({
