@@ -5506,7 +5506,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                 <span>Ping</span>
               </button>
               ${classifyProviderMethod(p) === 'web' && !idLower.includes('guest') ? `
-              <button onclick="refreshProviderCdp('${safePidJs}')" class="px-2.5 py-1 rounded-xl glass-pill hover:bg-teal-500/15 hover:text-teal-300 hover:border-teal-500/30 text-slate-300 font-medium text-[11px] flex items-center gap-1 transition shadow-sm" title="Sync session token / cookies from Helium/Chrome Browser or CDP">
+              <button onclick="refreshProviderCdp('${safePidJs}')" class="px-2.5 py-1 rounded-xl glass-pill hover:bg-teal-500/15 hover:text-teal-300 hover:border-teal-500/30 text-slate-300 font-medium text-[11px] flex items-center gap-1 transition shadow-sm" title="Sync session token / cookies from Chrome Browser or CDP">
                 <i class="fa-solid fa-rotate text-teal-400 text-[10px]"></i>
                 <span>Sync</span>
               </button>
@@ -5999,7 +5999,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                 </span>
                 ${!isEnabled
                   ? '<span class="px-2 py-0.5 rounded-full text-[10px] glass-pill text-slate-400 font-semibold font-mono">Paused</span>'
-                  : '<span class="px-2 py-0.5 rounded-full text-[10px] bg-blue-500/15 text-blue-300 font-semibold border border-blue-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span>Ready (Flash-Lite)</span>'}
+                  : '<span class="px-2 py-0.5 rounded-full text-[10px] bg-blue-500/15 text-blue-300 font-semibold border border-blue-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span>Ready</span>'}
               </div>
               <div class="grid grid-cols-2 gap-2 text-[11px] pt-1">
                 <div class="p-2 rounded-lg bg-white/[0.02] border border-white/[0.05]">
@@ -6031,7 +6031,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                 ${!isEnabled
                   ? '<span class="px-2 py-0.5 rounded-full text-[10px] glass-pill text-slate-400 font-semibold font-mono">Paused</span>'
                   : (acc.has_cookies
-                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/15 text-emerald-300 font-semibold border border-emerald-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>Ready (3.1 Pro)</span>'
+                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/15 text-emerald-300 font-semibold border border-emerald-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>Ready</span>'
                     : '<span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 text-amber-300 font-semibold border border-amber-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>No Cookies</span>')}
               </div>
               <div class="grid grid-cols-2 gap-2 text-[11px] pt-1">
@@ -8503,7 +8503,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         } else {
           let helpText = 'Check network connectivity and credentials.';
           if (authMethod === 'gemini_web') {
-            helpText = 'Ensure Chrome or Helium is running with <code class="font-mono text-teal-300">--remote-debugging-port=' + escapeHtml(acc.cdp_port || 9222) + '</code> and signed in to <a href="https://gemini.google.com" target="_blank" class="underline text-teal-400">gemini.google.com</a>, or paste fresh cookies in the Edit modal.';
+            helpText = 'Ensure Chrome is running with <code class="font-mono text-teal-300">--remote-debugging-port=' + escapeHtml(acc.cdp_port || 9222) + '</code> and signed in to <a href="https://gemini.google.com" target="_blank" class="underline text-teal-400">gemini.google.com</a>, or paste fresh cookies in the Edit modal.';
           } else if (authMethod === 'api_key') {
             helpText = 'Your AI Studio API Key may be disabled, deleted, or quota exhausted. Generate a fresh key at <a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline text-amber-400">aistudio.google.com</a>.';
           } else {

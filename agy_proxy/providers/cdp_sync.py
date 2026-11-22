@@ -300,10 +300,15 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
     if isinstance(user_token_raw, str) and user_token_raw.startswith("{"):
         try:
             tok_obj = json.loads(user_token_raw)
-            if "value" in tok_obj:
-                clean_token = tok_obj["value"]
+            clean_token = tok_obj.get("value")
         except Exception:
             pass
+
+    if not clean_token or clean_token == "null":
+        raise RuntimeError(
+            "DeepSeek userToken not found or is empty. "
+            "Please make sure you are logged into your account at https://chat.deepseek.com in Chrome browser, then retry."
+        )
 
     # Verify and get user info
     email = None
@@ -323,6 +328,12 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
                     u_data = data.get("data") or {}
                     email = u_data.get("email") or u_data.get("mobile")
                     username = u_data.get("name")
+                else:
+                    msg = data.get("msg") or "Authentication failed"
+                    logger.warning("[CDP DeepSeek] Token rejected: %s", data)
+                    raise RuntimeError(f"DeepSeek token is invalid ({msg}). Please log in again at chat.deepseek.com.")
+    except RuntimeError:
+        raise
     except Exception as e:
         logger.debug("[CDP DeepSeek] Verification endpoint failed: %s", e)
 
@@ -349,12 +360,91 @@ async def extract_claude_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str, 
             break
 
     if not session_key:
-        raise RuntimeError("Could not find sessionKey cookie for claude.ai in Chrome.")
+        raise RuntimeError("Session cookie sessionKey for claude.ai not found in browser. Please make sure you are logged into https://claude.ai in Chrome.")
 
     return {
         "ok": True,
         "token": session_key,
         "name": "Claude.ai Web Session",
+    }
+
+
+async def extract_gemini_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str, Any]:
+    """Extracts Google/Gemini session cookies and live tokens via Chrome CDP."""
+    ws_url = await get_browser_ws_url(cdp_port)
+    cookies = await get_all_cookies(ws_url)
+    cookie_dict: dict[str, str] = {}
+    cookie_keys = {
+        "__Secure-1PSID", "__Secure-1PSIDTS", "__Secure-1PSIDCC",
+        "__Secure-3PSID", "__Secure-3PSIDTS", "__Secure-3PSIDCC",
+        "SID", "HSID", "SSID", "APISID", "SAPISID",
+        "__Secure-1PAPISID", "__Secure-3PAPISID", "COMPASS", "OTZ", "AEC", "NID"
+    }
+    for c in cookies:
+        domain = c.get("domain", "")
+        name = c.get("name", "")
+        val = c.get("value", "")
+        if "google.com" in domain and name in cookie_keys and val:
+            cookie_dict[name] = val
+
+    psid = cookie_dict.get("__Secure-1PSID") or cookie_dict.get("SID")
+    if not psid:
+        raise RuntimeError(
+            "Could not find Google auth cookies (__Secure-1PSID) in browser. "
+            "Please make sure you are logged into https://gemini.google.com in Chrome."
+        )
+
+    # Check for live open gemini tab to extract AT token & user email
+    at_token = None
+    email = None
+    loop = asyncio.get_running_loop()
+    tabs_url = f"http://127.0.0.1:{cdp_port}/json"
+
+    def _fetch_tabs():
+        try:
+            with urllib.request.urlopen(tabs_url, timeout=3) as resp:
+                return json.loads(resp.read().decode())
+        except Exception:
+            return []
+
+    tabs = await loop.run_in_executor(None, _fetch_tabs)
+    gem_tab = next(
+        (t for t in tabs if "gemini.google.com" in t.get("url", "") and t.get("webSocketDebuggerUrl")),
+        None,
+    )
+    if gem_tab:
+        try:
+            tab_ws_url = gem_tab["webSocketDebuggerUrl"]
+            async with websockets.connect(tab_ws_url, ping_interval=None) as tab_ws:
+                expr = (
+                    "(() => {"
+                    "  const w = window.WIZ_global_data || {};"
+                    "  return JSON.stringify({at: w.SNlM0e || null, email: w.oPEP7c || null});"
+                    "})()"
+                )
+                msg = json.dumps({
+                    "id": 1,
+                    "method": "Runtime.evaluate",
+                    "params": {"expression": expr, "returnByValue": True},
+                })
+                await tab_ws.send(msg)
+                raw = await asyncio.wait_for(tab_ws.recv(), timeout=5.0)
+                res = json.loads(raw)
+                val_str = res.get("result", {}).get("result", {}).get("value")
+                if val_str:
+                    val = json.loads(val_str)
+                    at_token = val.get("at")
+                    email = val.get("email")
+        except Exception as e:
+            logger.debug("[CDP Gemini] Failed reading live AT token from tab: %s", e)
+
+    return {
+        "ok": True,
+        "token": psid,
+        "email": email,
+        "at_token": at_token,
+        "cookies": cookie_dict,
+        "name": f"Gemini Web ({email})" if email else "Gemini Web (CDP)",
     }
 
 
@@ -379,6 +469,8 @@ async def sync_provider_via_cdp(
             result = await extract_deepseek_via_cdp(cdp_port)
         elif "claude" in pid or "anthropic_web" in pid:
             result = await extract_claude_via_cdp(cdp_port)
+        elif "gemini" in pid:
+            result = await extract_gemini_via_cdp(cdp_port)
         else:
             raise ValueError(f"CDP session extraction not supported for provider '{provider_id}'.")
     except Exception as err:

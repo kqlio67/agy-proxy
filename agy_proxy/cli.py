@@ -860,51 +860,136 @@ def handle_run_claude(
 
     proxy_url = (url or os.environ.get("ANTHROPIC_BASE_URL") or f"http://127.0.0.1:{port}").rstrip("/")
 
-    # Normalize model prefix if simple name provided
+    # Normalize model selection (dynamic models from proxy will override default below)
+    is_default_model_arg = model in ("anthropic.gemini-3.8-flash-high", "gemini-3.8-flash-high")
     if direct:
-        target_model = model if model != "anthropic.gemini-3.8-flash-high" else "claude-sonnet-4-6"
+        target_model = "claude-sonnet-4-6" if is_default_model_arg else model
     else:
         target_model = model
-        if not target_model.startswith("anthropic.") and not target_model.startswith("claude-"):
-            target_model = f"anthropic.{target_model}"
 
-    # Build available models for Claude Code model picker
-    available_models = [
-        "anthropic.gemini-3.8-flash-high",
-        "anthropic.gemini-3.8-flash",
-        "anthropic.gemini-3.8-pro",
-        "anthropic.gemini-2.5-flash",
-        "anthropic.gemini-2.5-pro",
-        "claude-sonnet-4-6",
-        "claude-opus-4-6-thinking",
-    ]
+    from agy_proxy.claude_helper import (
+        _compute_auto_compact_window,
+        _infer_behaves_as,
+        build_dynamic_claude_models_bundle,
+    )
+
+    available_models: list[str] = []
+    model_picker: dict | None = None
+    model_settings: dict[str, dict] = {}
+    model_contexts: dict[str, int] = {}
+    server_default_model: str | None = None
+
     if not direct:
+        # 1. Primary: dynamically fetch full curated settings from proxy (/api/claude_code/settings)
         try:
             req = urllib.request.Request(f"{proxy_url}/api/claude_code/settings", headers={"User-Agent": "agy-proxy-cli"})
-            with urllib.request.urlopen(req, timeout=1.0) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                if isinstance(data, dict) and "availableModels" in data and data["availableModels"]:
-                    available_models = data["availableModels"]
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                raw_data = json.loads(resp.read().decode("utf-8"))
+                payload = raw_data.get("settings", raw_data) if isinstance(raw_data, dict) else {}
+                if isinstance(payload, dict):
+                    if payload.get("availableModels"):
+                        available_models = list(payload["availableModels"])
+                    if payload.get("modelPicker") and payload["modelPicker"].get("options"):
+                        model_picker = payload["modelPicker"]
+                    if isinstance(payload.get("modelSettings"), dict):
+                        model_settings = dict(payload["modelSettings"])
+                    if payload.get("model"):
+                        server_default_model = str(payload["model"])
         except Exception:
-            for m in CLAUDE_RECOMMENDED_MODELS:
-                pref = f"anthropic.{m}" if not m.startswith("anthropic.") and not m.startswith("claude-") else m
-                if pref not in available_models:
-                    available_models.append(pref)
+            pass
 
-    is_gemini = "gemini" in target_model.lower()
-    default_max_ctx = "1000000" if is_gemini else "200000"
-    default_compact = 800000 if is_gemini else 160000
+        # 2. Fallback: if running server hasn't reloaded yet (missing dynamic modelPicker/modelSettings),
+        #    dynamically pull ALL live models (CloudCode + Gemini Web + DeepSeek Web + ChatGPT Web + External APIs) from /api/models
+        if not (model_picker and model_settings):
+            try:
+                req_m = urllib.request.Request(f"{proxy_url}/api/models", headers={"User-Agent": "agy-proxy-cli"})
+                with urllib.request.urlopen(req_m, timeout=4.0) as resp_m:
+                    raw_models = json.loads(resp_m.read().decode("utf-8"))
+                    live_models = raw_models.get("models", {}) if isinstance(raw_models, dict) else {}
+                    if live_models:
+                        bundle = build_dynamic_claude_models_bundle(live_models=live_models, replace_builtin=True)
+                        available_models = bundle["availableModels"]
+                        model_picker = bundle["modelPicker"]
+                        model_settings = bundle["modelSettings"]
+                        model_contexts = bundle["modelContexts"]
+                        server_default_model = bundle["default_model"]
+            except Exception:
+                pass
 
-    model_settings = {}
+        # 3. Offline fallback: build from local recommended catalog + enabled external providers config
+        if not model_picker:
+            ext_local = []
+            try:
+                from agy_proxy.providers import external_provider_manager
+                ext_local = external_provider_manager.get_all_active_models()
+            except Exception:
+                pass
+            bundle = build_dynamic_claude_models_bundle(
+                live_models=None,
+                external_models=ext_local or None,
+                replace_builtin=True,
+            )
+            available_models = bundle["availableModels"]
+            model_picker = bundle["modelPicker"]
+            model_settings = bundle["modelSettings"]
+            model_contexts = bundle["modelContexts"]
+            server_default_model = bundle["default_model"]
+
+        picker_model_ids = {
+            opt.get("model")
+            for opt in (model_picker.get("options") or [])
+            if isinstance(opt, dict) and opt.get("model")
+        }
+
+        if is_default_model_arg and server_default_model:
+            target_model = server_default_model
+        elif target_model.startswith("anthropic.") and target_model[len("anthropic."):] in picker_model_ids:
+            # Normalize to canonical picker model ID so /model highlights the labeled entry cleanly
+            target_model = target_model[len("anthropic."):]
+        elif (
+            target_model not in picker_model_ids
+            and "/" not in target_model
+            and not target_model.startswith("anthropic.")
+            and not target_model.startswith("claude-")
+        ):
+            target_model = f"anthropic.{target_model}"
+
+        # Ensure target_model is always allowed and visible in modelPicker / modelSettings
+        if target_model not in available_models:
+            available_models.insert(0, target_model)
+        if target_model not in picker_model_ids and model_picker and isinstance(model_picker.get("options"), list):
+            model_picker["options"].insert(0, {
+                "model": target_model,
+                "label": target_model,
+                "description": f"{target_model} via Antigravity Proxy",
+                "behavesAs": _infer_behaves_as(target_model),
+            })
+
+    # Compute accurate context & auto-compact window for the chosen target_model
+    target_compact = None
+    if isinstance(model_settings.get(target_model), dict):
+        target_compact = model_settings[target_model].get("autoCompactWindow")
+    if target_compact:
+        default_compact = int(target_compact)
+        ctx_est = model_contexts.get(target_model) or (1000000 if default_compact >= 800000 else int(round(default_compact / 0.8)))
+        default_max_ctx = str(ctx_est)
+    else:
+        is_gemini = "gemini" in target_model.lower()
+        default_max_ctx = "1000000" if is_gemini else "200000"
+        default_compact = 800000 if is_gemini else 160000
+
     for m in available_models:
-        m_compact = 800000 if "gemini" in m.lower() else 160000
-        model_settings[m] = {"autoCompactWindow": m_compact}
+        if m not in model_settings:
+            model_settings[m] = {"autoCompactWindow": _compute_auto_compact_window(m, model_contexts.get(m))}
 
-    settings_dict = {}
+    settings_dict: dict = {}
     if not direct:
         settings_dict["availableModels"] = available_models
+        settings_dict["enforceAvailableModels"] = True
         settings_dict["autoCompactWindow"] = default_compact
         settings_dict["modelSettings"] = model_settings
+        if model_picker:
+            settings_dict["modelPicker"] = model_picker
 
     settings_json = json.dumps(settings_dict)
 
@@ -975,10 +1060,10 @@ def handle_run_claude(
         env.pop("ANTHROPIC_DEFAULT_FABLE_MODEL", None)
     else:
         env.pop("ANTHROPIC_API_KEY", None)
+        env.pop("ANTHROPIC_MODEL", None)
         env["ANTHROPIC_AUTH_TOKEN"] = "agy-proxy-token"
         env["ANTHROPIC_BASE_URL"] = proxy_url
         env["_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL"] = "1"
-        env["ANTHROPIC_MODEL"] = target_model
         env["ANTHROPIC_SMALL_FAST_MODEL"] = target_model
         env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = "claude-opus-5-5-medium"
         env["ANTHROPIC_DEFAULT_FABLE_MODEL"] = "claude-fable-5-2"
@@ -1013,9 +1098,11 @@ def handle_run_claude(
         out_console.print("  • Telemetry:       [bold green]Disabled[/bold green]")
         out_console.print("  • Remote Nudges:   [bold green]Blocked (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1)[/bold green]")
     else:
+        picker_cnt = len(model_picker.get("options") or []) if isinstance(model_picker, dict) else len(available_models)
         out_console.print("[bold cyan]Launching Claude Code CLI (Ephemeral Mode - Zero Config Changes):[/bold cyan]")
         out_console.print(f"  • Proxy URL:       [bold green]{proxy_url}[/bold green]")
         out_console.print(f"  • Model:           [bold green]{target_model}[/bold green]")
+        out_console.print(f"  • Dynamic Models:  [bold green]{picker_cnt} models loaded (CloudCode + Web + External APIs)[/bold green]")
         out_console.print(f"  • Context Window:  [bold green]{default_max_ctx} tokens[/bold green]")
         out_console.print(f"  • Auto-Compact At: [bold green]{default_compact} tokens[/bold green]")
     if has_code_mode:
@@ -2179,7 +2266,7 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--proxy-url", type=str, default="http://127.0.0.1:8000", help="Antigravity Proxy URL (default: http://127.0.0.1:8000)")
     web_parser.add_argument("--open", "-o", action="store_true", default=False, help="Open web browser on startup (default: False, disabled to avoid tab spam)")
     web_parser.add_argument("--no-open", action="store_true", default=False, help="Explicitly prevent opening web browser on startup")
-    web_parser.add_argument("--browser", "-b", type=str, default=None, help="Custom browser executable to open (e.g. helium, google-chrome, firefox)")
+    web_parser.add_argument("--browser", "-b", type=str, default=None, help="Custom browser executable to open (e.g. google-chrome, chromium, firefox)")
     web_parser.add_argument("--kill-electron", "-k", action="store_true", help="Automatically terminate running Electron instances without prompt to free RAM")
     web_parser.add_argument("--ls-path", "--bin", type=str, default=None, help="Explicit path to language_server binary")
     web_parser.add_argument("--editor", "-e", type=str, default=None, help="Path to Antigravity editor root directory (e.g. /opt/Antigravity, /opt/Antigravity IDE, /Applications/Antigravity.app)")

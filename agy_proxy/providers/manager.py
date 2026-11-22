@@ -200,31 +200,47 @@ class ExternalProviderManager:
             return None
         clean = model_name.strip()
 
-        # 1. Prefix match
-        for p_id, p_cfg in self.providers.items():
-            prefix = f"{p_id}/"
-            if clean.startswith(prefix):
-                upstream_id = clean[len(prefix):]
-                instance = self.get_provider_instance(p_id)
-                if not instance:
-                    return None
-                matched_model = next((m for m in p_cfg.models if m.id == upstream_id), None)
-                return instance, upstream_id, matched_model
-
-        # 2. Exact match against configured models (skip if colliding with native Antigravity CloudCode models)
-        from agy_proxy.models import VALID_CLOUDCODE_MODELS
-        if clean not in VALID_CLOUDCODE_MODELS:
+        def _try_resolve(candidate: str) -> tuple[BaseExternalProvider, str, ExternalModelConfig | None] | None:
+            # 1. Prefix match
             for p_id, p_cfg in self.providers.items():
-                if not p_cfg.enabled:
-                    continue
-                # Skip guest web scraper presets from hijacking standard OpenAI compatibility aliases
-                if p_id == "chatgpt-web-guest" and clean in ("gpt-4o", "gpt-4o-mini", "o3-mini", "chatgpt-4o-latest"):
-                    continue
-                for m in p_cfg.models:
-                    if m.enabled and (m.id == clean or m.display_name == clean or m.name == clean):
-                        instance = self.get_provider_instance(p_id)
-                        if instance:
-                            return instance, m.id, m
+                prefix = f"{p_id}/"
+                if candidate.startswith(prefix):
+                    upstream_id = candidate[len(prefix):]
+                    instance = self.get_provider_instance(p_id)
+                    if not instance:
+                        return None
+                    matched_model = next((m for m in p_cfg.models if m.id == upstream_id), None)
+                    return instance, upstream_id, matched_model
+
+            # 2. Exact match against configured models (skip if colliding with native Antigravity CloudCode models)
+            from agy_proxy.models import VALID_CLOUDCODE_MODELS
+            if candidate not in VALID_CLOUDCODE_MODELS:
+                for p_id, p_cfg in self.providers.items():
+                    if not p_cfg.enabled:
+                        continue
+                    # Skip guest web scraper presets from hijacking standard OpenAI compatibility aliases
+                    if p_id == "chatgpt-web-guest" and candidate in ("gpt-4o", "gpt-4o-mini", "o3-mini", "chatgpt-4o-latest"):
+                        continue
+                    for m in p_cfg.models:
+                        if m.enabled and (m.id == candidate or m.display_name == candidate or m.name == candidate):
+                            instance = self.get_provider_instance(p_id)
+                            if instance:
+                                return instance, m.id, m
+            return None
+
+        resolved = _try_resolve(clean)
+        if resolved is not None:
+            return resolved
+
+        # Handle Claude Code gateway prefixes (e.g. "anthropic.deepseek-web/deepseek-chat")
+        if clean.startswith("anthropic."):
+            resolved = _try_resolve(clean[len("anthropic."):])
+            if resolved is not None:
+                return resolved
+        elif clean.startswith("anthropic/") and "/" in clean[len("anthropic/"):]:
+            resolved = _try_resolve(clean[len("anthropic/"):])
+            if resolved is not None:
+                return resolved
 
         return None
 

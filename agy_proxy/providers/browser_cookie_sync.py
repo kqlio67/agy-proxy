@@ -1,7 +1,7 @@
 """
 Browser Cookie and Session Synchronizer for Web Providers.
 Extracts live session tokens, cookies, and authentication headers directly from
-locally installed browser profiles (Helium, Chrome, Chromium, LibreWolf, Brave, etc.)
+locally installed browser profiles (Chrome, Chromium, LibreWolf, Brave, etc.)
 without requiring Chrome to be launched with --remote-debugging-port=9222.
 """
 
@@ -88,8 +88,8 @@ def find_browser_cookie_databases() -> list[tuple[str, str]]:
     """
     home = os.path.expanduser("~")
     search_patterns = [
-        ("Helium", os.path.join(home, ".config/net.imput.helium/*/Cookies")),
-        ("Helium", os.path.join(home, ".config/helium-*/*/Cookies")),
+        ("Chrome", os.path.join(home, ".config/net.imput.helium/*/Cookies")),
+        ("Chrome", os.path.join(home, ".config/helium-*/*/Cookies")),
         ("Chrome", os.path.join(home, ".config/google-chrome/*/Cookies")),
         ("Chromium", os.path.join(home, ".config/chromium/*/Cookies")),
         ("Chrome Testing", os.path.join(home, ".config/google-chrome-for-testing/*/Cookies")),

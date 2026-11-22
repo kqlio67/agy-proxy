@@ -242,7 +242,7 @@ async def test_deepseek_web_session_reuse_and_overflow_rotation():
         (200, [
             'event: ready',
             'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}',
-            'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","accumulated_token_usage":0,"fragments":[{"id":2,"type":"RESPONSE","content":"Привіт!"}]}}}',
+            'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","accumulated_token_usage":0,"fragments":[{"id":2,"type":"RESPONSE","content":"Hello!"}]}}}',
             'data: {"p":"response","o":"BATCH","v":[{"p":"accumulated_token_usage","v":100},{"p":"quasi_status","v":"FINISHED"}]}',
             'data: {"p":"response/status","o":"SET","v":"FINISHED"}',
         ]),
@@ -250,7 +250,7 @@ async def test_deepseek_web_session_reuse_and_overflow_rotation():
         (200, [
             'event: ready',
             'data: {"request_message_id":3,"response_message_id":4,"model_type":"default"}',
-            'data: {"v":{"response":{"message_id":4,"parent_id":3,"status":"WIP","accumulated_token_usage":56500,"fragments":[{"id":2,"type":"RESPONSE","content":"Все чудово!"}]}}}',
+            'data: {"v":{"response":{"message_id":4,"parent_id":3,"status":"WIP","accumulated_token_usage":56500,"fragments":[{"id":2,"type":"RESPONSE","content":"Everything is great!"}]}}}',
             'data: {"p":"response","o":"BATCH","v":[{"p":"accumulated_token_usage","v":57000},{"p":"quasi_status","v":"FINISHED"}]}',
             'data: {"p":"response/status","o":"SET","v":"FINISHED"}',
         ]),
@@ -258,7 +258,7 @@ async def test_deepseek_web_session_reuse_and_overflow_rotation():
         (200, [
             'event: ready',
             'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}',
-            'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","accumulated_token_usage":120,"fragments":[{"id":2,"type":"RESPONSE","content":"Продовжуємо!"}]}}}',
+            'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","accumulated_token_usage":120,"fragments":[{"id":2,"type":"RESPONSE","content":"Continuing!"}]}}}',
             'data: {"p":"response/status","o":"SET","v":"FINISHED"}',
         ]),
     ]
@@ -302,10 +302,10 @@ async def test_deepseek_web_session_reuse_and_overflow_rotation():
         "model": "deepseek-chat",
         "messages": [
             {"role": "system", "content": "The current local time is: 19:00:00"},
-            {"role": "user", "content": "привіт"},
+            {"role": "user", "content": "hello"},
         ],
     })
-    assert r1["choices"][0]["message"]["content"] == "Привіт!"
+    assert r1["choices"][0]["message"]["content"] == "Hello!"
     assert created_sessions == ["sess-1"]
     assert sent_requests[0]["chat_session_id"] == "sess-1"
     assert sent_requests[0]["parent_message_id"] is None
@@ -316,31 +316,31 @@ async def test_deepseek_web_session_reuse_and_overflow_rotation():
         "model": "deepseek-chat",
         "messages": [
             {"role": "system", "content": "The current local time is: 19:05:00"},
-            {"role": "user", "content": "привіт"},
-            {"role": "assistant", "content": "Привіт!"},
-            {"role": "user", "content": "як діла"},
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "Hello!"},
+            {"role": "user", "content": "how are you"},
         ],
     })
-    assert r2["choices"][0]["message"]["content"] == "Все чудово!"
+    assert r2["choices"][0]["message"]["content"] == "Everything is great!"
     assert created_sessions == ["sess-1"]  # NO new session created!
     assert sent_requests[1]["chat_session_id"] == "sess-1"
     assert sent_requests[1]["parent_message_id"] == 2
     assert sent_requests[1]["model_type"] is None
-    assert sent_requests[1]["prompt"] == "як діла"
+    assert sent_requests[1]["prompt"] == "how are you"
 
     # Turn 3 (accumulated_tokens was 57000 >= 56000 -> auto-rotates to sess-2!)
     r3 = await prov.chat_completion({
         "model": "deepseek-chat",
         "messages": [
             {"role": "system", "content": "The current local time is: 19:10:00"},
-            {"role": "user", "content": "привіт"},
-            {"role": "assistant", "content": "Привіт!"},
-            {"role": "user", "content": "як діла"},
-            {"role": "assistant", "content": "Все чудово!"},
-            {"role": "user", "content": "далі"},
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "Hello!"},
+            {"role": "user", "content": "how are you"},
+            {"role": "assistant", "content": "Everything is great!"},
+            {"role": "user", "content": "continue"},
         ],
     })
-    assert r3["choices"][0]["message"]["content"] == "Продовжуємо!"
+    assert r3["choices"][0]["message"]["content"] == "Continuing!"
     assert created_sessions == ["sess-1", "sess-2"]
     assert sent_requests[2]["chat_session_id"] == "sess-2"
     assert sent_requests[2]["parent_message_id"] is None
@@ -351,23 +351,23 @@ async def test_deepseek_web_session_reuse_and_overflow_rotation():
         (200, [
             'event: ready',
             'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}',
-            'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","accumulated_token_usage":200,"fragments":[{"id":2,"type":"RESPONSE","content":"Відновлено!"}]}}}',
+            'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","accumulated_token_usage":200,"fragments":[{"id":2,"type":"RESPONSE","content":"Restored!"}]}}}',
             'data: {"p":"response/status","o":"SET","v":"FINISHED"}',
         ]),
     ])
     r4 = await prov.chat_completion({
         "model": "deepseek-chat",
         "messages": [
-            {"role": "user", "content": "привіт"},
-            {"role": "assistant", "content": "Привіт!"},
-            {"role": "user", "content": "як діла"},
-            {"role": "assistant", "content": "Все чудово!"},
-            {"role": "user", "content": "далі"},
-            {"role": "assistant", "content": "Продовжуємо!"},
-            {"role": "user", "content": "ще раз"},
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "Hello!"},
+            {"role": "user", "content": "how are you"},
+            {"role": "assistant", "content": "Everything is great!"},
+            {"role": "user", "content": "continue"},
+            {"role": "assistant", "content": "Continuing!"},
+            {"role": "user", "content": "again"},
         ],
     })
-    assert r4["choices"][0]["message"]["content"] == "Відновлено!"
+    assert r4["choices"][0]["message"]["content"] == "Restored!"
     assert created_sessions == ["sess-1", "sess-2", "sess-3"]
     assert sent_requests[3]["chat_session_id"] == "sess-2"
     assert sent_requests[4]["chat_session_id"] == "sess-3"
@@ -407,3 +407,147 @@ def test_compact_web_system_prompt_strips_restrictions_and_developer_role():
     assert "Never defeat or bypass" not in prompt
     assert "Never solve, click through" not in prompt
     assert prompt.strip().endswith("run tests")
+
+
+def test_format_tools_instruction_compresses_large_mcp_toolsets():
+    from agy_proxy.providers.web_prompt_utils import format_tools_instruction, format_web_prompt
+
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "Bash",
+                "description": "Execute a bash command in shell",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"command": {"type": "string", "description": "Shell command"}},
+                    "required": ["command"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "Read",
+                "description": "Read a file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"file_path": {"type": "string"}},
+                    "required": ["file_path"],
+                },
+            },
+        },
+    ]
+    for i in range(350):
+        tools.append({
+            "type": "function",
+            "function": {
+                "name": f"mcp__server__tool_{i}",
+                "description": "Very verbose MCP description " * 10,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "target": {"type": "string", "description": "Target identifier " * 5},
+                        "limit": {"type": "integer", "description": "Max items"},
+                    },
+                    "required": ["target"],
+                },
+            },
+        })
+
+    formatted = format_tools_instruction(tools, style="dsml", max_chars=20_000)
+    assert len(formatted) <= 20_500
+    # Core built-in tools keep full JSON params
+    assert "- Bash:" in formatted
+    assert '"command"' in formatted
+    assert "- Read:" in formatted
+    # MCP tools compressed to compact signatures
+    assert "- mcp__server__tool_0(target, limit?)" in formatted
+
+    # Full prompt obeys max_prompt_chars budget and preserves user's latest message
+    full_prompt = format_web_prompt(
+        [
+            {"role": "system", "content": "System instructions. " * 2000},
+            {"role": "user", "content": "hello world"},
+        ],
+        tools=tools,
+        tool_style="dsml",
+        max_prompt_chars=50_000,
+    )
+    assert len(full_prompt) <= 52_000
+    assert "hello world" in full_prompt
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_input_exceeds_limit_auto_retries_with_compact_budget():
+    from agy_proxy.providers.models import ExternalProviderConfig
+
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="test-token",
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+
+    sent_prompts: list[str] = []
+    call_idx = 0
+
+    class _FakeStreamResp:
+        def __init__(self, lines):
+            self.status_code = 200
+            self._lines = lines
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def aiter_lines(self):
+            for l in self._lines:
+                yield l
+
+    class _FakeClient:
+        def stream(self, method, url, headers=None, json=None, timeout=None):
+            nonlocal call_idx
+            call_idx += 1
+            sent_prompts.append(json["prompt"])
+            if call_idx == 1:
+                return _FakeStreamResp([
+                    'event: ready',
+                    'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}',
+                    'event: hint',
+                    'data: {"type":"error","content":"Content is too long. Please shorten it and try again.","clear_response":true,"finish_reason":"input_exceeds_limit"}',
+                    'event: close',
+                    'data: {"click_behavior":"none","auto_resume":false}',
+                ])
+            return _FakeStreamResp([
+                'event: ready',
+                'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}',
+                'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","accumulated_token_usage":500,"fragments":[{"id":2,"type":"RESPONSE","content":"Recovered OK!"}]}}}',
+                'data: {"p":"response/status","o":"SET","v":"FINISHED"}',
+            ])
+
+    async def _fake_get_client():
+        return _FakeClient()
+    async def _fake_sess(_c):
+        return f"sess-{call_idx + 1}"
+    async def _fake_pow(_c, target_path=""):
+        return "pow-ok"
+
+    prov.get_http_client = _fake_get_client
+    prov._create_chat_session = _fake_sess
+    prov._solve_pow_challenge = _fake_pow
+
+    res = await prov.chat_completion({
+        "model": "deepseek-chat",
+        "messages": [
+            {"role": "system", "content": "Long context. " * 6000},
+            {"role": "user", "content": "hello"},
+        ],
+    })
+    assert res["choices"][0]["message"]["content"] == "Recovered OK!"
+    assert len(sent_prompts) == 2
+    assert len(sent_prompts[1]) < len(sent_prompts[0])
+    assert len(sent_prompts[1]) <= 46_000
+    await prov.close()

@@ -1270,10 +1270,20 @@ def create_app(
         fallback_tokens = max(1, int(len(serialized) / 3.7))
         exact_tokens = None
         acc = None
-        req_model = normalize_model_name(body.get("model", DEFAULT_MODEL))
+        raw_model_str = str(body.get("model") or DEFAULT_MODEL)
+        req_model = normalize_model_name(raw_model_str)
+
+        # Skip Google CloudCode native counting for external API/Web providers & Gemini Web models
+        from agy_proxy.models import VALID_WEB_MODELS
+        from agy_proxy.providers import external_provider_manager
+        skip_native_count = (
+            req_model in VALID_WEB_MODELS
+            or external_provider_manager.is_external_model(raw_model_str)
+            or "/" in raw_model_str
+        )
 
         # Attempt exact native counting via Google CloudCode API
-        if pool and pool.accounts:
+        if not skip_native_count and pool and pool.accounts:
             try:
                 acc = next((a for a in pool.accounts.values() if getattr(a, "enabled", True)), None)
                 if acc:
@@ -1804,7 +1814,7 @@ def create_app(
                 d["message"] = f"Gemini Web account added with {d.get('cookies_count', 0)} cookies."
             else:
                 d["message"] = (
-                    "Gemini Web account added but no cookies found — open Chrome/Helium with gemini.google.com logged in, or paste cookies/HAR."
+                    "Gemini Web account added but no cookies found — open Chrome with gemini.google.com logged in, or paste cookies/HAR."
                 )
             try:
                 from agy_proxy.web_launcher import sync_bundle_proxy_mode
@@ -1840,9 +1850,15 @@ def create_app(
             raise HTTPException(status_code=404, detail="Account not found.")
         if not isinstance(acc, GeminiWebSession):
             raise HTTPException(status_code=400, detail="Account is not a Gemini Web session.")
-        ok = await acc.refresh_cookies_from_browser()
+        if not getattr(acc, "cdp_port", None):
+            acc.cdp_port = 9222
+        ok = await acc.refresh_cookies_from_browser(force=True)
         if ok:
             await acc.get_at_token(force_refresh=True)
+            try:
+                pool.save_accounts()
+            except Exception:
+                pass
         return {
             "status": "ok" if ok else "no_cookies",
             "account_id": acc.account_id,
@@ -3990,6 +4006,79 @@ def create_app(
         if ext_target:
             provider, upstream_model_id, _ = ext_target
             logger.info("[%s] Routing Anthropic Messages -> %s (External %s)", raw_req_model, upstream_model_id, provider.name)
+            t0_ext = time.time()
+
+            # Native lossless pass-through when targeting an external Anthropic Messages API provider
+            if getattr(getattr(provider, "config", None), "provider_type", "") == "anthropic":
+                upstream_body = req.model_dump(exclude_none=True)
+                upstream_body["model"] = upstream_model_id
+                upstream_headers = provider.get_auth_headers()
+                anth_beta = request.headers.get("anthropic-beta")
+                if anth_beta:
+                    upstream_headers["anthropic-beta"] = anth_beta
+                upstream_url = f"{provider.base_url}/messages"
+                http_client = await provider.get_http_client()
+
+                if req.stream:
+                    async def ext_native_anthropic_stream():
+                        try:
+                            async with http_client.stream(
+                                "POST",
+                                upstream_url,
+                                json=upstream_body,
+                                headers=upstream_headers,
+                                timeout=provider.config.timeout,
+                            ) as upstream_resp:
+                                if upstream_resp.status_code != 200:
+                                    err_txt = (await upstream_resp.aread()).decode("utf-8", errors="replace")
+                                    err_event = {
+                                        "type": "error",
+                                        "error": {"type": "api_error", "message": f"[{provider.name}] HTTP {upstream_resp.status_code}: {err_txt[:400]}"},
+                                    }
+                                    yield f"event: error\ndata: {json.dumps(err_event)}\n\n"
+                                    return
+                                async for chunk_bytes in upstream_resp.aiter_bytes():
+                                    yield chunk_bytes
+                            from agy_proxy.traffic import traffic_inspector
+                            traffic_inspector.record(
+                                method="POST",
+                                path="/v1/messages",
+                                client_model=raw_req_model,
+                                backend_model=f"{provider.name}: {upstream_model_id}",
+                                account_id=provider.id,
+                                account_email=provider.name,
+                                status_code=200,
+                                duration_ms=(time.time() - t0_ext) * 1000,
+                                stream=True,
+                            )
+                        except Exception as err:
+                            logger.error("[%s] Native Anthropic stream error: %s", provider.name, err)
+                            err_event = {"type": "error", "error": {"type": "api_error", "message": str(err)}}
+                            yield f"event: error\ndata: {json.dumps(err_event)}\n\n"
+
+                    return StreamingResponse(
+                        ext_native_anthropic_stream(),
+                        media_type="text/event-stream",
+                        headers={
+                            "Cache-Control": "no-cache",
+                            "Connection": "keep-alive",
+                            "Content-Type": "text/event-stream; charset=utf-8",
+                            "X-Accel-Buffering": "no",
+                            "anthropic-version": "2023-06-01",
+                        },
+                    )
+                else:
+                    upstream_body["stream"] = False
+                    up_resp = await http_client.post(
+                        upstream_url,
+                        json=upstream_body,
+                        headers=upstream_headers,
+                        timeout=provider.config.timeout,
+                    )
+                    if up_resp.status_code != 200:
+                        return JSONResponse(status_code=up_resp.status_code, content=up_resp.json() if up_resp.headers.get("content-type", "").startswith("application/json") else {"type": "error", "error": {"type": "api_error", "message": up_resp.text[:400]}})
+                    return JSONResponse(content=up_resp.json())
+
             from agy_proxy.converters.anthropic import anthropic_to_cloudcode_payload
             from agy_proxy.converters.cloudcode_to_openai import (
                 cloudcode_to_openai_chat,
@@ -3998,7 +4087,6 @@ def create_app(
             )
             cc_payload = anthropic_to_cloudcode_payload(req, project_id="external")
             ext_payload = cloudcode_to_openai_chat(cc_payload, upstream_model_id)
-            t0_ext = time.time()
 
             if req.stream:
                 async def ext_anthropic_stream():
@@ -4008,6 +4096,8 @@ def create_app(
                             lines = translator.process_chunk(chunk)
                             for l in lines:
                                 yield l
+                        for l in translator.finalize():
+                            yield l
 
                         from agy_proxy.traffic import traffic_inspector
                         traffic_inspector.record(
@@ -4221,36 +4311,49 @@ def create_app(
     @app.get("/managed/settings")
     @app.get("/api/claude_code/settings")
     async def get_managed_settings(request: Request):
-        """Serves enterprise managed settings for Claude Code 2.1+."""
+        """Serves dynamically generated enterprise managed settings for Claude Code 2.1+.
+        Automatically includes ALL live enabled models from Google CloudCode OAuth,
+        Google AI Studio API keys, Gemini Web sessions, DeepSeek Web, ChatGPT Web/Guest,
+        and any enabled External API providers (Anthropic, OpenAI, OpenRouter, Groq, Ollama, etc.).
+        """
         verify_api_key(
             authorization=request.headers.get("Authorization"),
             x_api_key=request.headers.get("x-api-key"),
         )
-        # Gather available proxy models for Claude Code
-        available_models = [
-            "anthropic.gemini-4-argon-high",
-            "anthropic.gemini-4-argon-medium",
-            "anthropic.gemini-4-argon-low",
-            "anthropic.gemini-3.8-flash-high",
-            "anthropic.gemini-3.8-flash",
-            "anthropic.gemini-4-argon-web-high",
-            "claude-sonnet-4-6",
-            "claude-opus-4-6-thinking",
-        ]
+        # 1. Dynamically gather live models from account pool (OAuth + API Keys + Gemini Web)
+        live_models: dict[str, dict[str, Any]] = {}
         if pool and getattr(pool, "accounts", None):
-            all_m = set()
-            for acc in pool.accounts.values():
-                if getattr(acc, "enabled", True):
-                    all_m.update(getattr(acc, "available_models", {}).keys())
-            if all_m:
-                for m in sorted(all_m):
-                    for pref in (f"anthropic.{m}", m):
-                        if pref not in available_models:
-                            available_models.append(pref)
+            try:
+                live_models = await pool.get_pool_models()
+            except Exception as e:
+                logger.debug("get_pool_models failed in managed settings, reading cached account models: %s", e)
+                for acc in pool.accounts.values():
+                    if getattr(acc, "enabled", True):
+                        for m_id, m_info in getattr(acc, "available_models", {}).items():
+                            if m_id not in live_models:
+                                live_models[m_id] = dict(m_info) if isinstance(m_info, dict) else {}
+
+        # 2. Dynamically gather all enabled external models (DeepSeek Web, ChatGPT Web/Guest, External APIs)
+        ext_models: list[dict[str, Any]] = []
+        try:
+            from agy_proxy.providers import external_provider_manager
+            ext_models = external_provider_manager.get_all_active_models()
+        except Exception as e:
+            logger.debug("Failed to gather external models for managed settings: %s", e)
+
+        from agy_proxy.claude_helper import build_dynamic_claude_models_bundle
+        bundle = build_dynamic_claude_models_bundle(
+            live_models=live_models,
+            external_models=ext_models,
+            replace_builtin=True,
+        )
 
         settings_payload = {
-            "model": "anthropic.gemini-3.8-flash-high",
-            "availableModels": available_models,
+            "model": bundle["default_model"],
+            "availableModels": bundle["availableModels"],
+            "enforceAvailableModels": True,
+            "modelPicker": bundle["modelPicker"],
+            "modelSettings": bundle["modelSettings"],
             "autoUpdaterStatus": "disabled",
             "env": {
                 "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",

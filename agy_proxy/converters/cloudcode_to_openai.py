@@ -145,7 +145,16 @@ def cloudcode_to_openai_chat(body: dict[str, Any], model_name: str) -> dict[str,
                             # Look up matching call_id by name
                             fr_id = next((cid for cid, name in call_id_to_name.items() if name == fr_name), f"call_{uuid.uuid4().hex[:8]}")
                         fr_resp = fr.get("response", {})
-                        resp_content = json.dumps(fr_resp) if isinstance(fr_resp, (dict, list)) else str(fr_resp or "{}")
+                        if (
+                            isinstance(fr_resp, dict)
+                            and isinstance(fr_resp.get("content"), str)
+                            and fr_resp.get("output") == fr_resp.get("content")
+                            and fr_resp.get("result") == fr_resp.get("content")
+                        ):
+                            # Avoid 3x token duplication from synthetic CloudCode wrapper
+                            resp_content = fr_resp["content"]
+                        else:
+                            resp_content = json.dumps(fr_resp) if isinstance(fr_resp, (dict, list)) else str(fr_resp or "{}")
                         msg_dict: dict[str, Any] = {
                             "role": "tool",
                             "tool_call_id": fr_id,
@@ -572,28 +581,25 @@ def openai_response_to_cloudcode(openai_resp: dict[str, Any]) -> dict[str, Any]:
 
 
 class OpenAIToAnthropicSSETranslator:
-    """Translates incoming OpenAI SSE chunks into Anthropic Claude Messages SSE chunks."""
+    """Translates incoming OpenAI SSE chunks into Anthropic Claude Messages SSE chunks.
+    Supports text, reasoning_content / inline <think> blocks, streaming & single-chunk tool_calls,
+    and EOF finalization so all external web & API providers work seamlessly in Claude Code.
+    """
 
     def __init__(self, model_name: str, msg_id: str | None = None):
         self.model_name = model_name
         self.msg_id = msg_id or f"msg_{uuid.uuid4().hex[:20]}"
         self.has_started = False
+        self.has_finished = False
         self.current_block_type: str | None = None
         self.current_block_index = -1
+        self.in_think_block = False
+        self.tool_calls_acc: dict[int, dict[str, Any]] = {}
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.thoughts_tokens = 0
 
-    def process_chunk(self, chunk: dict[str, Any]) -> list[str]:
-        lines: list[str] = []
-
-        usage = chunk.get("usage")
-        if isinstance(usage, dict):
-            self.prompt_tokens = int(usage.get("prompt_tokens", self.prompt_tokens))
-            self.completion_tokens = int(usage.get("completion_tokens", self.completion_tokens))
-            details = usage.get("completion_tokens_details") or {}
-            self.thoughts_tokens = int(details.get("reasoning_tokens", usage.get("thoughts_tokens", self.thoughts_tokens)))
-
+    def _ensure_started(self, lines: list[str]) -> None:
         if not self.has_started:
             self.has_started = True
             msg_start = {
@@ -611,6 +617,120 @@ class OpenAIToAnthropicSSETranslator:
             }
             lines.append(f"event: message_start\ndata: {json.dumps(msg_start)}\n\n")
 
+    def _close_open_block(self, lines: list[str]) -> None:
+        if self.current_block_type is not None:
+            lines.append(
+                f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': self.current_block_index})}\n\n"
+            )
+            self.current_block_type = None
+
+    def _emit_thinking(self, lines: list[str], text: str) -> None:
+        if not text:
+            return
+        if self.current_block_type != "thinking":
+            self._close_open_block(lines)
+            self.current_block_index += 1
+            self.current_block_type = "thinking"
+            lines.append(
+                f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': self.current_block_index, 'content_block': {'type': 'thinking', 'thinking': ''}})}\n\n"
+            )
+        lines.append(
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': self.current_block_index, 'delta': {'type': 'thinking_delta', 'thinking': text}})}\n\n"
+        )
+
+    def _emit_text(self, lines: list[str], text: str) -> None:
+        if not text:
+            return
+        if self.current_block_type != "text":
+            self._close_open_block(lines)
+            self.current_block_index += 1
+            self.current_block_type = "text"
+            lines.append(
+                f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': self.current_block_index, 'content_block': {'type': 'text', 'text': ''}})}\n\n"
+            )
+        lines.append(
+            f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': self.current_block_index, 'delta': {'type': 'text_delta', 'text': text}})}\n\n"
+        )
+
+    def _emit_finish(self, lines: list[str], finish_reason: str | None) -> None:
+        if self.has_finished:
+            return
+        self._ensure_started(lines)
+        self._close_open_block(lines)
+
+        emitted_tools = 0
+        for tc_idx in sorted(self.tool_calls_acc.keys()):
+            tc = self.tool_calls_acc[tc_idx]
+            fn_name = str(tc.get("name") or "").strip()
+            if not fn_name:
+                continue
+            tc_id = str(tc.get("id") or f"toolu_{uuid.uuid4().hex[:12]}")
+            raw_args = str(tc.get("arguments") or "").strip()
+            if not raw_args:
+                clean_args = "{}"
+            else:
+                try:
+                    parsed = json.loads(raw_args)
+                    clean_args = json.dumps(parsed, ensure_ascii=False)
+                except Exception:
+                    clean_args = "{}"
+
+            self.current_block_index += 1
+            emitted_tools += 1
+            lines.append(
+                f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': self.current_block_index, 'content_block': {'type': 'tool_use', 'id': tc_id, 'name': fn_name, 'input': {}}})}\n\n"
+            )
+            lines.append(
+                f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': self.current_block_index, 'delta': {'type': 'input_json_delta', 'partial_json': clean_args}})}\n\n"
+            )
+            lines.append(
+                f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': self.current_block_index})}\n\n"
+            )
+        self.tool_calls_acc.clear()
+
+        stop_reason = "end_turn"
+        if emitted_tools > 0 or finish_reason == "tool_calls":
+            stop_reason = "tool_use"
+        elif finish_reason == "length":
+            stop_reason = "max_tokens"
+
+        msg_delta = {
+            "type": "message_delta",
+            "delta": {
+                "stop_reason": stop_reason,
+                "stop_sequence": None,
+            },
+            "usage": {
+                "output_tokens": self.completion_tokens or 20,
+            },
+        }
+        lines.append(f"event: message_delta\ndata: {json.dumps(msg_delta)}\n\n")
+        lines.append(f"event: message_stop\ndata: {json.dumps({'type': 'message_stop'})}\n\n")
+        self.has_finished = True
+
+    def finalize(self) -> list[str]:
+        """Flushes any pending buffered tool_calls and terminates the stream cleanly on EOF."""
+        if self.has_finished:
+            return []
+        lines: list[str] = []
+        self._emit_finish(lines, None)
+        return lines
+
+    def process_chunk(self, chunk: dict[str, Any]) -> list[str]:
+        lines: list[str] = []
+
+        usage = chunk.get("usage")
+        if isinstance(usage, dict):
+            self.prompt_tokens = int(usage.get("prompt_tokens", usage.get("input_tokens", self.prompt_tokens)))
+            self.completion_tokens = int(usage.get("completion_tokens", usage.get("output_tokens", self.completion_tokens)))
+            details = usage.get("completion_tokens_details") or {}
+            self.thoughts_tokens = int(details.get("reasoning_tokens", usage.get("thoughts_tokens", self.thoughts_tokens)))
+
+        if self.has_finished:
+            return lines
+
+        self._ensure_started(lines)
+
         choices = chunk.get("choices", [])
         if not choices or not isinstance(choices, list):
             return lines
@@ -619,54 +739,67 @@ class OpenAIToAnthropicSSETranslator:
         delta = choice.get("delta", {}) if isinstance(choice, dict) else {}
         finish_reason = choice.get("finish_reason")
 
-        # 1. Reasoning / Thinking delta
+        # 1. Reasoning / Thinking delta (DeepSeek R1, Groq, Ollama, OpenRouter)
         reasoning = delta.get("reasoning_content") or delta.get("reasoning")
         if reasoning:
-            if self.current_block_type != "thinking":
-                if self.current_block_type is not None:
-                    lines.append(f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': self.current_block_index})}\n\n")
-                self.current_block_index += 1
-                self.current_block_type = "thinking"
-                lines.append(f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': self.current_block_index, 'content_block': {'type': 'thinking', 'thinking': ''}})}\n\n")
+            self._emit_thinking(lines, str(reasoning))
 
-            lines.append(f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': self.current_block_index, 'delta': {'type': 'thinking_delta', 'thinking': str(reasoning)}})}\n\n")
-
-        # 2. Text Content delta
+        # 2. Text Content delta (with inline <think>...</think> support)
         content = delta.get("content")
         if content:
-            if self.current_block_type != "text":
-                if self.current_block_type is not None:
-                    lines.append(f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': self.current_block_index})}\n\n")
-                self.current_block_index += 1
-                self.current_block_type = "text"
-                lines.append(f"event: content_block_start\ndata: {json.dumps({'type': 'content_block_start', 'index': self.current_block_index, 'content_block': {'type': 'text', 'text': ''}})}\n\n")
+            content_str = str(content)
+            if "<think>" in content_str and "</think>" in content_str:
+                for pm in re.split(r"(<think>[\s\S]*?</think>)", content_str):
+                    if pm.startswith("<think>") and pm.endswith("</think>"):
+                        self._emit_thinking(lines, pm[7:-8])
+                    elif pm:
+                        self._emit_text(lines, pm)
+            elif "<think>" in content_str:
+                before, _, after = content_str.partition("<think>")
+                if before:
+                    self._emit_text(lines, before)
+                self.in_think_block = True
+                if after:
+                    self._emit_thinking(lines, after)
+            elif "</think>" in content_str:
+                thought_part, _, normal_part = content_str.partition("</think>")
+                self.in_think_block = False
+                if thought_part:
+                    self._emit_thinking(lines, thought_part)
+                if normal_part:
+                    self._emit_text(lines, normal_part)
+            elif self.in_think_block:
+                self._emit_thinking(lines, content_str)
+            else:
+                self._emit_text(lines, content_str)
 
-            lines.append(f"event: content_block_delta\ndata: {json.dumps({'type': 'content_block_delta', 'index': self.current_block_index, 'delta': {'type': 'text_delta', 'text': str(content)}})}\n\n")
+        # 3. Streaming & single-chunk tool_calls accumulation
+        tool_calls = delta.get("tool_calls")
+        if isinstance(tool_calls, list):
+            for tc in tool_calls:
+                if not isinstance(tc, dict):
+                    continue
+                tc_idx = tc.get("index")
+                if tc_idx is None:
+                    tc_idx = len(self.tool_calls_acc)
+                if tc_idx not in self.tool_calls_acc:
+                    self.tool_calls_acc[tc_idx] = {
+                        "id": tc.get("id") or f"toolu_{uuid.uuid4().hex[:12]}",
+                        "name": "",
+                        "arguments": "",
+                    }
+                elif tc.get("id"):
+                    self.tool_calls_acc[tc_idx]["id"] = tc["id"]
+                fn = tc.get("function")
+                if isinstance(fn, dict):
+                    if fn.get("name"):
+                        self.tool_calls_acc[tc_idx]["name"] += str(fn["name"])
+                    if fn.get("arguments"):
+                        self.tool_calls_acc[tc_idx]["arguments"] += str(fn["arguments"])
 
-        # 3. Finish reason
+        # 4. Finish reason
         if finish_reason:
-            if self.current_block_type is not None:
-                lines.append(f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': self.current_block_index})}\n\n")
-                self.current_block_type = None
-
-            stop_reason = "end_turn"
-            if finish_reason == "length":
-                stop_reason = "max_tokens"
-            elif finish_reason == "tool_calls":
-                stop_reason = "tool_use"
-
-            msg_delta = {
-                "type": "message_delta",
-                "delta": {
-                    "stop_reason": stop_reason,
-                    "stop_sequence": None,
-                },
-                "usage": {
-                    "output_tokens": self.completion_tokens or 20,
-                },
-            }
-            lines.append(f"event: message_delta\ndata: {json.dumps(msg_delta)}\n\n")
-            lines.append(f"event: message_stop\ndata: {json.dumps({'type': 'message_stop'})}\n\n")
+            self._emit_finish(lines, str(finish_reason))
 
         return lines
 
@@ -677,6 +810,7 @@ def openai_response_to_anthropic(openai_resp: dict[str, Any], model_name: str) -
     choices = openai_resp.get("choices", [])
     choice = choices[0] if choices else {}
     msg = choice.get("message", {}) if isinstance(choice, dict) else {}
+    finish_reason = choice.get("finish_reason") if isinstance(choice, dict) else None
     content_blocks: list[dict[str, Any]] = []
 
     reasoning = msg.get("reasoning_content") or msg.get("reasoning")
@@ -688,6 +822,7 @@ def openai_response_to_anthropic(openai_resp: dict[str, Any], model_name: str) -
         content_blocks.append({"type": "text", "text": str(content)})
 
     tool_calls = msg.get("tool_calls", [])
+    emitted_tools = 0
     if isinstance(tool_calls, list):
         for tc in tool_calls:
             if not isinstance(tc, dict):
@@ -705,10 +840,17 @@ def openai_response_to_anthropic(openai_resp: dict[str, Any], model_name: str) -
                 "name": fn_name,
                 "input": parsed_args,
             })
+            emitted_tools += 1
+
+    stop_reason = "end_turn"
+    if emitted_tools > 0 or finish_reason == "tool_calls":
+        stop_reason = "tool_use"
+    elif finish_reason == "length":
+        stop_reason = "max_tokens"
 
     usage = openai_resp.get("usage", {})
-    input_tokens = int(usage.get("prompt_tokens", 0))
-    output_tokens = int(usage.get("completion_tokens", 0))
+    input_tokens = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)))
+    output_tokens = int(usage.get("completion_tokens", usage.get("output_tokens", 0)))
 
     return {
         "id": msg_id,
@@ -716,7 +858,7 @@ def openai_response_to_anthropic(openai_resp: dict[str, Any], model_name: str) -
         "role": "assistant",
         "model": model_name,
         "content": content_blocks,
-        "stop_reason": "end_turn",
+        "stop_reason": stop_reason,
         "stop_sequence": None,
         "usage": {
             "input_tokens": input_tokens,

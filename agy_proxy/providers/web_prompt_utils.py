@@ -167,16 +167,38 @@ def build_tool_schema_map(tools: list[dict[str, Any]] | None) -> dict[str, dict[
     return schema_map
 
 
-def format_tools_instruction(tools: list[dict[str, Any]], style: str = "dsml") -> str:
+def _format_compact_tool_signature(fn: dict[str, Any]) -> str:
+    """Formats a tool declaration as a single ultra-compact signature line (~45 chars)."""
+    name = str(fn.get("name") or "").strip()
+    params = fn.get("parameters") or {}
+    props = params.get("properties") if isinstance(params, dict) else {}
+    req_set = set(params.get("required") or []) if isinstance(params, dict) else set()
+    if isinstance(props, dict) and props:
+        keys = list(props.keys())
+        arg_parts = [f"{k}{'' if k in req_set else '?'}" for k in keys[:6]]
+        if len(keys) > 6:
+            arg_parts.append(f"+{len(keys) - 6}")
+        return f"- {name}({', '.join(arg_parts)})"
+    return f"- {name}()"
+
+
+def format_tools_instruction(
+    tools: list[dict[str, Any]],
+    style: str = "dsml",
+    max_chars: int | None = 45_000,
+) -> str:
     """
     Formats OpenAI tool declarations concisely for web chat providers.
     style="dsml" uses DeepSeek's native DSML tags; style="tool_call" uses <tool_call> JSON.
+    When large toolsets (e.g. Claude Code with hundreds of MCP tools) are passed, keeps full
+    compact JSON schemas for core built-in tools and compresses MCP/overflow tools to single-line
+    signatures so web session prompt limits (e.g. DeepSeek Web input_exceeds_limit) are respected.
     """
     if not tools:
         return ""
 
     if style == "dsml":
-        lines = [
+        header_lines = [
             "[AVAILABLE TOOLS]",
             "To invoke a tool, output ONLY a DSML block (no markdown code fences):",
             "<｜DSML｜calls>",
@@ -188,7 +210,7 @@ def format_tools_instruction(tools: list[dict[str, Any]], style: str = "dsml") -
             "",
         ]
     else:
-        lines = [
+        header_lines = [
             "[AVAILABLE TOOLS]",
             "To invoke a tool, output ONLY a <tool_call> block (no markdown code fences):",
             '<tool_call>{"name": "TOOL_NAME", "arguments": {"PARAM_NAME": "VALUE"}}</tool_call>',
@@ -196,18 +218,75 @@ def format_tools_instruction(tools: list[dict[str, Any]], style: str = "dsml") -
             "",
         ]
 
+    valid_fns: list[dict[str, Any]] = []
     for t in tools:
         if not isinstance(t, dict):
             continue
         fn = t.get("function") if t.get("type") == "function" else t
-        if not isinstance(fn, dict) or not fn.get("name"):
-            continue
+        if isinstance(fn, dict) and fn.get("name"):
+            valid_fns.append(fn)
+
+    if not valid_fns:
+        return ""
+
+    lines = list(header_lines)
+    total_chars = sum(len(l) + 1 for l in lines)
+
+    # Small toolsets (<= 30 tools): preserve full compact JSON schemas for every tool
+    if len(valid_fns) <= 30:
+        for fn in valid_fns:
+            name = fn["name"]
+            desc = _truncate_text(fn.get("description") or "", 140)
+            compact_params = _compact_schema_node(fn.get("parameters") or {})
+            lines.append(f"- {name}: {desc}" if desc else f"- {name}")
+            if compact_params:
+                lines.append(f"  params: {json.dumps(compact_params, ensure_ascii=False, separators=(',', ':'))}")
+        return "\n".join(lines)
+
+    # Large toolsets (e.g. Claude Code + MCP servers): prioritize core built-in tools with full
+    # compact schemas, then append MCP/extra tools as compact signatures within max_chars budget.
+    core_fns = [fn for fn in valid_fns if not str(fn["name"]).startswith("mcp__")]
+    extra_fns = [fn for fn in valid_fns if str(fn["name"]).startswith("mcp__")]
+    if len(core_fns) > 35:
+        extra_fns = core_fns[35:] + extra_fns
+        core_fns = core_fns[:35]
+
+    budget = max_chars if (max_chars is not None and max_chars > 0) else 45_000
+    core_budget = int(budget * 0.65)
+
+    for fn in core_fns:
         name = fn["name"]
-        desc = _truncate_text(fn.get("description") or "", 140)
+        desc = _truncate_text(fn.get("description") or "", 110)
         compact_params = _compact_schema_node(fn.get("parameters") or {})
-        lines.append(f"- {name}: {desc}" if desc else f"- {name}")
+        entry_lines = [f"- {name}: {desc}" if desc else f"- {name}"]
         if compact_params:
-            lines.append(f"  params: {json.dumps(compact_params, ensure_ascii=False, separators=(',', ':'))}")
+            entry_lines.append(f"  params: {json.dumps(compact_params, ensure_ascii=False, separators=(',', ':'))}")
+        entry_len = sum(len(l) + 1 for l in entry_lines)
+        if total_chars + entry_len > core_budget:
+            sig = _format_compact_tool_signature(fn)
+            if total_chars + len(sig) + 1 <= budget:
+                lines.append(sig)
+                total_chars += len(sig) + 1
+        else:
+            lines.extend(entry_lines)
+            total_chars += entry_len
+
+    if extra_fns:
+        sec_hdr = "\nAdditional MCP/extended tools (compact signatures):"
+        if total_chars + len(sec_hdr) + 1 < budget:
+            lines.append(sec_hdr)
+            total_chars += len(sec_hdr) + 1
+            omitted = 0
+            for fn in extra_fns:
+                sig = _format_compact_tool_signature(fn)
+                if total_chars + len(sig) + 1 > budget - 80:
+                    omitted += 1
+                    continue
+                lines.append(sig)
+                total_chars += len(sig) + 1
+            if omitted > 0:
+                lines.append(f"... ({omitted} additional tools omitted to fit web context limit)")
+
     return "\n".join(lines)
 
 
@@ -301,10 +380,13 @@ def format_web_prompt(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
     tool_style: str = "dsml",
+    max_prompt_chars: int = 110_000,
 ) -> str:
     """
     Formats OpenAI messages and optional tools into a clean, compact prompt for
-    web-session chat interfaces (DeepSeek Web, ChatGPT Web, etc.).
+    web-session chat interfaces (DeepSeek Web, ChatGPT Web, etc.), keeping the
+    assembled prompt safely within max_prompt_chars so web endpoints never reject
+    with input_exceeds_limit.
     """
     if not messages and not tools:
         return ""
@@ -371,35 +453,61 @@ def format_web_prompt(
         else:
             conv_turns.append(f"User: {content}")
 
-    sections: list[str] = []
-    if system_parts:
-        sections.append("[System Context]\n" + "\n\n".join(system_parts))
-    if tools:
-        sections.append(format_tools_instruction(tools, style=tool_style))
+    sys_text = ("\n\n".join(system_parts)) if system_parts else ""
+    history_turns = conv_turns[:-1] if len(conv_turns) > 1 else []
+    latest_turn = ""
+    if conv_turns:
+        latest_raw = conv_turns[-1]
+        latest_turn = latest_raw[6:] if latest_raw.startswith("User: ") else latest_raw
 
-    if len(conv_turns) == 1 and conv_turns[0].startswith("User: "):
-        sections.append(conv_turns[0][6:])
-    elif conv_turns:
-        history = conv_turns[:-1]
-        latest = conv_turns[-1]
-        if history:
-            sections.append("[Conversation History]\n" + "\n\n".join(history))
-        if latest.startswith("User: "):
-            sections.append(latest[6:])
-        else:
-            sections.append(latest)
-
+    reminder_text = ""
     if tools:
         if tool_style == "dsml":
-            sections.append(
-                "[Reminder: Answer the user's request directly. If a tool is needed, emit <｜DSML｜calls>...</｜DSML｜calls> using exact schema parameter names.]"
-            )
+            reminder_text = "[Reminder: Answer the user's request directly. If a tool is needed, emit <｜DSML｜calls>...</｜DSML｜calls> using exact schema parameter names.]"
         else:
-            sections.append(
-                '[Reminder: Answer the user\'s request directly. If a tool is needed, emit <tool_call>{"name":"...","arguments":{...}}</tool_call> using exact schema parameter names.]'
-            )
+            reminder_text = '[Reminder: Answer the user\'s request directly. If a tool is needed, emit <tool_call>{"name":"...","arguments":{...}}</tool_call> using exact schema parameter names.]'
 
-    return "\n\n".join(sections)
+    def _assemble(s_txt: str, t_txt: str, h_list: list[str], l_txt: str) -> str:
+        secs: list[str] = []
+        if s_txt:
+            secs.append("[System Context]\n" + s_txt)
+        if t_txt:
+            secs.append(t_txt)
+        if h_list:
+            secs.append("[Conversation History]\n" + "\n\n".join(h_list))
+        if l_txt:
+            secs.append(l_txt)
+        if reminder_text:
+            secs.append(reminder_text)
+        return "\n\n".join(secs)
+
+    tool_budget = max(12_000, min(45_000, int(max_prompt_chars * 0.42)))
+    tools_text = format_tools_instruction(tools, style=tool_style, max_chars=tool_budget) if tools else ""
+    assembled = _assemble(sys_text, tools_text, history_turns, latest_turn)
+
+    if max_prompt_chars > 0 and len(assembled) > max_prompt_chars:
+        # 1. Re-compress tools tightly while keeping core built-ins
+        if tools:
+            tight_tool_budget = max(6_000, min(18_000, int(max_prompt_chars * 0.25)))
+            tools_text = format_tools_instruction(tools, style=tool_style, max_chars=tight_tool_budget)
+            assembled = _assemble(sys_text, tools_text, history_turns, latest_turn)
+
+        # 2. Trim oldest history turns first (always preserving latest user turn)
+        if len(assembled) > max_prompt_chars and history_turns:
+            trimmed_hist = list(history_turns)
+            while trimmed_hist and len(_assemble(sys_text, tools_text, trimmed_hist, latest_turn)) > max_prompt_chars:
+                trimmed_hist.pop(0)
+            history_turns = trimmed_hist
+            assembled = _assemble(sys_text, tools_text, history_turns, latest_turn)
+
+        # 3. Trim overly long system prompt if still over budget
+        if len(assembled) > max_prompt_chars and sys_text:
+            excess = len(assembled) - max_prompt_chars
+            keep_sys = max(2_000, len(sys_text) - excess - 100)
+            sys_text = sys_text[:keep_sys].rstrip() + "\n...(system context truncated to fit web limit)"
+            assembled = _assemble(sys_text, tools_text, history_turns, latest_turn)
+
+    return assembled
 
 
 class WebToolCallStreamParser:

@@ -383,13 +383,16 @@ MODEL_ALIASES: dict[str, str] = {
     "claude-5.5-opus": "claude-opus-5-5-medium",
 
     # Claude Fable & Mythos Family (Autonomous Planning & Frontier Intelligence)
+    "claude-fable": "claude-opus-5-5-high",
     "claude-fable-5": "claude-opus-5-5-high",
     "claude-fable-5.0": "claude-opus-5-5-high",
     "claude-fable-5-1": "claude-opus-5-5-high",
     "claude-fable-5.1": "claude-opus-5-5-high",
     "claude-fable-5-2": "claude-opus-5-5-high",
     "claude-fable-5.2": "claude-opus-5-5-high",
+    "claude-fable-5-mythos-5": "claude-opus-5-5-high",
     "fable": "claude-opus-5-5-high",
+    "claude-mythos": "gemini-4-argon-high",
     "claude-mythos-5": "gemini-4-argon-high",
     "claude-mythos-5.0": "gemini-4-argon-high",
     "claude-mythos-5-1": "gemini-4-argon-high",

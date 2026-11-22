@@ -381,9 +381,10 @@ class DeepSeekWebProvider(BaseExternalProvider):
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        max_prompt_chars: int = 100_000,
     ) -> str:
         """Formats OpenAI messages and compacted tool schemas into a prompt string for DeepSeek Web."""
-        return format_web_prompt(messages, tools=tools, tool_style="dsml")
+        return format_web_prompt(messages, tools=tools, tool_style="dsml", max_prompt_chars=max_prompt_chars)
 
     def _format_continuation_prompt(
         self,
@@ -485,8 +486,12 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 }])
             return _collect_and_emit(dsml_parser.feed(text))
 
-        # Up to 2 attempts: try continuing existing chat session; on error/overflow, rotate to fresh session
-        for attempt in range(2):
+        # Up to 3 attempts:
+        # 1) Try continuing existing chat session (if cached)
+        # 2) Rotate to fresh session (or compact more aggressively if DeepSeek returns input_exceeds_limit)
+        prompt_char_budget = 100_000
+        last_stream_error: str | None = None
+        for attempt in range(3):
             use_continuation = can_continue and attempt == 0
             if use_continuation and cached_session:
                 sess_id = cached_session["session_id"]
@@ -499,7 +504,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 parent_msg_id = None
                 accumulated_tokens = 0
                 model_type = "deepseek-reasoner" if is_reasoning else "default"
-                prompt_text = self._format_prompt(messages, tools=tools or None)
+                prompt_text = self._format_prompt(messages, tools=tools or None, max_prompt_chars=prompt_char_budget)
 
             pow_header = await self._solve_pow_challenge(client, target_path="/api/v0/chat/completion")
             headers = self.get_auth_headers()
@@ -518,6 +523,8 @@ class DeepSeekWebProvider(BaseExternalProvider):
             }
 
             should_retry_fresh = False
+            should_retry_compact = False
+            last_stream_error = None
             async with client.stream(
                 "POST",
                 f"{self.base_url}/chat/completion",
@@ -557,11 +564,15 @@ class DeepSeekWebProvider(BaseExternalProvider):
                     if not line:
                         continue
                     if not line.startswith("data: "):
-                        if line.startswith("{") and use_continuation and not yielded_any_output:
+                        if line.startswith("{") and not yielded_any_output:
                             try:
                                 err_obj = json.loads(line)
                                 if err_obj.get("code") not in (None, 0):
-                                    should_retry_fresh = True
+                                    err_msg = str(err_obj.get("msg") or err_obj.get("message") or err_obj)
+                                    if use_continuation:
+                                        should_retry_fresh = True
+                                    else:
+                                        last_stream_error = f"DeepSeek API code {err_obj.get('code')}: {err_msg}"
                                     break
                             except Exception:
                                 pass
@@ -583,8 +594,29 @@ class DeepSeekWebProvider(BaseExternalProvider):
                     if ev.get("response_message_id") is not None:
                         response_message_id = ev["response_message_id"]
 
-                    if ev.get("code") not in (None, 0) and use_continuation and not yielded_any_output:
-                        should_retry_fresh = True
+                    # Handle DeepSeek SSE error/hint events (e.g. event: hint -> input_exceeds_limit)
+                    if ev.get("type") == "error" or ev.get("finish_reason") == "input_exceeds_limit" or ev.get("code") not in (None, 0):
+                        err_msg = str(ev.get("content") or ev.get("msg") or ev.get("message") or ev.get("finish_reason") or "Unknown error")
+                        is_too_long = (
+                            ev.get("finish_reason") == "input_exceeds_limit"
+                            or "too long" in err_msg.lower()
+                            or "exceed" in err_msg.lower()
+                        )
+                        if is_too_long and not yielded_any_output and prompt_char_budget > 45_000:
+                            logger.warning(
+                                "DeepSeek Web returned input_exceeds_limit (prompt=%d chars); retrying with tighter 45k budget.",
+                                len(prompt_text),
+                            )
+                            prompt_char_budget = 45_000
+                            should_retry_compact = True
+                            self._chat_sessions.pop(session_key, None)
+                            can_continue = False
+                            break
+                        if use_continuation and not yielded_any_output:
+                            should_retry_fresh = True
+                            break
+                        last_stream_error = err_msg
+                        logger.warning("DeepSeek Web stream error event: %s", err_msg)
                         break
 
                     if ev.get("p") == "response" and ev.get("o") == "BATCH" and isinstance(ev.get("v"), list):
@@ -631,6 +663,9 @@ class DeepSeekWebProvider(BaseExternalProvider):
                         for chunk in _emit_fragment_text(current_fragment_type, token_delta):
                             yield chunk
 
+            if should_retry_compact:
+                dsml_parser = _DSMLStreamParser(req_id, model, schema_map)
+                continue
             if should_retry_fresh or (use_continuation and not yielded_any_output and not dsml_parser.text_buf and not dsml_parser.tool_buf):
                 logger.info("DeepSeek continuation returned empty/error; rotating to a fresh chat session.")
                 self._chat_sessions.pop(session_key, None)
@@ -641,6 +676,21 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
         for chunk in _collect_and_emit(dsml_parser.flush()):
             yield chunk
+
+        # Surface any unrecoverable DeepSeek Web error instead of returning a silent empty turn
+        if last_stream_error and not yielded_any_output:
+            yield {
+                "id": req_id,
+                "object": "chat.completion.chunk",
+                "created": int(time.time()),
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "delta": {"content": f"[DeepSeek Web Error: {last_stream_error}]"},
+                    "finish_reason": "stop",
+                }],
+            }
+            return
 
         # Persist session state so the next turn reuses this exact chat session
         if sess_id and response_message_id is not None and (emitted_content or emitted_tool_calls):

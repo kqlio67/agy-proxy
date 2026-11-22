@@ -273,6 +273,79 @@ class TestClaudeHelper(unittest.TestCase):
         self.assertEqual(restored_content, dummy_content)
         self.assertIn(TARGET_ORIGINAL_GAMES, restored_content)
 
+    def test_build_dynamic_claude_models_bundle_all_sources(self):
+        from agy_proxy.claude_helper import build_dynamic_claude_models_bundle
+
+        live_models = {
+            "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "maxTokens": 1048576, "available_accounts": 2},
+            "gemini-4-neon-web-xhigh": {"displayName": "Gemini 4 Neon XHigh (Web Thinking)", "maxTokens": 1048576, "available_accounts": 1},
+            "gemini-4-hydrogen-web-spark": {"displayName": "Gemini 4 Hydrogen (Web) (Spark)", "maxTokens": 1048576, "available_accounts": 1},
+            "gemini-3.1-pro-preview": {"displayName": "Gemini 3.1 Pro Preview", "maxTokens": 1048576, "available_accounts": 1},
+            # Non-chat / unavailable models should be filtered out
+            "lyria-3.5": {"displayName": "Lyria 3.5", "maxTokens": 1048576, "available_accounts": 1},
+            "gemini-3.8-flash-tts": {"displayName": "Gemini 3.8 Flash TTS", "maxTokens": 1048576, "available_accounts": 1},
+            "gemini-3.1-flash-image": {"displayName": "Gemini 3.1 Flash Image", "maxTokens": 1048576, "available_accounts": 1},
+            "gemma-4-31b-it": {"displayName": "Gemma 4 31B IT", "maxTokens": 262144, "available_accounts": 0},
+        }
+        external_models = [
+            {
+                "id": "openrouter/anthropic/claude-3.7-sonnet",
+                "raw_id": "anthropic/claude-3.7-sonnet",
+                "provider_id": "openrouter",
+                "provider_name": "OpenRouter",
+                "display_name": "Claude 3.7 Sonnet",
+                "context_window": 200000,
+                "supports_tools": True,
+                "supports_thinking": True,
+            },
+            {
+                "id": "deepseek-web/deepseek-reasoner",
+                "raw_id": "deepseek-reasoner",
+                "provider_id": "deepseek-web",
+                "provider_name": "DeepSeek Web (Auth)",
+                "display_name": "DeepSeek R1 (Web Free Thinking)",
+                "context_window": 65536,
+                "supports_tools": True,
+                "supports_thinking": True,
+            },
+            {
+                "id": "chatgpt-web/gpt-4o",
+                "raw_id": "gpt-4o",
+                "provider_id": "chatgpt-web",
+                "provider_name": "ChatGPT Web",
+                "display_name": "GPT-4o (Web Free)",
+                "context_window": 131072,
+                "supports_tools": True,
+                "supports_thinking": False,
+            },
+        ]
+
+        bundle = build_dynamic_claude_models_bundle(live_models=live_models, external_models=external_models)
+        opts_by_id = {o["model"]: o for o in bundle["modelPicker"]["options"]}
+
+        # All enabled chat sources present
+        self.assertIn("gemini-4-neon-xhigh", opts_by_id)
+        self.assertIn("gemini-4-neon-web-xhigh", opts_by_id)
+        self.assertIn("gemini-4-hydrogen-web-spark", opts_by_id)
+        self.assertIn("gemini-3.1-pro-preview", opts_by_id)
+        self.assertIn("openrouter/anthropic/claude-3.7-sonnet", opts_by_id)
+        self.assertIn("deepseek-web/deepseek-reasoner", opts_by_id)
+        self.assertIn("chatgpt-web/gpt-4o", opts_by_id)
+
+        # Non-chat / zero-account models excluded
+        self.assertNotIn("lyria-3.5", opts_by_id)
+        self.assertNotIn("gemini-3.8-flash-tts", opts_by_id)
+        self.assertNotIn("gemini-3.1-flash-image", opts_by_id)
+        self.assertNotIn("gemma-4-31b-it", opts_by_id)
+
+        # Accurate behavesAs & per-model autoCompactWindow
+        self.assertEqual(opts_by_id["gemini-4-neon-xhigh"]["behavesAs"], "claude-opus-4-6")
+        self.assertEqual(opts_by_id["deepseek-web/deepseek-reasoner"]["behavesAs"], "claude-opus-4-6")
+        self.assertEqual(opts_by_id["chatgpt-web/gpt-4o"]["behavesAs"], "claude-sonnet-4-6")
+        self.assertEqual(bundle["modelSettings"]["deepseek-web/deepseek-reasoner"]["autoCompactWindow"], int(65536 * 0.8))
+        self.assertEqual(bundle["modelSettings"]["chatgpt-web/gpt-4o"]["autoCompactWindow"], int(131072 * 0.8))
+        self.assertEqual(bundle["modelSettings"]["gemini-4-neon-xhigh"]["autoCompactWindow"], 800000)
+
 
 if __name__ == "__main__":
     unittest.main()

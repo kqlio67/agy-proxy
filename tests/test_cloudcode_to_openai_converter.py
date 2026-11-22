@@ -386,3 +386,129 @@ def test_cloudcode_sse_translator_finalize_flushes_pending_tools_and_stop():
 
     # Subsequent finalize call returns nothing
     assert translator.finalize() == []
+
+
+def test_openai_to_anthropic_sse_translator_tool_calls_streaming():
+    translator = OpenAIToAnthropicSSETranslator(model_name="deepseek-web/deepseek-reasoner")
+
+    # 1. Thinking + incremental streaming tool_call across chunks
+    c1 = {
+        "choices": [{
+            "index": 0,
+            "delta": {"reasoning_content": "Need to read file"},
+            "finish_reason": None,
+        }]
+    }
+    c2 = {
+        "choices": [{
+            "index": 0,
+            "delta": {
+                "tool_calls": [{
+                    "index": 0,
+                    "id": "call_abc1",
+                    "type": "function",
+                    "function": {"name": "Read", "arguments": '{"file_path": '},
+                }]
+            },
+            "finish_reason": None,
+        }]
+    }
+    c3 = {
+        "choices": [{
+            "index": 0,
+            "delta": {
+                "tool_calls": [{
+                    "index": 0,
+                    "function": {"arguments": '"/tmp/test.py"}'},
+                }]
+            },
+            "finish_reason": "tool_calls",
+        }],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 12},
+    }
+
+    all_events = []
+    for chunk in (c1, c2, c3):
+        all_events.extend(parse_anthropic_sse(translator.process_chunk(chunk)))
+    all_events.extend(parse_anthropic_sse(translator.finalize()))
+
+    thinking_deltas = [e for e in all_events if e["type"] == "content_block_delta" and e["delta"]["type"] == "thinking_delta"]
+    assert any("Need to read file" in e["delta"]["thinking"] for e in thinking_deltas)
+
+    tool_starts = [e for e in all_events if e["type"] == "content_block_start" and e["content_block"]["type"] == "tool_use"]
+    assert len(tool_starts) == 1
+    assert tool_starts[0]["content_block"]["id"] == "call_abc1"
+    assert tool_starts[0]["content_block"]["name"] == "Read"
+
+    json_deltas = [e for e in all_events if e["type"] == "content_block_delta" and e["delta"]["type"] == "input_json_delta"]
+    assert len(json_deltas) == 1
+    assert json.loads(json_deltas[0]["delta"]["partial_json"]) == {"file_path": "/tmp/test.py"}
+
+    msg_deltas = [e for e in all_events if e["type"] == "message_delta"]
+    assert len(msg_deltas) == 1
+    assert msg_deltas[0]["delta"]["stop_reason"] == "tool_use"
+
+
+def test_openai_to_anthropic_sse_translator_eof_finalize_and_think_tags():
+    translator = OpenAIToAnthropicSSETranslator(model_name="chatgpt-web/gpt-4o")
+
+    c1 = {
+        "choices": [{
+            "index": 0,
+            "delta": {"content": "<think>plan</think>Running tool now"},
+            "finish_reason": None,
+        }]
+    }
+    c2 = {
+        "choices": [{
+            "index": 0,
+            "delta": {
+                "tool_calls": [{
+                    "index": 0,
+                    "id": "call_web_1",
+                    "type": "function",
+                    "function": {"name": "Bash", "arguments": '{"command": "pwd"}'},
+                }]
+            },
+            "finish_reason": None,  # EOF before finish_reason
+        }]
+    }
+
+    events = []
+    events.extend(parse_anthropic_sse(translator.process_chunk(c1)))
+    events.extend(parse_anthropic_sse(translator.process_chunk(c2)))
+    events.extend(parse_anthropic_sse(translator.finalize()))
+    assert translator.finalize() == []
+
+    types = [e["type"] for e in events]
+    assert "message_start" in types
+    assert "message_stop" in types
+    assert any(e["type"] == "content_block_delta" and e["delta"].get("thinking") == "plan" for e in events)
+    assert any(e["type"] == "content_block_delta" and e["delta"].get("text") == "Running tool now" for e in events)
+    assert any(e["type"] == "content_block_start" and e["content_block"].get("name") == "Bash" for e in events)
+    msg_delta = next(e for e in events if e["type"] == "message_delta")
+    assert msg_delta["delta"]["stop_reason"] == "tool_use"
+
+
+def test_openai_response_to_anthropic_tool_calls_stop_reason():
+    openai_res = {
+        "id": "chatcmpl-tool",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{
+                    "id": "call_xyz",
+                    "type": "function",
+                    "function": {"name": "Glob", "arguments": '{"pattern": "*.py"}'},
+                }],
+            },
+            "finish_reason": "tool_calls",
+        }],
+        "usage": {"prompt_tokens": 15, "completion_tokens": 10},
+    }
+    ant_res = openai_response_to_anthropic(openai_res, model_name="openrouter/qwen-coder")
+    assert ant_res["stop_reason"] == "tool_use"
+    assert ant_res["content"][0]["type"] == "tool_use"
+    assert ant_res["content"][0]["name"] == "Glob"
+    assert ant_res["content"][0]["input"] == {"pattern": "*.py"}

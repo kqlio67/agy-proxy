@@ -214,7 +214,7 @@ def clean_gemini_text(text: str) -> str:
 class GeminiWebSession(AccountSession):
     """
     Manages gemini.google.com web sessions via browser cookies (experimental).
-    Auto-fetches cookies from Helium/Chrome via CDP (Chrome DevTools Protocol) or direct HAR / Cookie import.
+    Auto-fetches cookies from Chrome via CDP (Chrome DevTools Protocol) or direct HAR / Cookie import.
     auth_method = 'gemini_web'
     """
 
@@ -1396,12 +1396,13 @@ class GeminiWebSession(AccountSession):
             return False
         try:
             # 1. Discover the live WebSocket debugger URL
-            version_url = f"http://127.0.0.1:{self.cdp_port}/json/version"
+            cdp_port = getattr(self, "cdp_port", 9222) or 9222
+            version_url = f"http://127.0.0.1:{cdp_port}/json/version"
             try:
                 with _urllib_req.urlopen(version_url, timeout=3) as resp:
                     version_info = json.loads(resp.read().decode())
             except Exception as e:
-                logger.warning("[GeminiWeb] CDP version endpoint unreachable at port %d: %s", self.cdp_port, e)
+                logger.warning("[GeminiWeb] CDP version endpoint unreachable at port %d: %s", cdp_port, e)
                 return False
 
             ws_url = version_info.get("webSocketDebuggerUrl")
@@ -1992,7 +1993,7 @@ class GeminiWebSession(AccountSession):
         if not self._cookies.get("__Secure-1PSID"):
             refreshed = await self.refresh_cookies_from_browser()
             if not refreshed:
-                yield {"type": "error", "message": "No browser cookies available. Open Helium / Chrome with gemini.google.com logged in or import cookies."}
+                yield {"type": "error", "message": "No browser cookies available. Open Chrome with gemini.google.com logged in or import cookies."}
                 return
 
         # 2. Ensure AT token
