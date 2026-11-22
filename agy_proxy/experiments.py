@@ -85,6 +85,16 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "agents",
         "desc": "v2.34.0 Flag: Enables Orchestrator model selection settings UI and plan-and-execute coordinator",
     },
+    "disable-teamwork-forced-flash-model": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.34.0 Flag: Prevents forcing Gemini Flash on Teamwork agents, allowing flagship model selection",
+    },
+    "enable-subagent-dropdown-models": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.34.0 Flag: Enables model selection dropdown for subagents in UI",
+    },
     "enable-deepagent": {
         "value": True,
         "category": "agents",
@@ -445,6 +455,11 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "value": True,
         "category": "rag_context",
         "desc": "v2.34.0 Flag: Enables manual context window size selection and token budget controls in UI",
+    },
+    "enable-context-role": {
+        "value": True,
+        "category": "rag_context",
+        "desc": "v2.34.0 Flag: Enables explicit context role tags in conversation",
     },
     "Chat__enable_chat_folder_context_selection": {
         "value": True,
@@ -1705,6 +1720,10 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
 
 # Optimized non-bool flag overrides
 NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
+    "ambient_disabled_models": {
+        "stringValue": "",
+        "desc": "v2.34.0 Optimization: Clears Google disabled models blacklist to prevent blocking BYOM or legacy models",
+    },
     "orchestrator-model-roles": {
         "stringValue": '{\n      "orchestrators": [\n        "gemini-4-neon",\n        "gemini-4-carbon",\n        "gemini-4-argon",\n        "claude-opus-5-5"\n      ],\n      "executors": [\n        "gemini-4-hydrogen",\n        "claude-sonnet-5-5"\n      ]\n    }',
         "desc": "v2.34.0 String Value: Configures orchestrator and executor models for Antigravity orchestrator mode",
