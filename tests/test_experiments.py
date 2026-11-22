@@ -336,10 +336,10 @@ def test_enhance_list_experiments_input_immutability():
 
 
 def test_v2_26_0_updates():
-    """Verify v2.29.0, v2.31.0 & v2.33.0 User-Agent, experiment IDs, and experimental flags."""
+    """Verify v2.29.0, v2.31.0, v2.33.0 & v2.34.0 User-Agent, experiment IDs, and experimental flags."""
     from agy_proxy.auth.constants import USER_AGENT
-    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0"))
-    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026"))
+    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0"))
+    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980"))
 
     payload = get_default_experiments_payload()
     exp_ids = payload["experimentIds"]
@@ -948,8 +948,8 @@ def test_v2_33_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert "2.33.0" in USER_AGENT
-    assert "1023160026" in USER_AGENT
+    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0"))
+    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980"))
 
     # 2. Curated safe flags
     v2_33_flags = [
@@ -1040,6 +1040,69 @@ def test_enhance_available_models_neon_unlocking():
     mids = enhanced["agentModelSorts"][0]["groups"][0]["modelIds"]
     assert mids.index("gemini-4-neon-medium") < mids.index("gemini-3.8-flash-high")
     assert mids.index("gemini-pro-orchestrator-neon") < mids.index("gemini-3.8-flash-high")
+
+
+def test_v2_34_0_flags_and_capabilities():
+    """Verify Antigravity v2.34.0 User-Agent, live experiment IDs, groupedModels, and orchestrator architecture."""
+    from agy_proxy.auth.constants import USER_AGENT
+    from agy_proxy.experiments import (
+        CURATED_SAFE_FLAGS,
+        CURATED_EXPERIMENT_IDS,
+        NON_BOOL_OPTIMIZATIONS,
+        enhance_list_experiments,
+        enhance_available_models,
+        enhance_fetch_config,
+    )
+
+    # 1. User-Agent
+    assert "2.34.0" in USER_AGENT
+    assert "1026637980" in USER_AGENT
+
+    # 2. Curated flags
+    assert "enable-orchestrator-model-selection" in CURATED_SAFE_FLAGS
+    assert CURATED_SAFE_FLAGS["enable-orchestrator-model-selection"]["value"] is True
+    assert "context-window-selector" in CURATED_SAFE_FLAGS
+    assert CURATED_SAFE_FLAGS["context-window-selector"]["value"] is True
+    assert "orchestrator-model-roles" in NON_BOOL_OPTIMIZATIONS
+
+    # 3. Experiment IDs
+    v2_34_ids = [
+        105887299, 106015333, 106021688, 106123597, 106123599, 106140402, 106380926,
+        106644204, 106644207, 106666584, 106749606, 106760947, 106825242, 106825244,
+        106865005, 106931271, 107002400, 107002418, 107032004, 107032006, 107032102,
+        107032122, 107042622, 107086992, 107087011, 107087014, 107087033,
+    ]
+    for eid in v2_34_ids:
+        assert eid in CURATED_EXPERIMENT_IDS
+
+    # 4. Flags enhancement
+    upstream = {"experimentIds": [], "flags": []}
+    enhanced_exp = enhance_list_experiments(upstream, config_override={"enabled": True, "mode": "curated", "custom_overrides": {}})
+    fmap = {f["name"]: f for f in enhanced_exp["flags"]}
+    assert fmap["enable-orchestrator-model-selection"]["boolValue"] is True
+    assert fmap["context-window-selector"]["boolValue"] is True
+    assert "orchestrators" in fmap["orchestrator-model-roles"]["stringValue"]
+
+    # 5. Models enhancement
+    mock_models = {
+        "models": {
+            "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "model": "MODEL_PLACEHOLDER_M535"},
+            "gemini-4-hydrogen-xhigh": {"displayName": "Gemini 4 Hydrogen (XHigh)", "model": "MODEL_PLACEHOLDER_M528"},
+            "claude-opus-5-5-high": {"displayName": "Claude Opus 5.5 (High)", "model": "MODEL_PLACEHOLDER_M402"},
+            "gpt-oss-120b-medium": {"displayName": "GPT-OSS 120B (Medium)", "model": "MODEL_PLACEHOLDER_M410"},
+        }
+    }
+    enhanced_m = enhance_available_models(mock_models)
+    assert enhanced_m["defaultAgentModelId"] == "gemini-4-neon-high"
+    assert "groupedModels" in enhanced_m
+    assert "gemini-4-neon" in enhanced_m["groupedModels"]
+    assert "claude-sonnet-5-5" in enhanced_m["groupedModels"]
+    assert enhanced_m["models"]["gemini-4-neon-xhigh"]["thinkingLevel"] == 100
+    assert enhanced_m["models"]["gemini-4-hydrogen-xhigh"]["thinkingLevel"] == 100
+    assert enhanced_m["models"]["claude-opus-5-5-high"]["maxTokens"] == 1000000
+    assert enhanced_m["models"]["claude-opus-5-5-high"]["maxOutputTokens"] == 128000
+    assert enhanced_m["models"]["gpt-oss-120b-medium"]["maxTokens"] == 131072
+    assert enhanced_m["models"]["gpt-oss-120b-medium"]["tagTitle"] == "Notice"
 
 
 

@@ -822,7 +822,15 @@ def _apply_thinking_config(
         effort_val = str(thinking_req["effort"]).strip().lower()
 
     if effort_val:
-        effort_map = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH", "xhigh": "HIGH", "max": "HIGH"}
+        effort_map = {
+            "low": "LOW",
+            "medium": "MEDIUM",
+            "high": "HIGH",
+            "xhigh": "XHIGH",
+            "extra_high": "XHIGH",
+            "extra-high": "XHIGH",
+            "max": "HIGH",
+        }
         if effort_val in effort_map:
             thinking_config["thinkingLevel"] = effort_map[effort_val]
     elif thinking_req and isinstance(thinking_req, dict) and thinking_req.get("type") == "adaptive":
@@ -866,9 +874,11 @@ def _apply_thinking_config(
         else:
             thinking_config.pop("thinkingLevel", None)
     elif not backend_model.startswith("claude-"):
-        # For Google Gemini models using dynamic budget (-1), set appropriate thinkingLevel (HIGH, MEDIUM, LOW)
+        # For Google Gemini models using dynamic budget (-1), set appropriate thinkingLevel (XHIGH, HIGH, MEDIUM, LOW)
         if "thinkingLevel" not in thinking_config and thinking_config.get("thinkingBudget") == -1:
-            if backend_model.endswith("-high") or "high" in backend_model:
+            if backend_model.endswith("-xhigh") or "xhigh" in backend_model or "extra" in backend_model:
+                thinking_config["thinkingLevel"] = "XHIGH"
+            elif backend_model.endswith("-high") or "high" in backend_model:
                 thinking_config["thinkingLevel"] = "HIGH"
             elif backend_model.endswith("-medium") or "medium" in backend_model:
                 thinking_config["thinkingLevel"] = "MEDIUM"

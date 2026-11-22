@@ -202,12 +202,21 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                 m_entry["thinkingLevel"] = thinking_level
             models_dict[m] = m_entry
         sorted_model_ids = [
+            "gemini-4-neon-high",
+            "gemini-4-neon-medium",
+            "gemini-4-neon-low",
+            "gemini-4-neon-xhigh",
+            "gemini-4-neon",
+            "gemini-pro-orchestrator-neon",
             "gemini-4-argon-medium",
             "gemini-4-argon-high",
             "gemini-4-argon-low",
             "gemini-4-argon",
             "gemini-4-hydrogen-high",
             "gemini-4-hydrogen-xhigh",
+            "gemini-4-hydrogen-tiered-high",
+            "gemini-4-hydrogen-tiered-xhigh",
+            "gemini-4-hydrogen-sonar",
             "gemini-4-hydrogen-medium",
             "gemini-4-hydrogen-low",
             "gemini-4-hydrogen",
@@ -232,7 +241,59 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
         ]
         return {
             "models": models_dict,
-            "defaultAgentModelId": "gemini-4-hydrogen-medium",
+            "defaultAgentModelId": "gemini-4-neon-high",
+            "groupedModels": {
+                "gemini-4-argon": {
+                    "displayName": "Gemini 4 Argon",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                    ],
+                },
+                "gemini-4-neon": {
+                    "displayName": "Gemini 4 Neon",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                        {"thinkingSuffix": "xhigh", "thinkingDisplayName": "Extra High"},
+                    ],
+                },
+                "claude-sonnet-5-5": {
+                    "displayName": "Claude Sonnet 5.5",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                    ],
+                },
+                "gemini-4-hydrogen": {
+                    "displayName": "Gemini 4 Hydrogen",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                        {"thinkingSuffix": "xhigh", "thinkingDisplayName": "Extra High"},
+                    ],
+                },
+                "claude-opus-5-5": {
+                    "displayName": "Claude Opus 5.5",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                    ],
+                },
+                "gemini-3.8-flash": {
+                    "displayName": "Gemini 3.8 Flash",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                    ],
+                },
+            },
             "agentModelSorts": [
                 {
                     "displayName": "Recommended",

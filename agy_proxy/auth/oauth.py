@@ -742,13 +742,18 @@ class AntigravityOAuthSession(AccountSession):
         for k in ("gemini", "3p", "argon"):
             max_limit = 0.0
             for rk, rv in self.rate_limited_models.items():
-                rk_is_argon = (rk == "argon") or is_argon_model(rk)
-                rk_is_3p = False if rk_is_argon else is_3p_model(rk)
-                matches = (
-                    (k == "argon" and rk_is_argon)
-                    or (k == "3p" and rk_is_3p)
-                    or (k == "gemini" and not rk_is_3p and not rk_is_argon)
-                )
+                if rk == k:
+                    matches = True
+                elif rk in ("gemini", "3p", "argon"):
+                    matches = False
+                else:
+                    rk_is_argon = is_argon_model(rk)
+                    rk_is_3p = False if rk_is_argon else is_3p_model(rk)
+                    matches = (
+                        (k == "argon" and rk_is_argon)
+                        or (k == "3p" and rk_is_3p)
+                        or (k == "gemini" and not rk_is_3p and not rk_is_argon)
+                    )
                 if matches and rv > max_limit:
                     max_limit = rv
             cooldown = max(0, int(max_limit - now)) if max_limit > now else 0

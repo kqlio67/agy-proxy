@@ -80,6 +80,11 @@ EXPERIMENT_CATEGORIES = {
 
 CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
     # --- Autonomous Agents & Swarm Coordination ---
+    "enable-orchestrator-model-selection": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.34.0 Flag: Enables Orchestrator model selection settings UI and plan-and-execute coordinator",
+    },
     "enable-deepagent": {
         "value": True,
         "category": "agents",
@@ -436,6 +441,11 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
     },
 
     # --- RAG, Codebase Awareness & Context Windows ---
+    "context-window-selector": {
+        "value": True,
+        "category": "rag_context",
+        "desc": "v2.34.0 Flag: Enables manual context window size selection and token budget controls in UI",
+    },
     "Chat__enable_chat_folder_context_selection": {
         "value": True,
         "category": "rag_context",
@@ -1695,6 +1705,14 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
 
 # Optimized non-bool flag overrides
 NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
+    "orchestrator-model-roles": {
+        "stringValue": '{\n      "orchestrators": [\n        "gemini-4-neon",\n        "gemini-4-carbon",\n        "gemini-4-argon",\n        "claude-opus-5-5"\n      ],\n      "executors": [\n        "gemini-4-hydrogen",\n        "claude-sonnet-5-5"\n      ]\n    }',
+        "desc": "v2.34.0 String Value: Configures orchestrator and executor models for Antigravity orchestrator mode",
+    },
+    "tool-output-max-bytes": {
+        "intValue": "102400",
+        "desc": "v2.34.0 Int Value: Maximum tool output size in bytes (expanded to 100KB)",
+    },
     "deepagent-arm": {
         "stringValue": "treatment",
         "desc": "Activates deepagent multi-agent treatment cohort for autonomous subagents",
@@ -1968,6 +1986,11 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     106644190, 106644197, 106784317, 106788243, 106788247, 106788251, 106808527,
     106933312, 106939313, 106949161, 107002378, 107002392, 107032007, 107032052,
     107034214, 107036253, 107045198, 107045206, 107086970, 107086985,
+    # v2.34.0 Experiment IDs (Orchestrator Mode, Claude 5.5 Adaptive, Context Window Selector, Live Traffic CL: 1026637980)
+    105887299, 106015333, 106021688, 106123597, 106123599, 106140402, 106380926,
+    106644204, 106644207, 106666584, 106749606, 106760947, 106825242, 106825244,
+    106865005, 106931271, 107002400, 107002418, 107032004, 107032006, 107032102,
+    107032122, 107042622, 107086992, 107087011, 107087014, 107087033,
 ]
 
 
@@ -2254,7 +2277,7 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         ("gemini-4-neon-high", "MODEL_PLACEHOLDER_M532", 3),
         ("gemini-4-neon-medium", "MODEL_PLACEHOLDER_M533", 2),
         ("gemini-4-neon-low", "MODEL_PLACEHOLDER_M534", 1),
-        ("gemini-4-neon-xhigh", "MODEL_PLACEHOLDER_M535", 4),
+        ("gemini-4-neon-xhigh", "MODEL_PLACEHOLDER_M535", 100),
     ):
         if _n_k in models and isinstance(models[_n_k], dict):
             models[_n_k]["disabled"] = False
@@ -2272,9 +2295,13 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         models["gemini-pro-orchestrator-neon"]["disabled"] = False
         models["gemini-pro-orchestrator-neon"]["recommended"] = True
         models["gemini-pro-orchestrator-neon"]["tagTitle"] = "New"
+        models["gemini-pro-orchestrator-neon"]["tagDescription"] = "Neon that may offload routine steps to Hydrogen. Same Neon-level quality, fewer tokens used."
         models["gemini-pro-orchestrator-neon"]["displayName"] = "Orchestrator (Neon)"
         models["gemini-pro-orchestrator-neon"]["modelProvider"] = "Google"
         models["gemini-pro-orchestrator-neon"].setdefault("model", "MODEL_PLACEHOLDER_M537")
+        models["gemini-pro-orchestrator-neon"]["maxTokens"] = 1048576
+        models["gemini-pro-orchestrator-neon"]["maxOutputTokens"] = 262144
+        models["gemini-pro-orchestrator-neon"]["thinkingLevel"] = 100
 
     if "gemini-4-argon-disabled" in models:
         # Promote gemini-4-argon-disabled → gemini-4-argon (single clean entry, no duplicate)
@@ -2341,7 +2368,10 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         ("gemini-4-hydrogen-high", "MODEL_PLACEHOLDER_M525", 3),
         ("gemini-4-hydrogen-medium", "MODEL_PLACEHOLDER_M526", 2),
         ("gemini-4-hydrogen-low", "MODEL_PLACEHOLDER_M527", 1),
-        ("gemini-4-hydrogen-xhigh", "MODEL_PLACEHOLDER_M528", 4),
+        ("gemini-4-hydrogen-xhigh", "MODEL_PLACEHOLDER_M528", 100),
+        ("gemini-4-hydrogen-tiered-high", "MODEL_PLACEHOLDER_M530", 3),
+        ("gemini-4-hydrogen-tiered-xhigh", "MODEL_PLACEHOLDER_M531", 100),
+        ("gemini-4-hydrogen-sonar", "MODEL_PLACEHOLDER_M578", 1),
     ):
         if _h_k in models and isinstance(models[_h_k], dict):
             models[_h_k]["disabled"] = False
@@ -2349,7 +2379,7 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
             models[_h_k]["tagTitle"] = "New"
             models[_h_k].setdefault("model", _h_ph)
             models[_h_k].setdefault("thinkingLevel", _h_lvl)
-            models[_h_k].setdefault("maxOutputTokens", 262144)
+            models[_h_k].setdefault("maxOutputTokens", 65536 if "sonar" in _h_k else 262144)
             models[_h_k].setdefault("supportsImages", True)
             models[_h_k].setdefault("supportsVideo", True)
             models[_h_k].setdefault("supportsThinking", True)
@@ -2372,7 +2402,8 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
             models[_c_k]["apiProvider"] = "Anthropic"
             models[_c_k].setdefault("model", _c_ph)
             models[_c_k].setdefault("thinkingLevel", _c_lvl)
-            models[_c_k].setdefault("maxOutputTokens", 65536)
+            models[_c_k]["maxTokens"] = 1000000
+            models[_c_k]["maxOutputTokens"] = 128000
             models[_c_k].setdefault("supportsImages", True)
             models[_c_k].setdefault("supportsThinking", True)
             models[_c_k].pop("betaWarningMessage", None)
@@ -2385,16 +2416,19 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
 
     if "gpt-oss-120b-medium" in models and isinstance(models["gpt-oss-120b-medium"], dict):
         models["gpt-oss-120b-medium"]["tagTitle"] = "Notice"
-        models["gpt-oss-120b-medium"]["tagDescription"] = "Third-party open-weights model"
+        models["gpt-oss-120b-medium"]["tagDescription"] = "GPT-OSS will be removed from Antigravity on November 30, 2026."
         models["gpt-oss-120b-medium"]["displayName"] = "GPT-OSS 120B (Medium)"
         models["gpt-oss-120b-medium"]["modelProvider"] = "OpenAI"
+        models["gpt-oss-120b-medium"]["maxTokens"] = 131072
+        models["gpt-oss-120b-medium"]["maxOutputTokens"] = 32768
 
     for _cb_k in ("gemini-4-carbon", "gemini-4-carbon-disabled", "gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low"):
         if _cb_k in models and isinstance(models[_cb_k], dict):
             models[_cb_k]["disabled"] = True
             models[_cb_k]["tagTitle"] = "Unavailable"
-            models[_cb_k]["tagDescription"] = "Not available with your plan"
+            models[_cb_k]["tagDescription"] = "Gemini 4 Carbon is currently available to Ultra plan subscribers."
             models[_cb_k]["modelProvider"] = "Google"
+            models[_cb_k]["maxOutputTokens"] = 262144
 
     # Clean deprecation warning messages while preserving authentic badges (Notice, Unavailable, New)
     for m_k, m_info in models.items():
@@ -2736,6 +2770,69 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
                     q_info["remainingFraction"] = 1.0
                 q_info["disabled"] = False
 
+    # 10. Update defaultAgentModelId to authentic v2.34.0 flagship
+    data["defaultAgentModelId"] = "gemini-4-neon-high"
+
+    # 11. Inject authentic groupedModels for v2.34.0 Orchestrator Settings and thinking-level selector
+    grouped_models_def = {
+        "gemini-4-argon": {
+            "displayName": "Gemini 4 Argon",
+            "supportedThinkingLevels": [
+                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+            ],
+        },
+        "gemini-4-neon": {
+            "displayName": "Gemini 4 Neon",
+            "supportedThinkingLevels": [
+                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                {"thinkingSuffix": "xhigh", "thinkingDisplayName": "Extra High"},
+            ],
+        },
+        "claude-sonnet-5-5": {
+            "displayName": "Claude Sonnet 5.5",
+            "supportedThinkingLevels": [
+                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+            ],
+        },
+        "gemini-4-hydrogen": {
+            "displayName": "Gemini 4 Hydrogen",
+            "supportedThinkingLevels": [
+                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                {"thinkingSuffix": "xhigh", "thinkingDisplayName": "Extra High"},
+            ],
+        },
+        "claude-opus-5-5": {
+            "displayName": "Claude Opus 5.5",
+            "supportedThinkingLevels": [
+                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+            ],
+        },
+        "gemini-3.8-flash": {
+            "displayName": "Gemini 3.8 Flash",
+            "supportedThinkingLevels": [
+                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+            ],
+        },
+    }
+    if "groupedModels" not in data or not isinstance(data.get("groupedModels"), dict):
+        data["groupedModels"] = grouped_models_def
+    else:
+        for gk, gv in grouped_models_def.items():
+            if gk not in data["groupedModels"]:
+                data["groupedModels"][gk] = gv
+
     return data
 
 
@@ -3035,11 +3132,31 @@ def enhance_fetch_config(
         ("gemini-4-argon-medium", "Gemini 4 Argon (Medium)", "MEDIUM", "MODEL_PLACEHOLDER_M418"),
         ("gemini-4-argon-low", "Gemini 4 Argon (Low)", "LOW", "MODEL_PLACEHOLDER_M419"),
     ]
+    neon_specs = [
+        ("gemini-4-neon-high", "Gemini 4 Neon (High)", "HIGH", "MODEL_PLACEHOLDER_M532"),
+        ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)", "MEDIUM", "MODEL_PLACEHOLDER_M533"),
+        ("gemini-4-neon-low", "Gemini 4 Neon (Low)", "LOW", "MODEL_PLACEHOLDER_M534"),
+        ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", "XHIGH", "MODEL_PLACEHOLDER_M535"),
+    ]
+    orchestrator_specs = [
+        ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", "XHIGH", "MODEL_PLACEHOLDER_M537"),
+    ]
     hydrogen_specs = [
         ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)", "HIGH", "MODEL_PLACEHOLDER_M525"),
         ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)", "MEDIUM", "MODEL_PLACEHOLDER_M526"),
         ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)", "LOW", "MODEL_PLACEHOLDER_M527"),
         ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)", "XHIGH", "MODEL_PLACEHOLDER_M528"),
+        ("gemini-4-hydrogen-tiered-high", "Gemini 4 Hydrogen (Tiered High)", "HIGH", "MODEL_PLACEHOLDER_M530"),
+        ("gemini-4-hydrogen-tiered-xhigh", "Gemini 4 Hydrogen (Tiered XHigh)", "XHIGH", "MODEL_PLACEHOLDER_M531"),
+        ("gemini-4-hydrogen-sonar", "Gemini 4 Hydrogen Sonar", "LOW", "MODEL_PLACEHOLDER_M578"),
+    ]
+    claude_5_5_specs = [
+        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)", "HIGH", "MODEL_PLACEHOLDER_M402", "claude-opus-5-5"),
+        ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)", "MEDIUM", "MODEL_PLACEHOLDER_M401", "claude-opus-5-5"),
+        ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)", "LOW", "MODEL_PLACEHOLDER_M400", "claude-opus-5-5"),
+        ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)", "HIGH", "MODEL_PLACEHOLDER_M405", "claude-sonnet-5-5"),
+        ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)", "MEDIUM", "MODEL_PLACEHOLDER_M404", "claude-sonnet-5-5"),
+        ("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)", "LOW", "MODEL_PLACEHOLDER_M403", "claude-sonnet-5-5"),
     ]
     tab_specs = [
         (
@@ -3153,6 +3270,130 @@ def enhance_fetch_config(
                     }
                 )
 
+        for exp_name, disp_name, think_lvl, enum_name in neon_specs:
+            if exp_name not in existing_names:
+                experiences.append(
+                    {
+                        "name": exp_name,
+                        "model": {
+                            "modelId": "gemini-4-neon",
+                            "name": "models/gemini-4-neon",
+                            "displayName": disp_name,
+                            "baseModelId": "gemini-4-neon",
+                            "version": "4.0-neon-11-2026",
+                            "description": "Gemini 4 Neon",
+                            "inputTokenLimit": 1048576,
+                            "outputTokenLimit": 262144,
+                            "supportedThinkingLevels": ["LOW", "MEDIUM", "HIGH", "XHIGH"],
+                            "supportedFeatures": [
+                                "AUDIO_INPUT",
+                                "BROWSE_AS_A_TOOL",
+                                "CODE_EXECUTION",
+                                "DOCUMENT_INPUT",
+                                "FUNCTION_CALLING",
+                                "IMAGE_INPUT",
+                                "JSON_SCHEMA_OUTPUT",
+                                "SEARCH_AS_A_TOOL",
+                                "THINKING",
+                                "THINKING_LEVEL",
+                                "TOP_P",
+                                "VIDEO_INPUT",
+                            ],
+                            "generationConfig": {
+                                "thinkingConfig": {
+                                    "includeThoughts": True,
+                                    "thinkingLevel": think_lvl,
+                                },
+                                "maxOutputTokens": 262144,
+                            },
+                            "modelProvider": "GOOGLE",
+                        },
+                        "surfaceConfig": {
+                            "clientModelEnumName": enum_name,
+                            "tags": [{"title": "New"}],
+                        },
+                    }
+                )
+
+        for exp_name, disp_name, think_lvl, enum_name in orchestrator_specs:
+            if exp_name not in existing_names:
+                experiences.append(
+                    {
+                        "name": exp_name,
+                        "model": {
+                            "modelId": "gemini-pro-orchestrator-neon",
+                            "name": "models/gemini-pro-orchestrator-neon",
+                            "displayName": disp_name,
+                            "baseModelId": "gemini-pro-orchestrator-neon",
+                            "version": "4.0-neon-orchestrator-11-2026",
+                            "description": "Antigravity Plan-and-Execute Neon Orchestrator",
+                            "inputTokenLimit": 1048576,
+                            "outputTokenLimit": 262144,
+                            "supportedThinkingLevels": ["XHIGH"],
+                            "supportedFeatures": [
+                                "AUDIO_INPUT",
+                                "CODE_EXECUTION",
+                                "DOCUMENT_INPUT",
+                                "FUNCTION_CALLING",
+                                "IMAGE_INPUT",
+                                "JSON_SCHEMA_OUTPUT",
+                                "THINKING",
+                                "THINKING_LEVEL",
+                                "VIDEO_INPUT",
+                            ],
+                            "generationConfig": {
+                                "thinkingConfig": {
+                                    "includeThoughts": True,
+                                    "thinkingLevel": think_lvl,
+                                },
+                                "maxOutputTokens": 262144,
+                            },
+                            "modelProvider": "GOOGLE",
+                        },
+                        "surfaceConfig": {
+                            "clientModelEnumName": enum_name,
+                            "tags": [{"title": "New"}],
+                        },
+                    }
+                )
+
+        for exp_name, disp_name, think_lvl, enum_name, b_mid in claude_5_5_specs:
+            if exp_name not in existing_names:
+                experiences.append(
+                    {
+                        "name": exp_name,
+                        "model": {
+                            "modelId": b_mid,
+                            "name": f"models/{b_mid}",
+                            "displayName": disp_name,
+                            "baseModelId": b_mid,
+                            "version": b_mid,
+                            "description": disp_name,
+                            "inputTokenLimit": 1000000,
+                            "outputTokenLimit": 128000,
+                            "supportedThinkingLevels": ["LOW", "MEDIUM", "HIGH"],
+                            "supportedFeatures": [
+                                "FUNCTION_CALLING",
+                                "IMAGE_INPUT",
+                                "THINKING",
+                                "THINKING_LEVEL",
+                            ],
+                            "generationConfig": {
+                                "thinkingConfig": {
+                                    "includeThoughts": True,
+                                    "thinkingLevel": think_lvl,
+                                },
+                                "maxOutputTokens": 128000,
+                            },
+                            "modelProvider": "ANTHROPIC",
+                        },
+                        "surfaceConfig": {
+                            "clientModelEnumName": enum_name,
+                            "tags": [{"title": "New"}],
+                        },
+                    }
+                )
+
         for exp_name, disp_name, enum_name, in_lim, out_lim in tab_specs:
             if exp_name not in existing_names:
                 experiences.append(
@@ -3190,12 +3431,20 @@ def enhance_fetch_config(
         agent_exp = surface_cfg.get("agentExperiences")
         if isinstance(agent_exp, dict) and isinstance(agent_exp.get("experienceNames"), list):
             exp_names_list = agent_exp["experienceNames"]
+            for exp_name, _, _, _, _ in reversed(claude_5_5_specs):
+                if exp_name not in exp_names_list:
+                    exp_names_list.insert(0, exp_name)
             for exp_name, _, _, _ in reversed(hydrogen_specs):
                 if exp_name not in exp_names_list:
                     exp_names_list.insert(0, exp_name)
             for exp_name, _, _, _ in reversed(argon_specs):
                 if exp_name not in exp_names_list:
                     exp_names_list.insert(0, exp_name)
+            for exp_name, _, _, _ in reversed(neon_specs):
+                if exp_name not in exp_names_list:
+                    exp_names_list.insert(0, exp_name)
+            for exp_name, _, _, _ in reversed(orchestrator_specs):
+                if exp_name not in exp_names_list:
                     exp_names_list.insert(0, exp_name)
             for exp_name, _, _, _, _ in tab_specs:
                 if exp_name not in exp_names_list:

@@ -625,7 +625,9 @@ class TestSchemas(unittest.TestCase):
         self.assertEqual(get_model_context_window("gemini-3.1-pro-high"), 2097152)
         self.assertEqual(get_model_context_window("claude-sonnet-4-6"), 200000)
         self.assertEqual(get_model_context_window("deepseek-r1"), 65536)
-        self.assertEqual(get_model_context_window("gpt-oss-120b"), 128000)
+        self.assertEqual(get_model_context_window("gpt-oss-120b"), 131072)
+        self.assertEqual(get_model_context_window("claude-sonnet-5-5"), 1000000)
+        self.assertEqual(get_model_context_window("claude-opus-5-5"), 1000000)
         self.assertEqual(get_model_context_window(None), 200000)
 
         # Service tier in requests
