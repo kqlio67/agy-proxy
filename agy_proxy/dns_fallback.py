@@ -251,28 +251,8 @@ def patched_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
 
 
 def prewarm_critical_dns():
-    """Background worker to pre-populate and periodically refresh DNS cache for critical Google endpoints."""
-    def _worker():
-        while True:
-            for h in CRITICAL_GOOGLE_HOSTS:
-                try:
-                    # Try system resolver first to update cache
-                    res = _ORIG_GETADDRINFO(h, 443, socket.AF_INET)
-                    ips = [x[4][0] for x in res if len(x) > 4 and x[4]]
-                    if ips:
-                        with _CACHE_LOCK:
-                            _LAST_KNOWN_IPS[h] = ips
-                            _DNS_CACHE[h] = (ips, time.time() + _DEFAULT_TTL)
-                except Exception:
-                    # Fall back to public DNS
-                    try:
-                        query_public_dns_a(h)
-                    except Exception:
-                        pass
-            time.sleep(180.0)  # Refresh every 3 minutes
-
-    t = threading.Thread(target=_worker, daemon=True, name="dns_prewarm")
-    t.start()
+    """No-op: DNS resolution is purely on-demand to prevent unprompted background network traffic."""
+    pass
 
 
 def install_dns_fallback():

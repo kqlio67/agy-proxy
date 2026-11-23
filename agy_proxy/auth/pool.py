@@ -1029,14 +1029,18 @@ class AccountPool:
 
             async def _init_acc(a: AccountSession):
                 try:
-                    await a.get_valid_token()
-                    await a.fetch_user_info()
-                    await a.initialize_project()
-                    if hasattr(a, "fetch_licenses"):
+                    if hasattr(a, "is_token_valid") and not a.is_token_valid():
+                        await a.get_valid_token()
+                    if not a.email or a.email == "unknown@gmail.com":
+                        await a.fetch_user_info()
+                    if not getattr(a, "project_id", None):
+                        await a.initialize_project()
+                    if hasattr(a, "fetch_licenses") and not getattr(a, "licenses", None):
                         await a.fetch_licenses()
-                    await a.fetch_cloudcode_user_info()
-                    await a.fetch_quota()
-                    await a.fetch_models()
+                    if not getattr(a, "quota_summary", None):
+                        await a.fetch_quota()
+                    if not getattr(a, "available_models", None):
+                        await a.fetch_models()
                 except Exception as e:
                     logger.warning("Failed to init account %s: %s", a.email, e)
 
@@ -1091,19 +1095,19 @@ class AccountPool:
         self.save_accounts(force=bool(duplicates))
         self.last_quota_refresh_time = time.time()
 
-    async def refresh_all_quotas(self, min_interval: float = 30.0) -> bool:
-        """Silently refreshes quotas for all active OAuth/consumer accounts from Google Cloud Code API."""
+    async def refresh_all_quotas(self, min_interval: float = 300.0, force: bool = False) -> bool:
+        """Silently refreshes quotas for active OAuth/consumer accounts from Google Cloud Code API."""
         now = time.time()
-        if now - self.last_quota_refresh_time < min_interval:
+        if not force and (now - self.last_quota_refresh_time < min_interval):
             return False
 
         self.last_quota_refresh_time = now
         tasks = []
         for acc in list(self.accounts.values()):
             if acc.enabled and acc.auth_method == "consumer":
-                tasks.append(acc.fetch_quota())
+                tasks.append(acc.fetch_quota(force=force))
                 if hasattr(acc, "fetch_licenses"):
-                    tasks.append(acc.fetch_licenses())
+                    tasks.append(acc.fetch_licenses(force=force))
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         return True

@@ -98,6 +98,9 @@ class AntigravityOAuthSession(AccountSession):
             self.available_models: dict[str, Any] = {}
         self.quota_summary: dict[str, Any] = kwargs.get("quota_summary") or {}
         self.quota_details: dict[str, Any] | None = kwargs.get("quota_details")
+        self._last_licenses_fetch_ts: float = 0.0
+        self._last_quota_fetch_ts: float = 0.0
+        self._last_models_fetch_ts: float = 0.0
 
     @property
     def api_key(self) -> str | None:
@@ -332,14 +335,19 @@ class AntigravityOAuthSession(AccountSession):
             logger.debug("[%s] fetchAdminControls error: %s", self.email, e)
         return {}
 
-    async def fetch_licenses(self) -> list[dict[str, Any]]:
-        """Fetches user subscription licenses and tier details from aicode.googleapis.com."""
+    async def fetch_licenses(self, force: bool = False) -> list[dict[str, Any]]:
+        """Fetches user subscription licenses and tier details from aicode.googleapis.com with 24h cache."""
+        now = time.time()
+        if not force and getattr(self, "licenses", None) and (now - getattr(self, "_last_licenses_fetch_ts", 0.0) < 86400.0):
+            return self.licenses
+
         headers = await self.get_auth_headers()
         client = await self.get_http_client()
         url = f"{AICODE_BASE_URL}/v1alpha:fetchLicenses"
         try:
             resp = await client.get(url, headers=headers, timeout=10.0)
             if resp.status_code == 200:
+                self._last_licenses_fetch_ts = now
                 data = resp.json()
                 if isinstance(data, dict):
                     licenses = data.get("licenses", [])
@@ -365,8 +373,12 @@ class AntigravityOAuthSession(AccountSession):
             logger.debug("[%s] fetchLicenses error: %s", self.email, e)
         return getattr(self, "licenses", [])
 
-    async def fetch_quota(self) -> dict[str, Any]:
-        """Fetches live quota summary and bucket remaining fractions."""
+    async def fetch_quota(self, force: bool = False) -> dict[str, Any]:
+        """Fetches live quota summary and bucket remaining fractions with 300s cache."""
+        now = time.time()
+        if not force and self.quota_summary and (now - getattr(self, "_last_quota_fetch_ts", 0.0) < 300.0):
+            return self.quota_summary
+
         project = await self.initialize_project()
         headers = await self.get_auth_headers()
         client = await self.get_http_client()
@@ -378,6 +390,7 @@ class AntigravityOAuthSession(AccountSession):
                 json={"project": project},
             )
             if resp.status_code == 200:
+                self._last_quota_fetch_ts = now
                 self.quota_summary = resp.json()
                 return self.quota_summary
             elif resp.status_code == 403:
@@ -400,8 +413,12 @@ class AntigravityOAuthSession(AccountSession):
             logger.debug("[%s] retrieveUserQuotaSummary error: %s", self.email, e)
         return self.quota_summary
 
-    async def fetch_models(self) -> dict[str, Any]:
-        """Fetches available model catalog and quota fractions from CloudCode."""
+    async def fetch_models(self, force: bool = False) -> dict[str, Any]:
+        """Fetches available model catalog and quota fractions from CloudCode with 1h cache."""
+        now = time.time()
+        if not force and self.available_models and (now - getattr(self, "_last_models_fetch_ts", 0.0) < 3600.0):
+            return self.available_models
+
         project = await self.initialize_project()
         headers = await self.get_auth_headers()
         client = await self.get_http_client()
@@ -413,6 +430,7 @@ class AntigravityOAuthSession(AccountSession):
                 json={"project": project},
             )
             if resp.status_code == 200:
+                self._last_models_fetch_ts = now
                 self.available_models = resp.json().get("models", {})
                 if self.on_token_refreshed:
                     try:

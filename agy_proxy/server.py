@@ -646,6 +646,8 @@ def _extract_error_message(resp: Any) -> str:
 
 _init_passthrough_cache()
 
+_LAST_PROXY_ACTIVITY_TS: float = time.time()
+
 
 class GracefulCancellationMiddleware:
     """
@@ -679,6 +681,11 @@ class GracefulCancellationMiddleware:
             return
 
         if scope["type"] == "http":
+            global _LAST_PROXY_ACTIVITY_TS
+            path = scope.get("path", "")
+            # Only count actual user/client requests, not dashboard polling or health checks
+            if not (path.startswith("/api/") or path in ("/health", "/favicon.ico")):
+                _LAST_PROXY_ACTIVITY_TS = time.time()
             response_started = False
 
             async def safe_http_send(message):
@@ -780,14 +787,20 @@ def create_app(
         except Exception as e:
             logger.warning("Startup initialization warning: %s", e)
 
-        # Background task for periodic quota refresh with randomized jitter (45-75s)
+        # Background task for periodic quota refresh with idle-detection
         bg_refresh_task = None
         async def _periodic_quota_refresh():
             while True:
                 try:
-                    jitter_sleep = random.uniform(45.0, 75.0)
+                    # If proxy has been completely idle (no requests for 10 minutes), do not poll Google
+                    now = time.time()
+                    if (now - _LAST_PROXY_ACTIVITY_TS) > 600.0:
+                        await asyncio.sleep(120.0)
+                        continue
+
+                    jitter_sleep = random.uniform(300.0, 600.0)
                     await asyncio.sleep(jitter_sleep)
-                    await pool.refresh_all_quotas(min_interval=40.0)
+                    await pool.refresh_all_quotas(min_interval=300.0)
                     if hasattr(pool, "refresh_expiring_tokens"):
                         await pool.refresh_expiring_tokens(threshold_seconds=600.0)
                     try:
@@ -1422,11 +1435,11 @@ def create_app(
     # -------------------------------------------------------------------------
 
     @app.get("/api/accounts")
-    async def list_accounts():
+    async def list_accounts(refresh: bool = False):
         if hasattr(pool, "reload_if_modified"):
             pool.reload_if_modified()
-        if time.time() - getattr(pool, "last_quota_refresh_time", 0.0) > 60.0:
-            asyncio.create_task(pool.refresh_all_quotas(min_interval=45.0))
+        if refresh:
+            await pool.refresh_all_quotas(min_interval=10.0, force=True)
         accounts_list = [acc.to_dict() for acc in pool.accounts.values()]
         return {"routing_strategy": pool.routing_strategy, "accounts": accounts_list}
 
