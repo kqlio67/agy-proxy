@@ -30,19 +30,34 @@ def _create_provider_instance(config: ExternalProviderConfig) -> BaseExternalPro
     """Factory creating the appropriate provider instance."""
     p_type = (config.provider_type or "").lower()
     p_id = (config.id or "").lower()
-    if p_type == "anthropic" or p_id == "anthropic":
+    if p_type == "anthropic" or p_id == "anthropic" or p_id.startswith("anthropic"):
         from agy_proxy.providers.anthropic import AnthropicProvider
         return AnthropicProvider(config)
-    if p_type == "deepseek_web" or p_id == "deepseek-web" or p_id == "deepseek_web":
+    if (
+        p_type in ("deepseek_web", "deepseek-web")
+        or p_id.startswith("deepseek-web")
+        or p_id.startswith("deepseek_web")
+    ):
         from agy_proxy.providers.deepseek_web import DeepSeekWebProvider
         return DeepSeekWebProvider(config)
-    if p_type == "chatgpt_web" or p_id == "chatgpt-web" or p_id == "chatgpt_web" or p_id.startswith("chatgpt-web") or p_id.startswith("chatgpt_web") or "chatgpt" in p_id:
+    if (
+        p_type in ("chatgpt_web", "chatgpt-web")
+        or p_id.startswith("chatgpt-web")
+        or p_id.startswith("chatgpt_web")
+        or "chatgpt" in p_id
+    ):
         from agy_proxy.providers.chatgpt_web import ChatGPTWebProvider
         return ChatGPTWebProvider(config)
-    if p_type in ("gemini_guest", "gemini_web_guest") or p_id in ("gemini-guest", "gemini-web-guest", "gemini_guest", "gemini_web_guest"):
+    if (
+        p_type in ("gemini_guest", "gemini_web_guest")
+        or p_id.startswith("gemini-guest")
+        or p_id.startswith("gemini-web-guest")
+        or p_id.startswith("gemini_guest")
+        or p_id.startswith("gemini_web_guest")
+    ):
         from agy_proxy.providers.gemini_guest import GeminiGuestProvider
         return GeminiGuestProvider(config)
-    if p_type == "ollama" or p_id == "ollama":
+    if p_type == "ollama" or p_id == "ollama" or p_id.startswith("ollama"):
         return OllamaProvider(config)
     return OpenAICompatProvider(config)
 

@@ -277,7 +277,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
             "messages": [{"role": "user", "content": "hi"}],
         }
         r = await self.client.post("/v1/chat/completions", json=req)
-        self.assertIn(r.status_code, (200, 400, 404, 500))
+        self.assertIn(r.status_code, (200, 400, 401, 404, 500, 502))
 
     async def test_14_concurrent_requests_stability(self):
         """Test proxy stability and non-blocking behavior under concurrent load."""

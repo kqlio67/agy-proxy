@@ -3257,7 +3257,23 @@ def create_app(
                     },
                 )
             else:
-                ext_resp = await provider.chat_completion(ext_payload)
+                try:
+                    ext_resp = await provider.chat_completion(ext_payload)
+                except Exception as err:
+                    logger.error("[%s] External chat_completion error for OpenAI client: %s", provider.name, err)
+                    err_msg = str(err).strip() or repr(err)
+                    err_status = 401 if "INVALID_TOKEN" in err_msg or "401" in err_msg or "UNAUTHENTICATED" in err_msg else 502
+                    err_type = "authentication_error" if err_status == 401 else "api_error"
+                    return JSONResponse(
+                        status_code=err_status,
+                        content={
+                            "error": {
+                                "message": f"External provider {provider.name} error: {err_msg}",
+                                "type": err_type,
+                                "code": "invalid_token" if err_status == 401 else "bad_gateway",
+                            }
+                        },
+                    )
                 from agy_proxy.traffic import traffic_inspector
                 usage = ext_resp.get("usage", {})
                 p_toks = usage.get("prompt_tokens", 0)
@@ -4135,7 +4151,23 @@ def create_app(
                     },
                 )
             else:
-                ext_resp = await provider.chat_completion(ext_payload)
+                try:
+                    ext_resp = await provider.chat_completion(ext_payload)
+                except Exception as err:
+                    logger.error("[%s] External chat_completion error for Anthropic client: %s", provider.name, err)
+                    err_msg = str(err).strip() or repr(err)
+                    err_status = 401 if "INVALID_TOKEN" in err_msg or "401" in err_msg or "UNAUTHENTICATED" in err_msg else 502
+                    err_type = "authentication_error" if err_status == 401 else "api_error"
+                    return JSONResponse(
+                        status_code=err_status,
+                        content={
+                            "type": "error",
+                            "error": {
+                                "type": err_type,
+                                "message": f"External provider {provider.name} error: {err_msg}",
+                            },
+                        },
+                    )
                 anth_resp = openai_response_to_anthropic(ext_resp, model_name=raw_req_model)
                 from agy_proxy.traffic import traffic_inspector
                 usage = ext_resp.get("usage", {})

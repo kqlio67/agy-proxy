@@ -1,5 +1,6 @@
 import pytest
 from pathlib import Path
+from unittest.mock import MagicMock
 from agy_proxy.providers.models import ExternalProviderConfig
 from agy_proxy.providers.deepseek_web import (
     DeepSeekWebProvider,
@@ -551,3 +552,150 @@ async def test_deepseek_web_input_exceeds_limit_auto_retries_with_compact_budget
     assert len(sent_prompts[1]) < len(sent_prompts[0])
     assert len(sent_prompts[1]) <= 46_000
     await prov.close()
+
+
+def test_deepseek_web_token_setter():
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web Session",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="old_token",
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+    assert prov.token == "old_token"
+
+    # Test setter works without crashing
+    prov.token = "new_refreshed_token"
+    assert prov.token == "new_refreshed_token"
+    assert prov.config.api_key == "new_refreshed_token"
+    assert prov.get_auth_headers()["Authorization"] == "Bearer new_refreshed_token"
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_cdp_token_refresh_and_retry(monkeypatch):
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web Session",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="expired_token",
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+
+    # Mock extract_deepseek_via_cdp
+    async def mock_extract_cdp(*args, **kwargs):
+        return {
+            "ok": True,
+            "token": "refreshed_cdp_token_999",
+            "email": "auto@example.com",
+            "name": "DeepSeek Web (auto@example.com)",
+        }
+
+    monkeypatch.setattr("agy_proxy.providers.cdp_sync.extract_deepseek_via_cdp", mock_extract_cdp)
+
+    mock_mgr = MagicMock()
+    mock_mgr.providers = {prov.id: prov.config}
+    monkeypatch.setattr("agy_proxy.providers.external_provider_manager", mock_mgr)
+
+    post_calls = []
+
+    class MockResp:
+        def __init__(self, data, status_code=200):
+            self._data = data
+            self.status_code = status_code
+            self.text = str(data)
+
+        def json(self):
+            return self._data
+
+    class MockClient:
+        async def post(self, url, headers=None, json=None, timeout=None):
+            post_calls.append({"url": url, "headers": headers, "json": json})
+            if len(post_calls) == 1:
+                # First call rejected with INVALID_TOKEN
+                return MockResp({"code": 40004, "msg": "INVALID_TOKEN"})
+            # Second call with refreshed token succeeds
+            return MockResp({"code": 0, "data": {"biz_data": {"chat_session": {"id": "sess_cdp_recovered"}}}})
+
+    client = MockClient()
+    sess_id = await prov._create_chat_session(client)
+
+    assert sess_id == "sess_cdp_recovered"
+    assert prov.token == "refreshed_cdp_token_999"
+    assert prov.config.api_key == "refreshed_cdp_token_999"
+    assert prov.cached_user_email == "auto@example.com"
+    assert len(post_calls) == 2
+    # Verify second call used refreshed bearer token
+    assert post_calls[1]["headers"]["Authorization"] == "Bearer refreshed_cdp_token_999"
+    await prov.close()
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_anti_hammering_safeguard(monkeypatch):
+    """
+    Ensures that if CDP returns the exact same token that was rejected,
+    the provider aborts retry immediately to prevent hammering and account ban.
+    """
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web Session",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="stale_token_111",
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+
+    # CDP extracts the same stale token that was rejected
+    cdp_call_count = 0
+    async def mock_extract_cdp(*args, **kwargs):
+        nonlocal cdp_call_count
+        cdp_call_count += 1
+        return {
+            "ok": True,
+            "token": "stale_token_111",
+            "email": "user@example.com",
+        }
+
+    monkeypatch.setattr("agy_proxy.providers.cdp_sync.extract_deepseek_via_cdp", mock_extract_cdp)
+
+    post_calls = []
+
+    class MockResp:
+        def __init__(self, data, status_code=200):
+            self._data = data
+            self.status_code = status_code
+            self.text = str(data)
+
+        def json(self):
+            return self._data
+
+    class MockClient:
+        async def post(self, url, headers=None, json=None, timeout=None):
+            post_calls.append(url)
+            return MockResp({"code": 40004, "msg": "INVALID_TOKEN"})
+
+    client = MockClient()
+
+    # The session creation must fail and NOT retry with the same rejected token!
+    with pytest.raises(RuntimeError) as exc_info:
+        await prov._create_chat_session(client)
+
+    assert "INVALID_TOKEN" in str(exc_info.value)
+    # Crucial: exactly 1 HTTP call made to DeepSeek, NOT a loop!
+    assert len(post_calls) == 1
+    assert cdp_call_count == 1
+
+    # Second call right after must hit cooldown and not call CDP again!
+    with pytest.raises(RuntimeError):
+        await prov._create_chat_session(client)
+
+    assert len(post_calls) == 2
+    assert cdp_call_count == 1  # Cooldown prevented second CDP knock!
+
+    await prov.close()
+
+

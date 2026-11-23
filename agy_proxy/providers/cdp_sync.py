@@ -310,32 +310,10 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
             "Please make sure you are logged into your account at https://chat.deepseek.com in Chrome browser, then retry."
         )
 
-    # Verify and get user info
-    email = None
-    username = None
-    try:
-        headers = {
-            "User-Agent": DEFAULT_USER_AGENT,
-            "Authorization": f"Bearer {clean_token}",
-            "Accept": "application/json",
-            "Referer": "https://chat.deepseek.com/",
-        }
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get("https://chat.deepseek.com/api/v0/users/current", headers=headers)
-            if resp.status_code == 200:
-                data = resp.json()
-                if data.get("code") == 0:
-                    u_data = data.get("data") or {}
-                    email = u_data.get("email") or u_data.get("mobile")
-                    username = u_data.get("name")
-                else:
-                    msg = data.get("msg") or "Authentication failed"
-                    logger.warning("[CDP DeepSeek] Token rejected: %s", data)
-                    raise RuntimeError(f"DeepSeek token is invalid ({msg}). Please log in again at chat.deepseek.com.")
-    except RuntimeError:
-        raise
-    except Exception as e:
-        logger.debug("[CDP DeepSeek] Verification endpoint failed: %s", e)
+    # Parse user info directly from localStorage without making external HTTP requests
+    user_info = parsed.get("user") or {}
+    email = user_info.get("email") or user_info.get("mobile")
+    username = user_info.get("name")
 
     disp_name = email or username
     return {
@@ -489,7 +467,11 @@ async def sync_provider_via_cdp(
             logger.debug("[CDP Sync] Browser profile fallback also failed: %s", b_err)
 
     if not result or not result.get("token"):
-        err_msg = str(cdp_error or "Could not extract credentials via CDP or local browser profiles.")
+        err_msg = (
+            str(cdp_error).strip()
+            if (cdp_error and str(cdp_error).strip())
+            else "Could not extract credentials via CDP or local browser profiles. Please ensure you are logged into the web provider in Chrome."
+        )
         raise RuntimeError(err_msg)
 
     token = result["token"]

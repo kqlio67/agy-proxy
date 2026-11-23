@@ -156,11 +156,20 @@ class DeepSeekWebProvider(BaseExternalProvider):
     def __init__(self, config):
         if not config.base_url or "api.deepseek.com" in config.base_url:
             config.base_url = self.DEFAULT_BASE_URL
+        if not getattr(config, "models", None):
+            from agy_proxy.providers.models import DEFAULT_PROVIDER_PRESETS, ExternalModelConfig
+            preset_models = DEFAULT_PROVIDER_PRESETS.get("deepseek-web", {}).get("models", [])
+            config.models = [ExternalModelConfig(**m) for m in preset_models]
         super().__init__(config)
         self.cached_user_email: str | None = None
         self.cached_user_id: str | None = None
         # Maps (is_reasoning, prefix_hash) -> {"session_id": str, "parent_message_id": int, "accumulated_tokens": int}
         self._chat_sessions: dict[tuple[bool, str], dict[str, Any]] = {}
+        # Anti-hammering and account security protection
+        self._last_rejected_token: str | None = None
+        self._last_cdp_attempt_ts: float = 0.0
+        self._cdp_cooldown_sec: float = 30.0
+        self._cdp_lock = asyncio.Lock()
 
     @property
     def token(self) -> str:
@@ -181,6 +190,83 @@ class DeepSeekWebProvider(BaseExternalProvider):
                             self.cached_user_id = uid
                         break
         return t
+
+    @token.setter
+    def token(self, val: str) -> None:
+        """Sets the active userToken."""
+        clean = (val or "").strip()
+        self.config.api_key = clean
+        if hasattr(self, "_api_key"):
+            self._api_key = clean
+
+    async def _attempt_cdp_token_refresh(self) -> bool:
+        """
+        Attempts transparently to extract and update userToken via Chrome CDP.
+        Enforces cooldown and anti-hammering guards to prevent repeated knocks
+        and protect user account from security blocks.
+        """
+        async with self._cdp_lock:
+            now = time.time()
+            if (now - self._last_cdp_attempt_ts) < self._cdp_cooldown_sec:
+                logger.debug(
+                    "[DeepSeek Web] CDP refresh cooldown active (%.1fs remaining), skipping extra knock",
+                    self._cdp_cooldown_sec - (now - self._last_cdp_attempt_ts),
+                )
+                return False
+
+            self._last_cdp_attempt_ts = now
+
+            try:
+                from agy_proxy.providers.cdp_sync import extract_deepseek_via_cdp
+                refreshed = await extract_deepseek_via_cdp()
+                if not (refreshed and refreshed.get("token")):
+                    return False
+
+                new_token = str(refreshed["token"]).strip()
+
+                # Anti-hammer safeguard: If extracted token is identical to the one that was just rejected,
+                # do NOT retry to prevent account ban!
+                if self._last_rejected_token and new_token == self._last_rejected_token:
+                    logger.warning(
+                        "[DeepSeek Web] CDP extracted the same token that was rejected. "
+                        "Aborting retry to prevent account block. Please log into https://chat.deepseek.com in Chrome."
+                    )
+                    return False
+
+                if new_token == self.token and self._last_rejected_token:
+                    return False
+
+                # Fresh token acquired
+                self.token = new_token
+                self.config.api_key = new_token
+                self._last_rejected_token = None
+
+                if refreshed.get("email"):
+                    self.cached_user_email = refreshed["email"]
+                if refreshed.get("username"):
+                    self.cached_user_id = refreshed["username"]
+                if refreshed.get("name"):
+                    self.config.name = refreshed["name"]
+                try:
+                    from agy_proxy.providers import external_provider_manager
+                    if external_provider_manager:
+                        existing = external_provider_manager.providers.get(self.id)
+                        if existing:
+                            existing.api_key = new_token
+                            if refreshed.get("name"):
+                                existing.name = refreshed["name"]
+                            if not existing.models and self.config.models:
+                                existing.models = list(self.config.models)
+                        else:
+                            external_provider_manager.providers[self.id] = self.config
+                        external_provider_manager.save()
+                except Exception as save_err:
+                    logger.debug("[DeepSeek Web] Failed to persist refreshed config: %s", save_err)
+                logger.info("[DeepSeek Web] Successfully refreshed userToken via CDP with fresh credentials")
+                return True
+            except Exception as ref_err:
+                logger.debug("[DeepSeek Web] Inline CDP token refresh attempt failed: %s", ref_err)
+            return False
 
     def get_auth_headers(self) -> dict[str, str]:
         """Constructs headers required by DeepSeek Web endpoints."""
@@ -217,6 +303,19 @@ class DeepSeekWebProvider(BaseExternalProvider):
             raise RuntimeError(f"DeepSeek PoW creation failed with status {ch_resp.status_code}: {ch_resp.text}")
 
         ch_data = ch_resp.json()
+        if ch_data.get("code") != 0 and ch_data.get("msg") == "INVALID_TOKEN":
+            self._last_rejected_token = self.token
+            if await self._attempt_cdp_token_refresh():
+                headers = self.get_auth_headers()
+                ch_resp = await client.post(
+                    f"{self.base_url}/chat/create_pow_challenge",
+                    headers=headers,
+                    json={"target_path": target_path},
+                    timeout=10.0,
+                )
+                if ch_resp.status_code == 200:
+                    ch_data = ch_resp.json()
+
         if ch_data.get("code") != 0:
             raise RuntimeError(f"DeepSeek PoW error: {ch_data.get('msg')}")
 
@@ -267,8 +366,30 @@ class DeepSeekWebProvider(BaseExternalProvider):
         if resp.status_code != 200:
             raise RuntimeError(f"Failed to create DeepSeek chat session ({resp.status_code}): {resp.text}")
         data = resp.json()
+
+        # If token is invalid, attempt transparent refresh via Chrome CDP if available
+        if data.get("code") != 0 and data.get("msg") == "INVALID_TOKEN":
+            self._last_rejected_token = self.token
+            if await self._attempt_cdp_token_refresh():
+                headers = self.get_auth_headers()
+                retry_resp = await client.post(
+                    f"{self.base_url}/chat_session/create",
+                    headers=headers,
+                    json={},
+                    timeout=10.0,
+                )
+                if retry_resp.status_code == 200:
+                    data = retry_resp.json()
+
         if data.get("code") != 0:
-            raise RuntimeError(f"DeepSeek chat session creation rejected: {data.get('msg')}")
+            msg = data.get("msg")
+            if msg == "INVALID_TOKEN":
+                raise RuntimeError(
+                    "DeepSeek chat session creation rejected: INVALID_TOKEN. "
+                    "Your DeepSeek Web userToken is invalid or expired. "
+                    "Please log into https://chat.deepseek.com in Chrome browser and refresh credentials via dashboard."
+                )
+            raise RuntimeError(f"DeepSeek chat session creation rejected: {msg}")
 
         sess_id = data.get("data", {}).get("biz_data", {}).get("chat_session", {}).get("id")
         if not sess_id:
@@ -417,6 +538,10 @@ class DeepSeekWebProvider(BaseExternalProvider):
         Streams completion from DeepSeek Web with multi-turn session reuse,
         automatic overflow rotation, PoW solving, and DSML tool-call parsing.
         """
+        # Proactively attempt CDP sync if token is completely empty
+        if not self.token:
+            await self._attempt_cdp_token_refresh()
+
         client = await self.get_http_client()
         req_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         model = payload.get("model", "deepseek-chat")
@@ -442,15 +567,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
             and cached_session.get("accumulated_tokens", 0) < _MAX_SESSION_TOKENS
         )
 
-        # Yield initial role chunk
-        yield {
-            "id": req_id,
-            "object": "chat.completion.chunk",
-            "created": int(time.time()),
-            "model": model,
-            "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
-        }
-
+        role_chunk_yielded = False
         dsml_parser = _DSMLStreamParser(req_id, model, schema_map)
         emitted_content: list[str] = []
         emitted_tool_calls: list[dict[str, Any]] = []
@@ -534,6 +651,18 @@ class DeepSeekWebProvider(BaseExternalProvider):
             ) as resp:
                 if resp.status_code != 200:
                     err_text = await resp.aread()
+                    if resp.status_code == 401 and not getattr(self, "_auto_heal_tried", False):
+                        self._last_rejected_token = self.token
+                        logger.warning("[DeepSeek Web] Encountered 401 unauthorized. Attempting auto-heal via CDP...")
+                        if await self._attempt_cdp_token_refresh():
+                            self._auto_heal_tried = True
+                            try:
+                                async for chunk in self.stream_chat(payload):
+                                    yield chunk
+                                return
+                            finally:
+                                self._auto_heal_tried = False
+
                     if use_continuation:
                         logger.info(
                             "DeepSeek continuation failed (%s); rotating to a fresh chat session.",
@@ -557,6 +686,16 @@ class DeepSeekWebProvider(BaseExternalProvider):
                     }
                     return
 
+                if not role_chunk_yielded:
+                    yield {
+                        "id": req_id,
+                        "object": "chat.completion.chunk",
+                        "created": int(time.time()),
+                        "model": model,
+                        "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+                    }
+                    role_chunk_yielded = True
+
                 current_fragment_type = "THINK" if is_reasoning else "RESPONSE"
                 seen_fragment_ids: set[Any] = set()
 
@@ -569,6 +708,17 @@ class DeepSeekWebProvider(BaseExternalProvider):
                                 err_obj = json.loads(line)
                                 if err_obj.get("code") not in (None, 0):
                                     err_msg = str(err_obj.get("msg") or err_obj.get("message") or err_obj)
+                                    if "INVALID_TOKEN" in err_msg.upper() and not getattr(self, "_auto_heal_tried", False):
+                                        self._last_rejected_token = self.token
+                                        logger.warning("[DeepSeek Web] SSE returned INVALID_TOKEN. Attempting auto-heal via CDP...")
+                                        if await self._attempt_cdp_token_refresh():
+                                            self._auto_heal_tried = True
+                                            try:
+                                                async for chunk in self.stream_chat(payload):
+                                                    yield chunk
+                                                return
+                                            finally:
+                                                self._auto_heal_tried = False
                                     if use_continuation:
                                         should_retry_fresh = True
                                     else:
