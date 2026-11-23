@@ -1091,6 +1091,34 @@ def create_app(
         return JSONResponse(status_code=200, content=resp)
 
     # -------------------------------------------------------------------------
+    # Antigravity ConnectRPC GetMendelFlags
+    # -------------------------------------------------------------------------
+    @app.api_route("/exa.language_server_pb.LanguageServerService/GetMendelFlags", methods=["POST", "OPTIONS"], include_in_schema=False)
+    @app.api_route("/LanguageServerService/GetMendelFlags", methods=["POST", "OPTIONS"], include_in_schema=False)
+    async def get_mendel_flags_endpoint(request: Request):
+        """ConnectRPC endpoint for Antigravity Hub mendelFlagSync."""
+        if request.method == "OPTIONS":
+            return Response(status_code=200)
+        from agy_proxy.experiments import get_default_experiments_payload
+        payload = get_default_experiments_payload()
+        flags_list = payload.get("flags", [])
+        experiments = []
+        for fl in flags_list:
+            if "name" in fl:
+                experiments.append({
+                    "keyString": fl["name"],
+                    "disabled": not bool(fl.get("boolValue", True)),
+                })
+        experiments.extend([
+            {"keyString": "enable-wcv-three-layer-stack", "disabled": False},
+            {"keyString": "enable-remote-control-hub-browser-stream", "disabled": False},
+            {"keyString": "enable-deepagent", "disabled": False},
+            {"keyString": "enable-agent-team", "disabled": False},
+            {"keyString": "enable-swarm", "disabled": False},
+        ])
+        return JSONResponse({"experimentConfig": {"experiments": experiments}}, status_code=200)
+
+    # -------------------------------------------------------------------------
     # Local Model Context Protocol (MCP) Endpoints
     # -------------------------------------------------------------------------
     @app.api_route("/.well-known/oauth-protected-resource/mcp", methods=["GET", "OPTIONS"], include_in_schema=False)
@@ -3815,6 +3843,8 @@ def create_app(
         try:
             if is_stream:
                 async def event_generator():
+                    t0_stream = time.time()
+                    last_usage: dict[str, Any] = {}
                     async for event in stream_responses_events(
                         client=client,
                         chat_req=chat_req,
@@ -3822,7 +3852,29 @@ def create_app(
                         specific_account_id=target_account_id,
                         raw_payload=payload,
                     ):
+                        if event.get("type") == "response.completed":
+                            last_usage = event.get("response", {}).get("usage", {})
                         yield format_sse_event(event)
+
+                    duration_ms = (time.time() - t0_stream) * 1000
+                    p_toks = last_usage.get("input_tokens", 0)
+                    c_toks = last_usage.get("output_tokens", 0)
+                    r_toks = last_usage.get("output_token_details", {}).get("reasoning_tokens", 0)
+                    traffic_inspector.record(
+                        method="POST",
+                        path="/v1/responses",
+                        client_model=payload.get("model") or chat_req.model or DEFAULT_MODEL,
+                        backend_model=chat_req.model or DEFAULT_MODEL,
+                        account_id=target_account_id or "primary",
+                        account_email=target_account_id or "responses",
+                        status_code=200,
+                        duration_ms=duration_ms,
+                        stream=True,
+                        prompt_tokens=p_toks,
+                        completion_tokens=c_toks,
+                        total_tokens=last_usage.get("total_tokens", p_toks + c_toks),
+                        thoughts_tokens=r_toks,
+                    )
 
                 return StreamingResponse(
                     event_generator(),
@@ -3837,12 +3889,33 @@ def create_app(
                     },
                 )
             else:
+                t0_resp = time.time()
                 resp_data = await generate_responses_dict(
                     client=client,
                     chat_req=chat_req,
                     session_key=session_id,
                     specific_account_id=target_account_id,
                     raw_payload=payload,
+                )
+                duration_ms = (time.time() - t0_resp) * 1000
+                usage = resp_data.get("usage", {})
+                p_toks = usage.get("input_tokens", 0)
+                c_toks = usage.get("output_tokens", 0)
+                r_toks = usage.get("output_token_details", {}).get("reasoning_tokens", 0)
+                traffic_inspector.record(
+                    method="POST",
+                    path="/v1/responses",
+                    client_model=payload.get("model") or chat_req.model or DEFAULT_MODEL,
+                    backend_model=chat_req.model or DEFAULT_MODEL,
+                    account_id=target_account_id or "primary",
+                    account_email=target_account_id or "responses",
+                    status_code=200,
+                    duration_ms=duration_ms,
+                    stream=False,
+                    prompt_tokens=p_toks,
+                    completion_tokens=c_toks,
+                    total_tokens=usage.get("total_tokens", p_toks + c_toks),
+                    thoughts_tokens=r_toks,
                 )
                 return JSONResponse(content=resp_data)
         except httpx.HTTPStatusError as e:

@@ -1949,6 +1949,8 @@ class ThinkingLevel(str, Enum):
     MEDIUM = "medium"
     HIGH = "high"
     EXTRA_HIGH = "extra_high"
+    MAX = "max"
+    MODEL_DEFAULT = "model_default"
 
 
 class ServiceTier(str, Enum):

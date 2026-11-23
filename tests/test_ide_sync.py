@@ -30,8 +30,11 @@ class TestIDESync(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.accounts_file = Path(self.temp_dir.name) / "accounts.json"
         self.pool = AccountPool(accounts_file=self.accounts_file)
+        self.standalone_patch = patch("agy_proxy.ide_sync.get_jetski_standalone_token_path", return_value=None)
+        self.standalone_patch.start()
 
     def tearDown(self):
+        self.standalone_patch.stop()
         self.temp_dir.cleanup()
 
     def test_get_vscdb_path(self):
@@ -168,6 +171,46 @@ class TestIDESync(unittest.TestCase):
         self.assertEqual(synced.refresh_token, "1//rf_written_v26")
         self.assertEqual(synced.access_token, "ya29.written_v26")
         self.assertFalse(synced.is_gcp_tos)
+
+    def test_sync_jetski_standalone_token(self):
+        from agy_proxy.ide_sync import sync_jetski_standalone_token, write_jetski_standalone_oauth_token
+        token_file = Path(self.temp_dir.name) / "jetski-standalone-oauth-token"
+        payload = {
+            "token": {
+                "access_token": "ya29.standalone_test_acc",
+                "token_type": "Bearer",
+                "refresh_token": "1//standalone_test_rf",
+                "expiry": "2026-11-23T15:00:00Z",
+                "expires_in": 3600,
+            },
+            "auth_method": "consumer",
+            "id_token_email": "standalone_user@example.com",
+            "writer_id": "antigravity",
+        }
+        token_file.write_text(json.dumps(payload), encoding="utf-8")
+
+        count = sync_jetski_standalone_token(self.pool, token_path=token_file)
+        self.assertEqual(count, 1)
+
+        acc = list(self.pool.accounts.values())[0]
+        self.assertEqual(acc.email, "standalone_user@example.com")
+        self.assertEqual(acc.refresh_token, "1//standalone_test_rf")
+        self.assertEqual(acc.access_token, "ya29.standalone_test_acc")
+
+        # Second sync does not duplicate
+        self.assertEqual(sync_jetski_standalone_token(self.pool, token_path=token_file), 0)
+
+        # Test write back
+        acc.access_token = "ya29.updated_access"
+        acc.refresh_token = "1//updated_refresh"
+        ok = write_jetski_standalone_oauth_token(acc, token_path=token_file)
+        self.assertTrue(ok)
+
+        with open(token_file, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["token"]["access_token"], "ya29.updated_access")
+        self.assertEqual(saved["token"]["refresh_token"], "1//updated_refresh")
+        self.assertEqual(saved["id_token_email"], "standalone_user@example.com")
 
 
 if __name__ == "__main__":

@@ -801,6 +801,8 @@ def test_patch_web_bundle_quota_and_auth_safeguards(tmp_path):
         'function OMc(a){console.error(`[ProtoRegistry] Unknown type: ${a}. Demoting to Empty message to prevent crash.`);return Jba}\n'
         'catch(f){c(),console.warn("Failed to send developer Mendel flag overrides to the language server",f)}\n'
         'this.completionPromise||(this.completionPromise=(new Promise((c,d)=>{this.doResolve=c;this.doReject=d})).then(\n'
+        'function Q9(){if(P9)return P9;a=AHd?.();if(!a)throw Error("Missing LS CSRF token cookie");return a}\n'
+        'function kLd(){return document.cookie.split("; ").find(a=>a.startsWith("csrfToken="))?.split("=")[1]}\n'
     )
     (bundle / "main.js").write_text(js_content, encoding="utf-8")
     (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
@@ -814,6 +816,13 @@ def test_patch_web_bundle_quota_and_auth_safeguards(tmp_path):
     assert "function OMc(a){return Jba}" in patched_js
     assert "catch(f){c(),a.appliedKey=d}" in patched_js
     assert "name===\\\"Canceled\\\"" in patched_js or 'name==="Canceled"' in patched_js
+    assert "Missing LS CSRF token cookie" not in patched_js
+    assert "antigravity-web-session" in patched_js
+    assert "window.__APP_CONFIG__?.csrfToken" in patched_js
+
+    patched_html = (bundle / "index.html").read_text(encoding="utf-8")
+    assert "agy_session_csrf_token" in patched_html
+    assert "csrfToken=" in patched_html
 
 
 def test_extract_auth_urls_from_log_offset(tmp_path):

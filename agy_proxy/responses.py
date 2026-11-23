@@ -351,6 +351,17 @@ def responses_payload_to_openai_chat(payload: dict[str, Any]) -> tuple[OpenAICha
     if response_format is None and prev_state:
         response_format = prev_state.response_format
 
+    # Reasoning / Thinking parameters
+    reasoning_effort = payload.get("reasoning_effort")
+    if not reasoning_effort and isinstance(payload.get("reasoning"), dict):
+        reasoning_effort = payload["reasoning"].get("effort")
+    if reasoning_effort is None and prev_state:
+        reasoning_effort = getattr(prev_state, "reasoning_effort", None)
+
+    thinking = payload.get("thinking")
+    if thinking is None and prev_state:
+        thinking = getattr(prev_state, "thinking", None)
+
     # Session key derivation
     prompt_cache_key = payload.get("prompt_cache_key")
     client_meta = payload.get("client_metadata") or (prev_state.client_metadata if prev_state else {})
@@ -369,6 +380,8 @@ def responses_payload_to_openai_chat(payload: dict[str, Any]) -> tuple[OpenAICha
         max_tokens=max_tokens,
         stream=bool(payload.get("stream", True)),
         stream_options={"include_usage": True},
+        reasoning_effort=reasoning_effort,
+        thinking=thinking,
     )
 
     return chat_req, session_key

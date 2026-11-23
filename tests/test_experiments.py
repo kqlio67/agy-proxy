@@ -42,6 +42,24 @@ def test_get_default_experiments_payload():
         assert flags_dict.get(b_flag) is False or flags_dict.get(b_flag) is None
 
 
+def test_sync_local_app_storage_flags(tmp_path):
+    from agy_proxy.experiments import sync_local_app_storage_flags
+    storage_file = tmp_path / "app_storage.json"
+    storage_file.write_text('{"enable-wcv-three-layer-stack": false}', encoding="utf-8")
+
+    ok = sync_local_app_storage_flags(
+        flags={"enable-wcv-three-layer-stack": True, "enable-remote-control-hub-browser-stream": True},
+        storage_path=storage_file,
+    )
+    assert ok is True
+
+    import json
+    with open(storage_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    assert data["enable-wcv-three-layer-stack"] is True
+    assert data["enable-remote-control-hub-browser-stream"] is True
+
+
 def test_enhance_list_experiments_blocklist_enforcement():
     # Simulate an upstream response where toxic flags were accidentally True
     mock_upstream = {

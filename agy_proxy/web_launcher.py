@@ -319,6 +319,7 @@ def patch_webm_encoder(binary_path: Optional[Path | str] = None) -> bool:
 
     # Also search common paths
     candidates.extend([
+        Path.home() / ".gemini" / "antigravity" / "bin" / "webm_encoder",
         DEFAULT_BIN_DIR / "webm_encoder",
         Path.home() / "Antigravity" / "Antigravity-x64" / "resources" / "bin" / "webm_encoder",
         Path("/opt/Antigravity/resources/bin/webm_encoder"),
@@ -1676,6 +1677,34 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         js = js.replace(old_mic_target, new_mic_target)
         logger.info("Enhanced microphone capture: enabled AGC, highpass filter, and Google noise cancellation constraints")
 
+    # 1.16 Guard Web UI CSRF token bootstrap against "Missing LS CSRF token cookie"
+    csrf_throw_pat = re.compile(
+        r'if\s*\(!([A-Za-z0-9_$]+)\)\s*throw\s+Error\("Missing LS CSRF token cookie"\);\s*return\s+\1'
+    )
+    csrf_throw_repl = (
+        r'if(!\g<1>){try{\g<1>=(typeof window!=="undefined"&&((new URLSearchParams(window.location.search)).get("csrfToken")||'
+        r'window.localStorage?.getItem("agy_session_csrf_token")||'
+        r'window.localStorage?.getItem("agy.csrfToken")||'
+        r'window.__APP_CONFIG__?.csrfToken))||"antigravity-web-session";'
+        r'if(\g<1>&&typeof document!=="undefined"){document.cookie="csrfToken="+\g<1>+"; path=/; SameSite=Lax; max-age=31536000"}}'
+        r'catch(e){\g<1>="antigravity-web-session"}}return \g<1>'
+    )
+    if csrf_throw_pat.search(js):
+        js = csrf_throw_pat.sub(csrf_throw_repl, js)
+        logger.info("Patched Q9: Guarded Web UI bootstrap against Missing LS CSRF token cookie")
+
+    # Patch kLd cookie reader fallback
+    kld_pat = re.compile(
+        r'function\s+([A-Za-z0-9_$]+)\(\)\{\s*return\s+document\.cookie\.split\("; "\)\.find\(([A-Za-z0-9_$]+)=>\2\.startsWith\("csrfToken="\)\)\?\.split\("="\)\s*\[1\]\s*\}'
+    )
+    kld_repl = (
+        r'function \g<1>(){var _c=document.cookie.split("; ").find(a=>a.startsWith("csrfToken="))?.split("=")[1];'
+        r'return _c||(typeof window!=="undefined"&&window.__APP_CONFIG__?.csrfToken)||(typeof localStorage!=="undefined"&&localStorage.getItem("agy_session_csrf_token"))||void 0}'
+    )
+    if kld_pat.search(js):
+        js = kld_pat.sub(kld_repl, js)
+        logger.info("Patched kLd: Added __APP_CONFIG__ and localStorage fallbacks to CSRF cookie reader")
+
     with open(main_js_path, "w", encoding="utf-8") as f:
         f.write(js)
 
@@ -1692,6 +1721,34 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         try {
           localStorage.setItem("agy.proxyActive", window.__AGY_PROXY_ACTIVE__ ? "true" : "false");
         } catch (e) {}
+
+        // Ensure CSRF token and APP_CONFIG are never missing or empty in standalone Web UI
+        try {
+          window.__APP_CONFIG__ = window.__APP_CONFIG__ || {};
+          var _uCsrf = new URLSearchParams(window.location.search).get("csrfToken");
+          var _hMatch = (window.location.hash || "").match(/[#&]t=([^&]+)/);
+          var _hToken = _hMatch ? decodeURIComponent(_hMatch[1]) : null;
+          var _storedCsrf = null;
+          try {
+            _storedCsrf = localStorage.getItem("agy_session_csrf_token") || localStorage.getItem("agy.csrfToken");
+          } catch (e) {}
+
+          var _effectiveCsrf = _uCsrf || (window.__APP_CONFIG__.csrfToken && window.__APP_CONFIG__.csrfToken.length > 0 ? window.__APP_CONFIG__.csrfToken : null) || _storedCsrf || _hToken || "antigravity-web-session";
+
+          if (!window.__APP_CONFIG__.csrfToken) {
+            window.__APP_CONFIG__.csrfToken = _effectiveCsrf;
+          }
+          try {
+            localStorage.setItem("agy_session_csrf_token", _effectiveCsrf);
+            localStorage.setItem("agy.csrfToken", _effectiveCsrf);
+          } catch (e) {}
+          try {
+            document.cookie = "csrfToken=" + _effectiveCsrf + "; path=/; SameSite=Lax; max-age=31536000";
+          } catch (e) {}
+        } catch (e) {
+          console.warn("CSRF bootstrap sync failed:", e);
+        }
+
         if (window.__APP_CONFIG__) {
           window.__APP_CONFIG__.devMode = true;
         }
@@ -1856,6 +1913,7 @@ def is_bundle_patched(bundle_dir: Path) -> bool:
             and "tab_flash_lite_preview" in content
             and "gemini-3.1-flash-image" in content
             and "agy.selectedModelLabel" in content
+            and "Missing LS CSRF token cookie" not in content
         )
     except Exception:
         return False
@@ -2046,6 +2104,34 @@ def binary_supports_web_bundle(ls_bin: Path) -> bool:
         return True
 
 
+def mint_bootstrap_token(port: int, csrf_token: str) -> Optional[str]:
+    """
+    Mints single-use UI bootstrap token via POST https://127.0.0.1:<port>/auth/mint.
+    Required for modern Antigravity Web bundles (AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP=1).
+    """
+    import ssl
+    import urllib.request
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        req = urllib.request.Request(
+            f"https://127.0.0.1:{port}/auth/mint",
+            data=b"{}",
+            headers={
+                "Content-Type": "application/json",
+                "x-codeium-csrf-token": csrf_token,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, context=ctx, timeout=3.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data.get("token")
+    except Exception as e:
+        logger.debug("Failed minting UI bootstrap token: %s", e)
+        return None
+
+
 def build_web_args(
     ls_path: Path,
     port: int = DEFAULT_WEB_PORT,
@@ -2054,6 +2140,7 @@ def build_web_args(
     ide_version: str = DEFAULT_IDE_VERSION,
     direct: bool = False,
     web_bundle_path: Optional[Path | str] = None,
+    exit_on_stdin_close: bool = False,
 ) -> List[str]:
     """Constructs command line arguments for running language_server in standalone Web mode."""
     token = csrf_token or get_csrf_token()
@@ -2070,7 +2157,7 @@ def build_web_args(
         "--enable_sidecars",
         "--disable_telemetry=true",
         "--persistent_mode=true",
-        "--exit_on_stdin_close=true",
+        f"--exit_on_stdin_close={'true' if exit_on_stdin_close else 'false'}",
         "--limit_go_max_procs=4",
         "--browser_eval_env=true",
     ]
@@ -2151,8 +2238,15 @@ def can_open_browser(cooldown: float = BROWSER_OPEN_COOLDOWN_SECONDS) -> bool:
         return True
 
 
-def open_browser_async(url: str, browser_name: Optional[str] = None, delay: float = 2.5, force: bool = False):
-    """Opens the specified URL in a web browser in a background daemon thread with tab spam protection."""
+def open_browser_async(
+    url: str,
+    browser_name: Optional[str] = None,
+    delay: float = 2.5,
+    force: bool = False,
+    port: Optional[int] = None,
+    csrf_token: Optional[str] = None,
+):
+    """Opens the specified URL in a web browser in a background daemon thread with tab spam protection and token minting."""
     if not force and not can_open_browser():
         logger.info("Skipping browser open: another browser instance was opened recently (tab spam protection).")
         console.print("[dim]🌐 Browser was opened recently. Skipping auto-open to prevent tab spam.[/dim]")
@@ -2160,18 +2254,34 @@ def open_browser_async(url: str, browser_name: Optional[str] = None, delay: floa
 
     def _open():
         time.sleep(delay)
+        target_url = url
+        if csrf_token:
+            tok = None
+            if port:
+                for _ in range(6):
+                    tok = mint_bootstrap_token(port, csrf_token)
+                    if tok:
+                        break
+                    time.sleep(0.5)
+            sep = "&" if "?" in target_url else "?"
+            clean_url = target_url.rstrip("/")
+            if tok:
+                target_url = f"{clean_url}{sep}csrfToken={csrf_token}#t={tok}"
+            else:
+                target_url = f"{clean_url}{sep}csrfToken={csrf_token}"
+
         try:
             if browser_name:
                 browser_bin = shutil.which(browser_name)
                 if browser_bin:
-                    subprocess.Popen([browser_bin, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.Popen([browser_bin, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     return
             # Check for xdg-open on Linux
             if sys.platform.startswith("linux") and shutil.which("xdg-open"):
-                subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["xdg-open", target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return
             # Standard Python fallback
-            webbrowser.open(url)
+            webbrowser.open(target_url)
         except Exception as e:
             logger.debug(f"Could not open browser automatically: {e}")
 
@@ -2456,7 +2566,7 @@ def launch_antigravity_web(
             console.print(f"[bold green]✓ Antigravity Web is already running at:[/bold green] [bold cyan]{url}[/bold cyan]")
             if should_open:
                 console.print("🌐 Opening web browser...")
-                open_browser_async(url, browser_name=browser, delay=0.5)
+                open_browser_async(url, browser_name=browser, delay=0.5, port=port, csrf_token=get_csrf_token())
             return 0
         else:
             console.print(f"[bold red]❌ Port {port} is occupied by another process. Please choose a different port with --port <number> or use --restart.[/bold red]")
@@ -2494,6 +2604,7 @@ def launch_antigravity_web(
             ide_version=ide_version,
             direct=direct,
             web_bundle_path=target_bundle,
+            exit_on_stdin_close=not detach,
         )
 
     print_web_banner(
@@ -2511,7 +2622,7 @@ def launch_antigravity_web(
 
     # Launch browser after delay only if requested
     if should_open:
-        open_browser_async(url, browser_name=browser, delay=2.5)
+        open_browser_async(url, browser_name=browser, delay=2.5, port=port, csrf_token=token)
 
     # Proactively sync active primary OAuth session to standalone web token if missing or invalid
     try:
@@ -2573,9 +2684,13 @@ def launch_antigravity_web(
     log_out = None
     proc_cwd = _resolve_web_cwd(workdir)
     proc_env = os.environ.copy()
+    proc_env["ANTIGRAVITY_SERVER_CSRF_TOKEN"] = token
+    if os.environ.get("AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP"):
+        proc_env["AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP"] = os.environ["AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP"]
     if effective_proxy_url and proxy_alive and not direct:
         clean_proxy = effective_proxy_url.rstrip("/")
         proc_env["CLOUD_CODE_URL"] = clean_proxy
+        proc_env["AICODE_ENDPOINT_URL"] = clean_proxy
         proc_env["USER_INFO_OVERRIDE_URL"] = f"{clean_proxy}/oauth2/v2/userinfo"
     if hub_mode:
         proc_env["AGY_ENABLE_HUB"] = "1"

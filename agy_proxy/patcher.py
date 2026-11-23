@@ -198,6 +198,13 @@ if [ ! -f "$REAL_LS" ]; then
     exit 1
 fi
 
+# Fast-path bypass for one-shot info probes (--stamp, --version, -v)
+for probe_arg in "$@"; do
+    if [ "$probe_arg" = "--stamp" ] || [ "$probe_arg" = "--version" ] || [ "$probe_arg" = "-v" ]; then
+        exec "$REAL_LS" "$@"
+    fi
+done
+
 # Quick connectivity check for agy-proxy (/health or /api/info)
 is_proxy_alive() {{
     curl -sf --max-time 1 "${{PROXY_URL}}/health" > /dev/null 2>&1 || \\
@@ -226,12 +233,18 @@ WATCHDOG_LOG="${{TMPDIR:-/tmp}}/agy_ls_watchdog.log"
 if [ "$proxy_online" -eq 1 ]; then
     CURRENT_MODE="proxy"
     export CLOUD_CODE_URL="${{PROXY_URL}}"
+    export AICODE_ENDPOINT_URL="${{PROXY_URL}}"
     export USER_INFO_OVERRIDE_URL="${{PROXY_URL}}/oauth2/v2/userinfo"
     export ANTIGRAVITY_VSCODE_HOST=1
+    if [ -n "${{AGY_CA_CERT:-}}" ] && [ -f "${{AGY_CA_CERT:-}}" ]; then
+        export AGY_CA_CERT="${{AGY_CA_CERT}}"
+    elif [ -f "${{SCRIPT_DIR}}/ca.crt" ]; then
+        export AGY_CA_CERT="${{SCRIPT_DIR}}/ca.crt"
+    fi
     echo "[wrapper] ⚡ agy-proxy active at ${{PROXY_URL}} -> routing traffic through proxy" >&2
 else
     CURRENT_MODE="direct"
-    unset CLOUD_CODE_URL USER_INFO_OVERRIDE_URL ANTIGRAVITY_VSCODE_HOST 2>/dev/null || true
+    unset CLOUD_CODE_URL AICODE_ENDPOINT_URL USER_INFO_OVERRIDE_URL ANTIGRAVITY_VSCODE_HOST 2>/dev/null || true
     echo "[wrapper] ⚠️  agy-proxy offline / not responding at ${{PROXY_URL}} (timeout ${{WAIT_TIMEOUT}}s)" >&2
     echo "[wrapper] 🔄 Auto-Fallback: launching language_server in DIRECT mode (Google backend)" >&2
 fi
@@ -297,6 +310,20 @@ for ((i=0; i<${{#args[@]}}; i++)); do
             fi
         fi
         has_cloud_endpoint=1
+    elif [[ "$arg" == "--inference_api_server_url" ]]; then
+        next_val="${{args[i+1]}}"
+        if [ "$CURRENT_MODE" = "proxy" ]; then
+            FINAL_ARGS+=("$arg" "$PROXY_URL")
+        else
+            FINAL_ARGS+=("$arg" "$next_val")
+        fi
+        i=$((i+1))
+    elif [[ "$arg" == --inference_api_server_url=* ]]; then
+        if [ "$CURRENT_MODE" = "proxy" ]; then
+            FINAL_ARGS+=("--inference_api_server_url=$PROXY_URL")
+        else
+            FINAL_ARGS+=("$arg")
+        fi
     else
         FINAL_ARGS+=("$arg")
     fi
@@ -364,7 +391,7 @@ if [ "${{ENABLE_WATCHDOG}}" != "0" ]; then
         sleep 4
 
         consecutive_triggers=0
-        TRIGGER_THRESHOLD=2
+        TRIGGER_THRESHOLD="${{AGY_WATCHDOG_THRESHOLD:-2}}"
 
         while true; do
             if ! kill -0 "$TARGET_PID" 2>/dev/null; then

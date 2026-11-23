@@ -12,6 +12,8 @@ and history wiping).
 import copy
 import json
 import logging
+import os
+import platform
 from pathlib import Path
 from typing import Any
 
@@ -3548,3 +3550,54 @@ def set_experiment_mode(mode: str) -> bool:
     cfg = load_experiment_config()
     cfg["mode"] = mode
     return save_experiment_config(cfg)
+
+
+def get_antigravity_app_storage_path() -> Path:
+    """Returns the path to Antigravity's local app_storage.json."""
+    custom = os.environ.get("ANTIGRAVITY_APP_STORAGE_PATH")
+    if custom:
+        return Path(custom)
+    if platform.system() == "Windows":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            return Path(appdata) / "Antigravity" / "app_storage.json"
+    elif platform.system() == "Darwin":
+        return Path.home() / "Library" / "Application Support" / "Antigravity" / "app_storage.json"
+    return Path.home() / ".config" / "Antigravity" / "app_storage.json"
+
+
+def sync_local_app_storage_flags(flags: dict[str, Any] | None = None, storage_path: Path | None = None) -> bool:
+    """
+    Synchronizes local Mendel/experimental flags directly into Antigravity's app_storage.json.
+    This ensures flags like 'enable-wcv-three-layer-stack' and 'enable-remote-control-hub-browser-stream'
+    are persisted across Electron Hub reloads.
+    """
+    path = Path(storage_path) if storage_path else get_antigravity_app_storage_path()
+    if not path.is_file():
+        return False
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        changed = False
+        target_flags = flags or {
+            "enable-wcv-three-layer-stack": True,
+            "enable-remote-control-hub-browser-stream": True,
+        }
+
+        for flag, val in target_flags.items():
+            if data.get(flag) != val:
+                data[flag] = val
+                changed = True
+
+        if changed:
+            tmp_path = path.with_suffix(".tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            tmp_path.replace(path)
+            logger.info("Synchronized %d local Mendel flags into %s", len(target_flags), path)
+        return True
+    except Exception as e:
+        logger.warning("Failed synchronizing local app_storage.json flags: %s", e)
+        return False

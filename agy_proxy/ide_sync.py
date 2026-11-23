@@ -334,6 +334,123 @@ def get_vscdb_path() -> Path | None:
     return None
 
 
+def get_jetski_standalone_token_path() -> Path:
+    """Returns the path to Antigravity standalone token file (~/.gemini/jetski-standalone-oauth-token)."""
+    custom = os.environ.get("AGY_STANDALONE_TOKEN_PATH")
+    if custom:
+        return Path(custom)
+    return Path.home() / ".gemini" / "jetski-standalone-oauth-token"
+
+
+def sync_jetski_standalone_token(pool, token_path: Path | None = None) -> int:
+    """
+    Imports native Antigravity standalone OAuth credentials (~/.gemini/jetski-standalone-oauth-token)
+    into AccountPool. Returns 1 if newly imported, 0 otherwise.
+    """
+    path = Path(token_path) if token_path else get_jetski_standalone_token_path()
+    if not path.is_file():
+        return 0
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        tok = data.get("token") or {}
+        refresh_token = (tok.get("refresh_token") or "").strip()
+        access_token = tok.get("access_token")
+        expiry_ts = _parse_expiry(tok.get("expiry") or 0.0)
+        email = data.get("id_token_email")
+        auth_method = data.get("auth_method") or "consumer"
+        is_gcp_tos = auth_method == "workforce" or bool(data.get("is_gcp_tos", False))
+
+        if not refresh_token and not access_token:
+            return 0
+
+        # Check for duplicate
+        for existing_acc in pool.accounts.values():
+            if existing_acc.auth_method != "consumer":
+                continue
+            if refresh_token and existing_acc.refresh_token == refresh_token:
+                return 0
+            if email and existing_acc.email and existing_acc.email.lower() == email.lower():
+                return 0
+
+        seed = email if email else (refresh_token or "jetski_standalone")
+        acc_id = f"ide_{hashlib.md5(seed.encode('utf-8')).hexdigest()[:8]}"
+
+        from agy_proxy.auth.base import AccountSession
+
+        client_id = GCP_TOS_CLIENT_ID if is_gcp_tos else DEFAULT_CLIENT_ID
+        client_secret = GCP_TOS_CLIENT_SECRET if is_gcp_tos else DEFAULT_CLIENT_SECRET
+
+        acc = AccountSession(
+            account_id=acc_id,
+            refresh_token=refresh_token,
+            access_token=access_token,
+            expiry_timestamp=expiry_ts,
+            email=email,
+            name=email.split("@")[0] if email else None,
+            auth_method="consumer",
+            client_id=client_id,
+            client_secret=client_secret,
+            is_gcp_tos=is_gcp_tos,
+            enabled=True,
+            on_token_refreshed=pool.save_accounts,
+        )
+        pool.accounts[acc_id] = acc
+        logger.info("Imported native Antigravity account %s from %s", email or acc_id, path)
+        return 1
+    except Exception as e:
+        logger.warning("Failed to sync native Antigravity token from %s: %s", path, e)
+        return 0
+
+
+def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = None) -> bool:
+    """
+    Atomically writes/updates OAuth tokens in ~/.gemini/jetski-standalone-oauth-token.
+    """
+    path = Path(token_path) if token_path else get_jetski_standalone_token_path()
+    try:
+        data: dict[str, Any] = {}
+        if path.is_file():
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception:
+                data = {}
+
+        token_dict = data.get("token") or {}
+        access_token = getattr(account, "access_token", None)
+        refresh_token = getattr(account, "refresh_token", None)
+        expiry_ts = float(getattr(account, "expiry_timestamp", 0.0) or 0.0)
+
+        if access_token:
+            token_dict["access_token"] = access_token
+        if refresh_token:
+            token_dict["refresh_token"] = refresh_token
+        if expiry_ts > 0:
+            import datetime
+            dt = datetime.datetime.fromtimestamp(expiry_ts, tz=datetime.timezone.utc)
+            token_dict["expiry"] = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        token_dict["token_type"] = "Bearer"
+        data["token"] = token_dict
+        if getattr(account, "email", None):
+            data["id_token_email"] = account.email
+        data.setdefault("auth_method", "consumer")
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        tmp_path.replace(path)
+        logger.info("Atomically updated native Antigravity token file at %s", path)
+        return True
+    except Exception as e:
+        logger.warning("Failed writing native Antigravity token to %s: %s", path, e)
+        return False
+
+
 def _extract_accounts_from_json_value(raw_val: str) -> list[dict[str, Any]]:
     try:
         data = json.loads(raw_val)
@@ -361,14 +478,27 @@ def _extract_accounts_from_json_value(raw_val: str) -> list[dict[str, Any]]:
 def sync_ide_accounts(pool, vscdb_paths: list[Path] | None = None) -> int:
     """
     Reads Antigravity IDE v2.6+ / VS Code state.vscdb (both protobuf UnifiedStateSync
-    and legacy JSON ItemTable keys) and imports Google Cloud Code accounts into AccountPool.
+    and legacy JSON ItemTable keys) as well as native Antigravity standalone OAuth tokens,
+    and imports Google Cloud Code accounts into AccountPool.
     Returns the number of newly imported accounts.
     """
+    imported_count = 0
+
+    # 1. Native Antigravity Standalone Token (~/.gemini/jetski-standalone-oauth-token)
+    if vscdb_paths is None:
+        try:
+            imported_count += sync_jetski_standalone_token(pool)
+        except Exception as e:
+            logger.debug("Failed syncing standalone token in sync_ide_accounts: %s", e)
+
+    # 2. SQLite state.vscdb
     if vscdb_paths is None:
         primary_vscdb = get_vscdb_path()
         if not primary_vscdb:
+            if imported_count > 0:
+                pool.save_accounts()
             logger.debug("IDE state.vscdb not found.")
-            return 0
+            return imported_count
         paths_to_scan = [primary_vscdb]
         # When running against real host paths (not unit-test patched single path), check sibling IDE DBs too
         real_candidates = get_all_vscdb_paths()
@@ -379,9 +509,7 @@ def sync_ide_accounts(pool, vscdb_paths: list[Path] | None = None) -> int:
     else:
         paths_to_scan = [Path(p) for p in vscdb_paths if p and Path(p).exists()]
         if not paths_to_scan:
-            return 0
-
-    imported_count = 0
+            return imported_count
     for vscdb_path in paths_to_scan:
         conn = None
         try:
@@ -485,12 +613,23 @@ def sync_ide_accounts(pool, vscdb_paths: list[Path] | None = None) -> int:
 def write_ide_vscdb_oauth_token(account: Any, vscdb_path: Path | None = None) -> bool:
     """
     Writes/updates the active OAuth token into Antigravity IDE v2.6+ state.vscdb
-    (`antigravityUnifiedStateSync.oauthToken` protobuf Topic -> `oauthTokenInfoSentinelKey`).
-    Returns True if updated, False if no state.vscdb found or write skipped.
+    (`antigravityUnifiedStateSync.oauthToken` protobuf Topic -> `oauthTokenInfoSentinelKey`),
+    and additionally syncs to ~/.gemini/jetski-standalone-oauth-token for native Antigravity.
+    Returns True if updated in at least one destination, False otherwise.
     """
+    updated_any = False
+
+    # Sync to native Antigravity standalone token file
+    if vscdb_path is None:
+        try:
+            if write_jetski_standalone_oauth_token(account):
+                updated_any = True
+        except Exception as e:
+            logger.debug("Failed writing standalone oauth token: %s", e)
+
     target_db = Path(vscdb_path) if vscdb_path else get_vscdb_path()
     if not target_db or not target_db.is_file():
-        return False
+        return updated_any
 
     refresh_token = getattr(account, "refresh_token", "") or ""
     access_token = getattr(account, "access_token", "") or ""
