@@ -804,6 +804,8 @@ def test_patch_web_bundle_quota_and_auth_safeguards(tmp_path):
         'function Q9(){if(P9)return P9;a=AHd?.();if(!a)throw Error("Missing LS CSRF token cookie");return a}\n'
         'function kLd(){return document.cookie.split("; ").find(a=>a.startsWith("csrfToken="))?.split("=")[1]}\n'
         'if(x.aborted)break;console.warn(`[Summaries] ${f} stream error:`,C)}\n'
+        'setEnterpriseSummariesEnabled:u=>{u!==d.getState()&&d.setState(u)}\n'
+        'getPermissionSettings:async()=>f(u=>\nu.getPermissionSettings(ec(ska,{})))\n'
         'onError:c=>{console.warn("[ProjectUpdates] Enterprise stream error:",c)}\n'
         'try{let I=new URL(B),J=new URL(D,"http://dummy.local");I.pathname=J.pathname;\n'
         'allow="microphone; fullscreen; bluetooth; autoplay;"\n'
@@ -824,12 +826,16 @@ def test_patch_web_bundle_quota_and_auth_safeguards(tmp_path):
     assert "antigravity-web-session" in patched_js
     assert "window.__APP_CONFIG__?.csrfToken" in patched_js
     assert 'f==="Enterprise"' in patched_js
+    assert "d.setState(!1)" in patched_js
+    assert "getPermissionSettings:async()=>f(u=>u.getPermissionSettings(ec(ska,{})).catch(()=>({globalPreset:3})))" in patched_js
     assert "I.hostname=window.location.hostname" in patched_js
     assert 'allow="microphone; fullscreen; autoplay;"' in patched_js
 
     patched_html = (bundle / "index.html").read_text(encoding="utf-8")
     assert "agy_session_csrf_token" in patched_html
     assert "csrfToken=" in patched_html
+    assert '"enable-enterprise-remote-ai": false' in patched_html
+    assert '"enable-remote-ai": false' in patched_html
 
 
 def test_extract_auth_urls_from_log_offset(tmp_path):

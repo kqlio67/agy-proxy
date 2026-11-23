@@ -1707,14 +1707,38 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
 
     # 1.17 Suppress unauthenticated Enterprise summaries and project updates reconnect loops
     old_mmb_target = "if(x.aborted)break;console.warn(`[Summaries] ${f} stream error:`,C)}"
-    new_mmb_target = 'if(x.aborted||(f==="Enterprise"&&(String(C).includes("enterprise")||String(C).includes("failed_precondition")||String(C).includes("Google Cloud project"))))break;console.warn(`[Summaries] ${f} stream error:`,C)}'
-    if old_mmb_target in js:
+    old_mmb_patched = 'if(x.aborted||(f==="Enterprise"&&(String(C).includes("enterprise")||String(C).includes("failed_precondition")||String(C).includes("Google Cloud project"))))break;console.warn(`[Summaries] ${f} stream error:`,C)}'
+    new_mmb_target = 'if(x.aborted||f==="Enterprise")break;console.warn(`[Summaries] ${f} stream error:`,C)}'
+    if old_mmb_patched in js:
+        js = js.replace(old_mmb_patched, new_mmb_target)
+        logger.info("Patched Mmb: Suppressed Enterprise stream retry loop and console warning unconditionally")
+    elif old_mmb_target in js:
         js = js.replace(old_mmb_target, new_mmb_target)
-        logger.info("Patched Mmb: Suppressed Enterprise stream retry loop when Google Cloud project is missing")
+        logger.info("Patched Mmb: Suppressed Enterprise stream retry loop and console warning unconditionally")
+
+    # Permanently disable Enterprise summaries stream in main.js
+    old_ent_sum = 'setEnterpriseSummariesEnabled:u=>{u!==d.getState()&&d.setState(u)}'
+    new_ent_sum = 'setEnterpriseSummariesEnabled:u=>{d.setState(!1)}'
+    if old_ent_sum in js:
+        js = js.replace(old_ent_sum, new_ent_sum)
+        logger.info("Patched setEnterpriseSummariesEnabled: Permanently disabled enterprise summaries stream")
+
+    # Guard getPermissionSettings against 403 PERMISSION_DENIED (remote agents not available)
+    perm_pat = re.compile(r'getPermissionSettings:async\(\)=>f\(u=>\s*u\.getPermissionSettings\(ec\(ska,\{\}\)\)\)')
+    if perm_pat.search(js):
+        js = perm_pat.sub(
+            r'getPermissionSettings:async()=>f(u=>u.getPermissionSettings(ec(ska,{})).catch(()=>({globalPreset:3})))',
+            js,
+        )
+        logger.info("Patched getPermissionSettings: Guarded against 403 PERMISSION_DENIED for remote agents")
 
     old_pu_target = 'onError:c=>{console.warn("[ProjectUpdates] Enterprise stream error:",c)}'
-    new_pu_target = 'onError:c=>{if(!String(c).includes("enterprise")&&!String(c).includes("failed_precondition")&&!String(c).includes("Google Cloud project"))console.warn("[ProjectUpdates] Enterprise stream error:",c)}'
-    if old_pu_target in js:
+    old_pu_patched = 'onError:c=>{if(!String(c).includes("enterprise")&&!String(c).includes("failed_precondition")&&!String(c).includes("Google Cloud project"))console.warn("[ProjectUpdates] Enterprise stream error:",c)}'
+    new_pu_target = 'onError:c=>{/* Enterprise project updates stream suppressed */}'
+    if old_pu_patched in js:
+        js = js.replace(old_pu_patched, new_pu_target)
+        logger.info("Patched Ztd: Suppressed ProjectUpdates Enterprise stream console warning")
+    elif old_pu_target in js:
         js = js.replace(old_pu_target, new_pu_target)
         logger.info("Patched Ztd: Suppressed ProjectUpdates Enterprise stream console warning")
 
@@ -1799,7 +1823,6 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "enable-citc-workspace-hygiene-rule": true,
           "enable-auto-permission-preset": true,
           "enable-aux-pane-redesign": true,
-          "enable-conversation-scoped-permissions": true,
           "enable-list-plugin-accounts-tool": true,
           "enable-notifications-settings": true,
           "enable-permissions-selector": true,
@@ -1854,18 +1877,19 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "configure-artifact-width": true,
           "cortex-snapshot-recording": true,
           "cortex-snapshot-revert": true,
-          "enable-composer-connectors": true
+          "enable-composer-connectors": true,
+          "enable-enterprise-remote-ai": false,
+          "enable-remote-ai": false,
+          "enable-conversation-scoped-permissions": false
         };
         delete curFlags["enable-concierge-agent"];
         delete curFlags["labs-concierge-agent"];
-        delete curFlags["enable-enterprise-remote-ai"];
         localStorage.removeItem("jetski.settings.conciergeAgentEnabled");
         localStorage.removeItem("jetski.settings.conciergeAgent");
+        curFlags["enable-enterprise-remote-ai"] = false;
+        curFlags["enable-remote-ai"] = false;
+        curFlags["enable-conversation-scoped-permissions"] = false;
         var changed = false;
-        if (curFlags["enable-enterprise-remote-ai"]) {
-          delete curFlags["enable-enterprise-remote-ai"];
-          changed = true;
-        }
         for (var k in flagsToSet) {
           if (curFlags[k] !== flagsToSet[k]) {
             curFlags[k] = flagsToSet[k];
