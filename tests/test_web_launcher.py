@@ -803,6 +803,10 @@ def test_patch_web_bundle_quota_and_auth_safeguards(tmp_path):
         'this.completionPromise||(this.completionPromise=(new Promise((c,d)=>{this.doResolve=c;this.doReject=d})).then(\n'
         'function Q9(){if(P9)return P9;a=AHd?.();if(!a)throw Error("Missing LS CSRF token cookie");return a}\n'
         'function kLd(){return document.cookie.split("; ").find(a=>a.startsWith("csrfToken="))?.split("=")[1]}\n'
+        'if(x.aborted)break;console.warn(`[Summaries] ${f} stream error:`,C)}\n'
+        'onError:c=>{console.warn("[ProjectUpdates] Enterprise stream error:",c)}\n'
+        'try{let I=new URL(B),J=new URL(D,"http://dummy.local");I.pathname=J.pathname;\n'
+        'allow="microphone; fullscreen; bluetooth; autoplay;"\n'
     )
     (bundle / "main.js").write_text(js_content, encoding="utf-8")
     (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
@@ -819,6 +823,9 @@ def test_patch_web_bundle_quota_and_auth_safeguards(tmp_path):
     assert "Missing LS CSRF token cookie" not in patched_js
     assert "antigravity-web-session" in patched_js
     assert "window.__APP_CONFIG__?.csrfToken" in patched_js
+    assert 'f==="Enterprise"' in patched_js
+    assert "I.hostname=window.location.hostname" in patched_js
+    assert 'allow="microphone; fullscreen; autoplay;"' in patched_js
 
     patched_html = (bundle / "index.html").read_text(encoding="utf-8")
     assert "agy_session_csrf_token" in patched_html

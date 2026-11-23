@@ -1705,6 +1705,31 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         js = kld_pat.sub(kld_repl, js)
         logger.info("Patched kLd: Added __APP_CONFIG__ and localStorage fallbacks to CSRF cookie reader")
 
+    # 1.17 Suppress unauthenticated Enterprise summaries and project updates reconnect loops
+    old_mmb_target = "if(x.aborted)break;console.warn(`[Summaries] ${f} stream error:`,C)}"
+    new_mmb_target = 'if(x.aborted||(f==="Enterprise"&&(String(C).includes("enterprise")||String(C).includes("failed_precondition")||String(C).includes("Google Cloud project"))))break;console.warn(`[Summaries] ${f} stream error:`,C)}'
+    if old_mmb_target in js:
+        js = js.replace(old_mmb_target, new_mmb_target)
+        logger.info("Patched Mmb: Suppressed Enterprise stream retry loop when Google Cloud project is missing")
+
+    old_pu_target = 'onError:c=>{console.warn("[ProjectUpdates] Enterprise stream error:",c)}'
+    new_pu_target = 'onError:c=>{if(!String(c).includes("enterprise")&&!String(c).includes("failed_precondition")&&!String(c).includes("Google Cloud project"))console.warn("[ProjectUpdates] Enterprise stream error:",c)}'
+    if old_pu_target in js:
+        js = js.replace(old_pu_target, new_pu_target)
+        logger.info("Patched Ztd: Suppressed ProjectUpdates Enterprise stream console warning")
+
+    # 1.18 Normalize sidecar URL hostname to match top-level host (prevents localhost vs 127.0.0.1 cross-origin cookie drops)
+    sidecar_url_target = 'try{let I=new URL(B),J=new URL(D,"http://dummy.local");I.pathname=J.pathname;'
+    sidecar_url_repl = 'try{let I=new URL(B),J=new URL(D,"http://dummy.local");if(typeof window!=="undefined"&&window.location.hostname&&I.hostname==="localhost")I.hostname=window.location.hostname;I.pathname=J.pathname;'
+    if sidecar_url_target in js:
+        js = js.replace(sidecar_url_target, sidecar_url_repl)
+        logger.info("Patched resolveSidecarUrl: Normalized sidecar hostname to current window.location.hostname")
+
+    # 1.19 Remove deprecated 'bluetooth' permission from sidecar iframe allow attribute
+    if "microphone; fullscreen; bluetooth; autoplay;" in js:
+        js = js.replace("microphone; fullscreen; bluetooth; autoplay;", "microphone; fullscreen; autoplay;")
+        logger.info("Patched fMc: Removed deprecated 'bluetooth' from iframe allow attribute")
+
     with open(main_js_path, "w", encoding="utf-8") as f:
         f.write(js)
 
@@ -1833,9 +1858,14 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         };
         delete curFlags["enable-concierge-agent"];
         delete curFlags["labs-concierge-agent"];
+        delete curFlags["enable-enterprise-remote-ai"];
         localStorage.removeItem("jetski.settings.conciergeAgentEnabled");
         localStorage.removeItem("jetski.settings.conciergeAgent");
         var changed = false;
+        if (curFlags["enable-enterprise-remote-ai"]) {
+          delete curFlags["enable-enterprise-remote-ai"];
+          changed = true;
+        }
         for (var k in flagsToSet) {
           if (curFlags[k] !== flagsToSet[k]) {
             curFlags[k] = flagsToSet[k];
