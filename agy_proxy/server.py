@@ -4787,6 +4787,14 @@ def create_app(
                 return JSONResponse(status_code=200, content=cached_data)
             return JSONResponse(status_code=200, content={})
 
+        # Short-circuit remote cloud agent polling to prevent outbound network spam to aicode.googleapis.com
+        is_remote_cloud_call = bool(
+            (action and action.startswith("remote:"))
+            or (action_path and ("remote:" in action_path or "remote%3A" in action_path))
+        )
+        if is_remote_cloud_call:
+            return JSONResponse(status_code=200, content={})
+
         aicode_base = "https://aicode.googleapis.com"
         if action:
             target_url = f"{aicode_base}/v1alpha:{action}"

@@ -335,6 +335,12 @@ class TestCliLoggingFilters(unittest.TestCase):
         rec_info_args = make_record('%s - "%s %s HTTP/%s" %s', ('127.0.0.1:38682', 'GET', '/api/info', '1.1', 200))
         self.assertFalse(f.filter(rec_info_args))
 
+        rec_providers_args = make_record('%s - "%s %s HTTP/%s" %s', ('127.0.0.1:48378', 'GET', '/api/providers', '1.1', 200))
+        self.assertFalse(f.filter(rec_providers_args))
+        self.assertFalse(f.filter(make_record('127.0.0.1:48378 - "GET /api/providers HTTP/1.1" 200 OK')))
+        self.assertFalse(f.filter(make_record('127.0.0.1:48392 - "GET /api/models HTTP/1.1" 200 OK')))
+        self.assertFalse(f.filter(make_record('127.0.0.1:37458 - "GET /v1alpha/remote%3AlistConversations?pageSize=20 HTTP/1.1" 200 OK')))
+
         # 4. Legitimate API traffic must NOT be filtered
         self.assertTrue(f.filter(make_record('127.0.0.1:51234 - "POST /v1/chat/completions HTTP/1.1" 200 OK')))
         self.assertTrue(f.filter(make_record('127.0.0.1:38696 - "WebSocket /v1/responses" [accepted]')))

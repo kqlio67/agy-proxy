@@ -2899,6 +2899,9 @@ def main():
             "/api/accounts",
             "/api/processes/status",
             "/api/processes",
+            "/api/providers",
+            "/api/models",
+            "/oauth2/v2/userinfo",
             "/api/quota",
             "/api/usage",
             "/api/info",
@@ -2921,6 +2924,9 @@ def main():
             "/v1internal/cascadeNuxes",
             "/v1internal:listCascadeNuxes",
             "/v1alpha:fetchConfig",
+            "/v1alpha:fetchLicenses",
+            "/v1alpha/remote:",
+            "/v1alpha/remote%3A",
         )
 
         def filter(self, record: logging.LogRecord) -> bool:
