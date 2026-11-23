@@ -3207,6 +3207,7 @@ def create_app(
         session_id = (
             request.headers.get("session-id")
             or request.headers.get("anthropic-session-id")
+            or request.headers.get("x-claude-code-session-id")
             or request.headers.get("x-session-id")
             or request.headers.get("x-conversation-id")
         )
@@ -4073,6 +4074,7 @@ def create_app(
         session_id = (
             request.headers.get("session-id")
             or request.headers.get("anthropic-session-id")
+            or request.headers.get("x-claude-code-session-id")
             or request.headers.get("x-session-id")
             or request.headers.get("x-conversation-id")
         )
@@ -5111,6 +5113,7 @@ def create_app(
             request.headers.get("x-session-id")
             or request.headers.get("x-conversation-id")
             or request.headers.get("anthropic-session-id")
+            or request.headers.get("x-claude-code-session-id")
         )
         if not session_key and isinstance(body, dict):
             req_dict = body.get("request", body) if isinstance(body.get("request"), dict) else body

@@ -810,6 +810,77 @@ class TestCloudCodeClient(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(sent_payloads), 1)
             self.assertEqual(sent_payloads[0]["model"], "gemini-4-argon-high")
 
+    def test_format_gemini_web_prompt_compacts_large_toolset(self):
+        # Create a payload probe with 200 dummy tools
+        tools = []
+        for i in range(200):
+            tools.append({
+                "name": f"mcp__rea__tool_{i}",
+                "description": f"Reverse engineering tool number {i} with extensive documentation details",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "param_a": {"type": "string", "description": "Param A details"},
+                        "param_b": {"type": "integer", "description": "Param B details"},
+                    },
+                    "required": ["param_a"],
+                },
+            })
+        tools.append({
+            "name": "Bash",
+            "description": "Execute a bash command in the terminal",
+            "input_schema": {
+                "type": "object",
+                "properties": {"command": {"type": "string"}},
+                "required": ["command"],
+            },
+        })
+
+        payload_probe = {
+            "request": {
+                "contents": [{"role": "user", "parts": [{"text": "Hello test"}]}],
+                "tools": [{"functionDeclarations": tools}],
+            }
+        }
+        prompt = CloudCodeClient._format_gemini_web_prompt(payload_probe)
+        # Ensure the compacted prompt stays well within web safety bounds (<40,000 chars)
+        self.assertLess(len(prompt), 35000)
+        self.assertIn("Bash", prompt)
+        self.assertIn("CRITICAL WORKSPACE TOOL CALLING DIRECTIVE", prompt)
+
+    async def test_gemini_web_failure_does_not_fall_through_to_oauth(self):
+        from agy_proxy.auth import GeminiWebSession
+        gw_acc = GeminiWebSession(
+            account_id="gw_test_fail",
+            email="gw_test@gmail.com",
+            name="Gemini Web Test",
+            auth_method="gemini_web",
+        )
+        pool = AccountPool()
+        pool.save_accounts = lambda *args, **kwargs: None
+        pool.accounts["gw_test_fail"] = gw_acc
+        client = CloudCodeClient(pool)
+
+        # Mock stream_generate to fail with HTTP 400
+        async def mock_stream_gen(*args, **kwargs):
+            yield {"type": "error", "message": "StreamGenerate returned HTTP 400: Bad Request"}
+
+        gw_acc.stream_generate = mock_stream_gen
+        gw_acc.initialize_project = AsyncMock()
+
+        gen = client._post_sse_stream_with_failover(
+            endpoint="v1internal:streamGenerateContent?alt=sse",
+            payload_builder_fn=lambda proj: {"contents": []},
+            model_name="gemini-4-hydrogen-web-low",
+        )
+        with self.assertRaises(RuntimeError) as ctx:
+            async for _ in gen:
+                pass
+
+        self.assertIn("HTTP 400", str(ctx.exception))
+        # Ensure initialize_project (CloudCode OAuth) was NEVER called on the GeminiWebSession
+        gw_acc.initialize_project.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -166,7 +166,7 @@ class BaseAccountSession:
                 if is_c55 and now < v:
                     return True
                 continue
-            k_is_argon = (k == "argon") or is_argon_model(k)
+            k_is_argon = (k == "argon") or (k != "gemini" and is_argon_model(k))
             if k_is_argon:
                 if is_argon:
                     if now < v:

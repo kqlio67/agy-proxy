@@ -250,7 +250,32 @@ class CloudCodeClient:
                                 "parameters": {"properties": props, "required": reqs} if reqs else props,
                             })
                 tools_payload = clean_tools if clean_tools else tools
-                tools_str = json.dumps(tools_payload, indent=2, ensure_ascii=False)
+                tools_str = json.dumps(tools_payload, ensure_ascii=False)
+                if len(tools_str) > 25000:
+                    # Compact tool representations when tool count is high (e.g. MCP suites like REA, fast-browser)
+                    # to keep the web chat prompt within Gemini Web character limits (<30-40k chars)
+                    def is_core_tool(item: dict) -> bool:
+                        nm = (item.get("name") or "").lower()
+                        return not nm.startswith("mcp__") or any(k in nm for k in ("bash", "read", "write", "edit", "browser"))
+
+                    sorted_tools = sorted(tools_payload, key=lambda x: 0 if is_core_tool(x) else 1)
+                    compact_tools = []
+                    for item in sorted_tools:
+                        nm = item.get("name")
+                        desc = (item.get("description") or "")[:120]
+                        params_obj = item.get("parameters") or {}
+                        props = params_obj.get("properties") if isinstance(params_obj, dict) else {}
+                        param_names = list(props.keys()) if isinstance(props, dict) else []
+                        compact_tools.append({
+                            "name": nm,
+                            "description": desc,
+                            "parameters": param_names,
+                        })
+                        if len(json.dumps(compact_tools, ensure_ascii=False)) > 25000:
+                            break
+                    tools_str = json.dumps(compact_tools, separators=(',', ':'), ensure_ascii=False)
+                else:
+                    tools_str = json.dumps(tools_payload, indent=2, ensure_ascii=False)
                 prompt_sections.append(
                     f"CRITICAL WORKSPACE TOOL CALLING DIRECTIVE:\n"
                     f"You have direct access to tools for creating, editing, inspecting files and running commands in the user's workspace.\n"
@@ -424,7 +449,31 @@ class CloudCodeClient:
                 f"[/System instruction — highest priority]"
             )
 
-        return "\n\n".join(prompt_sections)
+        full_prompt = "\n\n".join(prompt_sections)
+        max_web_prompt = 45000
+        if len(full_prompt) > max_web_prompt:
+            # Safely trim history or overly long sections so prompt fits Google web RPC limits
+            while history_turns and len(full_prompt) > max_web_prompt:
+                history_turns.pop(0)
+                prompt_sections = [s for s in prompt_sections if not s.startswith("[Conversation History:\n")]
+                if history_turns:
+                    prompt_sections.append("[Conversation History:\n" + "\n---\n".join(history_turns) + "\n]")
+                full_prompt = "\n\n".join(prompt_sections)
+            if len(full_prompt) > max_web_prompt:
+                excess = len(full_prompt) - max_web_prompt
+                for i in range(len(prompt_sections)):
+                    if len(prompt_sections[i]) > 10000:
+                        keep_head = 4000
+                        keep_tail = max(2000, len(prompt_sections[i]) - excess - keep_head - 80)
+                        if keep_tail > 1000:
+                            prompt_sections[i] = (
+                                f"{prompt_sections[i][:keep_head]}\n\n"
+                                f"... [truncated {excess:,} chars for web session limit] ...\n\n"
+                                f"{prompt_sections[i][-keep_tail:]}"
+                            )
+                            break
+                full_prompt = "\n\n".join(prompt_sections)
+        return full_prompt
 
     @staticmethod
     def _extract_gemini_web_tool_call(
@@ -815,8 +864,14 @@ class CloudCodeClient:
                                 last_error = gw_err
                                 break
 
+                        # End of Gemini Web session block.
+                        # If execution reaches here without returning, Gemini Web failed.
+                        # Break out of the attempt loop so failover advances to the next candidate in pool;
+                        # NEVER fall through to Google CloudCode OAuth!
+                        break
+
                     # ── Google AI Studio API Key ───────────────────────────────────
-                    if acc.auth_method == "api_key":
+                    elif acc.auth_method == "api_key":
 
                         # Route to Google AI Studio REST API
                         payload = payload_builder_fn("google-ai-studio")
@@ -847,7 +902,7 @@ class CloudCodeClient:
                             logger.debug("Context cache lookup bypassed: %s", cache_err)
 
                         url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:streamGenerateContent?alt=sse&key={acc.refresh_token}"
-                    else:
+                    elif acc.auth_method in ("consumer", "workforce", "service_account") or getattr(acc, "refresh_token", None):
                         project = await acc.initialize_project()
                         upstream_base = (
                             get_cloudcode_base_url(True)
@@ -875,6 +930,9 @@ class CloudCodeClient:
                                 "Use an Argon-enabled Antigravity OAuth account or add a gemini_web account."
                             )
                             break
+                    else:
+                        logger.warning("[%s] Unsupported auth method '%s' for model %s, skipping", acc_label, acc.auth_method, model_name)
+                        break
 
                     acc_label = acc.name or acc.email
                     api_source = "AI Studio API Key" if acc.auth_method == "api_key" else "Antigravity OAuth"

@@ -1849,7 +1849,7 @@ ARGON_MODELS: set[str] = {
 
 def is_argon_model(model_name: str | None) -> bool:
     """Checks whether the requested model is a Gemini 4 Neon, Argon, Carbon, or Hydrogen variant."""
-    if not model_name:
+    if not model_name or model_name.lower() in ("gemini", "gemini-flash", "gemini-pro", "3p", "claude"):
         return False
     norm = normalize_model_name(model_name)
     return "argon" in norm or "carbon" in norm or "hydrogen" in norm or "neon" in norm
