@@ -5879,12 +5879,12 @@ def create_app(
                             if isinstance(tb, (int, float)) and tb > 0 and (mo is None or mo <= tb):
                                 gen_cfg["maxOutputTokens"] = max((mo or 0) + tb, tb + 1536)
 
-                    if target_m in ("claude-sonnet-4-6", "claude-sonnet-4-6-deepagent", "MODEL_PLACEHOLDER_M35", "MODEL_PLACEHOLDER_M527"):
+                    if target_m in ("claude-sonnet-4-6", "claude-sonnet-4-6-deepagent", "MODEL_PLACEHOLDER_M35"):
                         labels = candidate_body["request"].setdefault("labels", {})
                         labels.setdefault("model_enum", "MODEL_PLACEHOLDER_M35")
                         labels.setdefault("used_claude", "true")
                         labels.setdefault("used_non_gemini_model", "true")
-                    elif target_m in ("claude-opus-4-6-thinking", "claude-opus-4-6-deepagent", "MODEL_PLACEHOLDER_M26", "MODEL_PLACEHOLDER_M528"):
+                    elif target_m in ("claude-opus-4-6-thinking", "claude-opus-4-6-deepagent", "MODEL_PLACEHOLDER_M26"):
                         labels = candidate_body["request"].setdefault("labels", {})
                         labels.setdefault("model_enum", "MODEL_PLACEHOLDER_M26")
                         labels.setdefault("used_claude", "true")
@@ -6090,6 +6090,12 @@ def create_app(
                                 logger.debug("[%s] Upgrade request error: %s", acc_label, up_err)
 
                 if resp.status_code in (400, 403, 404, 500, 502, 503, 504) and is_generation and not is_last:
+                    if resp.status_code == 503 and any(kw in err_lower for kw in ("capacity", "exhausted", "overloaded", "unavailable")):
+                        cd_dur = 45.0
+                        acc.mark_rate_limited(req_model, duration=cd_dur)
+                        if session_key:
+                            from agy_proxy.cache import session_affinity
+                            session_affinity.unpin_session(session_key)
                     is_model_err = (resp.status_code in (403, 404)) or (
                         resp.status_code == 400 and any(kw in err_lower for kw in ("not supported", "unknown model", "invalid model", "not found", "model", "available"))
                     )
