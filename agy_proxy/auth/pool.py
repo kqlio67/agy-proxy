@@ -1029,16 +1029,19 @@ class AccountPool:
 
             async def _init_acc(a: AccountSession):
                 try:
-                    if hasattr(a, "is_token_valid") and not a.is_token_valid():
+                    if a.auth_method == "gemini_web":
+                        return
+                    if a.auth_method != "api_key" and hasattr(a, "is_token_expired") and a.is_token_expired():
                         await a.get_valid_token()
-                    if not a.email or a.email == "unknown@gmail.com":
-                        await a.fetch_user_info()
-                    if not getattr(a, "project_id", None):
-                        await a.initialize_project()
-                    if hasattr(a, "fetch_licenses") and not getattr(a, "licenses", None):
-                        await a.fetch_licenses()
-                    if not getattr(a, "quota_summary", None):
-                        await a.fetch_quota()
+                    if a.auth_method != "api_key":
+                        if not a.email or a.email == "unknown@gmail.com":
+                            await a.fetch_user_info()
+                        if not getattr(a, "project_id", None) or not getattr(a, "tier_info", None):
+                            await a.initialize_project()
+                        if hasattr(a, "fetch_licenses") and not getattr(a, "licenses", None):
+                            await a.fetch_licenses()
+                        if not getattr(a, "quota_summary", None):
+                            await a.fetch_quota()
                     if not getattr(a, "available_models", None):
                         await a.fetch_models()
                 except Exception as e:

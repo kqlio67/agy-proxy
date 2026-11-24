@@ -49,7 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 #      Emulated / mapped to `claude-sonnet-4-6` / `claude-opus-4-6-thinking`.
 # ==============================================================================
 
-DEFAULT_MODEL = "gemini-4-neon-high"
+DEFAULT_MODEL = "gemini-3.8-flash-high"
 
 MODEL_ALIASES: dict[str, str] = {
     # --------------------------------------------------------------------------
@@ -95,11 +95,13 @@ MODEL_ALIASES: dict[str, str] = {
     "gemini-4-carbon-disabled": "gemini-4-carbon-disabled",
     "carbon": "gemini-4-carbon",
 
-    # Antigravity Orchestrator & Worker (v2.31.0 CloudCode models)
+    # Antigravity Orchestrator & Worker (v2.31.0 / v2.34.0 CloudCode models)
+    "gemini-pro-orchestrator": "gemini-pro-orchestrator",
+    "gemini-pro-orchestrator-argon": "gemini-pro-orchestrator-argon",
     "gemini-pro-orchestrator-g1-pro": "gemini-pro-orchestrator-g1-pro",
     "orchestrator": "gemini-pro-orchestrator-g1-pro",
-    "orchestrator-argon": "gemini-pro-orchestrator-g1-pro",
-    "gemini-orchestrator": "gemini-pro-orchestrator-g1-pro",
+    "orchestrator-argon": "gemini-pro-orchestrator-argon",
+    "gemini-orchestrator": "gemini-pro-orchestrator",
     "gemini-flash-worker-agy": "gemini-flash-worker-agy",
     "flash-worker": "gemini-flash-worker-agy",
     "gemini-worker": "gemini-flash-worker-agy",
@@ -498,7 +500,9 @@ VALID_CLOUDCODE_MODELS = {
     "gemini-4-carbon-medium",
     "gemini-4-carbon-low",
     "gemini-4-carbon-disabled",
-    # Antigravity Orchestrator & Execution Worker (v2.31.0)
+    # Antigravity Orchestrator & Execution Worker (v2.31.0 / v2.34.0)
+    "gemini-pro-orchestrator",
+    "gemini-pro-orchestrator-argon",
     "gemini-pro-orchestrator-g1-pro",
     "gemini-flash-worker-agy",
     # Gemini 3.8
@@ -646,10 +650,12 @@ CLOUDCODE_PLACEHOLDER_MAP: dict[str, str] = {
     "gemini-4-hydrogen-tiered-xhigh": "MODEL_PLACEHOLDER_M531",
     "gemini-4-hydrogen-sonar": "MODEL_PLACEHOLDER_M578",
     "gemini-4-carbon": "MODEL_PLACEHOLDER_M670",
-    "gemini-4-carbon-high": "MODEL_PLACEHOLDER_M670",
-    "gemini-4-carbon-medium": "MODEL_PLACEHOLDER_M670",
-    "gemini-4-carbon-low": "MODEL_PLACEHOLDER_M670",
+    "gemini-4-carbon-high": "MODEL_PLACEHOLDER_M427",
+    "gemini-4-carbon-medium": "MODEL_PLACEHOLDER_M437",
+    "gemini-4-carbon-low": "MODEL_PLACEHOLDER_M438",
     "gemini-4-carbon-disabled": "MODEL_PLACEHOLDER_M670",
+    "gemini-pro-orchestrator": "MODEL_PLACEHOLDER_M667",
+    "gemini-pro-orchestrator-argon": "MODEL_PLACEHOLDER_M681",
     "gemini-pro-orchestrator-g1-pro": "MODEL_PLACEHOLDER_M668",
     "gemini-flash-worker-agy": "MODEL_PLACEHOLDER_M669",
     "gpt-oss-120b-medium": "MODEL_PLACEHOLDER_M410",
@@ -897,7 +903,10 @@ REVERSE_PLACEHOLDER_MAP.update({
     "1421": "gemini-4-argon",
     "1422": "gemini-4-argon-medium",
     "1423": "gemini-4-argon-low",
+    "1427": "gemini-4-carbon-high",
     "1432": "gemini-4-hydrogen",
+    "1437": "gemini-4-carbon-medium",
+    "1438": "gemini-4-carbon-low",
     "model_placeholder_m400": "claude-opus-5-5-low",
     "model_placeholder_m401": "claude-opus-5-5-medium",
     "model_placeholder_m402": "claude-opus-5-5-high",
@@ -914,15 +923,20 @@ REVERSE_PLACEHOLDER_MAP.update({
     "model_placeholder_m421": "gemini-4-argon",
     "model_placeholder_m422": "gemini-4-argon-medium",
     "model_placeholder_m423": "gemini-4-argon-low",
+    "model_placeholder_m427": "gemini-4-carbon-high",
     "model_placeholder_m432": "gemini-4-hydrogen",
-    "model_placeholder_m667": "gemini-pro-orchestrator-g1-pro",
-    "1667": "gemini-pro-orchestrator-g1-pro",
+    "model_placeholder_m437": "gemini-4-carbon-medium",
+    "model_placeholder_m438": "gemini-4-carbon-low",
+    "model_placeholder_m667": "gemini-pro-orchestrator",
+    "1667": "gemini-pro-orchestrator",
     "model_placeholder_m668": "gemini-pro-orchestrator-g1-pro",
     "1668": "gemini-pro-orchestrator-g1-pro",
     "model_placeholder_m669": "gemini-flash-worker-agy",
     "1669": "gemini-flash-worker-agy",
     "model_placeholder_m670": "gemini-4-carbon",
     "1670": "gemini-4-carbon",
+    "model_placeholder_m681": "gemini-pro-orchestrator-argon",
+    "1681": "gemini-pro-orchestrator-argon",
     # Legacy synthetic mappings for backward compatibility
     "model_placeholder_m515": "claude-sonnet-5-5-high",
     "model_placeholder_m516": "claude-sonnet-5-5-medium",
@@ -942,9 +956,9 @@ REVERSE_PLACEHOLDER_MAP.update({
     "model_placeholder_m527": "gemini-4-hydrogen-low",
     "model_placeholder_m528": "gemini-4-hydrogen-xhigh",
     "model_placeholder_m529": "gemini-3.5-flash-extra-low",
-    "model_placeholder_m530": "gemini-4-hydrogen-tiered-high",
+    "model_placeholder_m530": "gemini-3.5-flash-lite",
     "model_placeholder_m524": "gemini-3.6-flash-high",
-    "model_placeholder_m531": "gemini-4-hydrogen-tiered-xhigh",
+    "model_placeholder_m531": "gemini-3.1-pro-high",
     "model_placeholder_m578": "gemini-4-hydrogen-sonar",
     "model_placeholder_m532": "gemini-4-neon-high",
     "model_placeholder_m533": "gemini-4-neon-medium",
@@ -979,8 +993,8 @@ REVERSE_PLACEHOLDER_MAP.update({
     "1527": "gemini-4-hydrogen-low",
     "1528": "gemini-4-hydrogen-xhigh",
     "1529": "gemini-3.5-flash-extra-low",
-    "1530": "gemini-4-hydrogen-tiered-high",
-    "1531": "gemini-4-hydrogen-tiered-xhigh",
+    "1530": "gemini-3.5-flash-lite",
+    "1531": "gemini-3.1-pro-high",
     "1532": "gemini-4-neon-high",
     "1533": "gemini-4-neon-medium",
     "1534": "gemini-4-neon-low",

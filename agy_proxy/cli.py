@@ -1060,11 +1060,11 @@ def handle_run_claude(
         env.pop("ANTHROPIC_DEFAULT_FABLE_MODEL", None)
     else:
         env.pop("ANTHROPIC_API_KEY", None)
-        env.pop("ANTHROPIC_MODEL", None)
         env["ANTHROPIC_AUTH_TOKEN"] = "agy-proxy-token"
         env["ANTHROPIC_BASE_URL"] = proxy_url
         env["_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL"] = "1"
-        env["ANTHROPIC_SMALL_FAST_MODEL"] = target_model
+        env["ANTHROPIC_MODEL"] = target_model
+        env["ANTHROPIC_SMALL_FAST_MODEL"] = "gemini-3.8-flash-low" if "gemini-3.8-flash-low" in available_models else target_model
         env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = "claude-opus-5-5-medium"
         env["ANTHROPIC_DEFAULT_FABLE_MODEL"] = "claude-fable-5-2"
         env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] = "1"
@@ -2275,7 +2275,7 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--debug", "--verbose", "-v", dest="verbose", action="store_true", help="Show raw language_server debug output in console (default: hidden, logged to file)")
     web_parser.add_argument("--direct", "--no-proxy", "-D", action="store_true", help="Bypass agy-proxy and connect directly to official Google backend")
     web_parser.add_argument("--restart", "-r", action="store_true", help="Force restart Antigravity Web even if already running")
-    web_parser.add_argument("--ide-version", type=str, default="2.29.0", help="Reported IDE version (default: 2.29.0)")
+    web_parser.add_argument("--ide-version", type=str, default="2.34.0", help="Reported IDE version (default: 2.34.0)")
     web_parser.add_argument("--patched", "-P", action="store_true", help="Launch with feature-patched Web UI bundle (unlocks Web Terminal, custom models, and UI enhancements)")
     web_parser.add_argument("--force-patch", "-f", "--force", action="store_true", help="Force re-extraction and re-patching of the Web UI bundle")
     web_parser.add_argument("--bundle-dir", "-d", type=str, default=None, help="Target directory for extracted & patched bundle (default: ~/.config/agy-proxy/web_ui)")
@@ -2811,7 +2811,7 @@ def main():
             ls_path=getattr(args, "ls_path", None),
             editor_path=getattr(args, "editor", None),
             detach=getattr(args, "detach", False),
-            ide_version=getattr(args, "ide_version", "2.29.0"),
+            ide_version=getattr(args, "ide_version", "2.34.0"),
             verbose=getattr(args, "verbose", False),
             direct=getattr(args, "direct", False),
             restart=getattr(args, "restart", False),

@@ -955,16 +955,16 @@ def build_dynamic_claude_models_bundle(
             model_settings[m_id] = {"autoCompactWindow": _compute_auto_compact_window(m_id, ctx)}
             model_contexts[m_id] = ctx
 
-    # Pick best default model from live available list
+    # Pick best fast & universally available default model from live available list
     default_model = available_models[0] if available_models else "gemini-3.8-flash-high"
     for candidate in (
-        "gemini-4-neon-high",
-        "gemini-4-neon-xhigh",
-        "gemini-4-argon-high",
         "gemini-3.8-flash-high",
-        "claude-opus-5-5-high",
-        "claude-sonnet-5-5-high",
         "claude-sonnet-4-6",
+        "claude-sonnet-5-5-high",
+        "gemini-4-hydrogen-high",
+        "gemini-4-argon-high",
+        "gemini-4-neon-high",
+        "claude-opus-5-5-high",
     ):
         if candidate in available_models:
             default_model = candidate

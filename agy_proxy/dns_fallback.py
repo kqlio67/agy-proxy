@@ -251,8 +251,24 @@ def patched_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
 
 
 def prewarm_critical_dns():
-    """No-op: DNS resolution is purely on-demand to prevent unprompted background network traffic."""
-    pass
+    """One-shot non-blocking startup prewarm of critical Google endpoints (no periodic idle polling)."""
+    def _worker():
+        for h in CRITICAL_GOOGLE_HOSTS:
+            try:
+                res = _ORIG_GETADDRINFO(h, 443, socket.AF_INET)
+                ips = [x[4][0] for x in res if len(x) > 4 and x[4]]
+                if ips:
+                    with _CACHE_LOCK:
+                        _LAST_KNOWN_IPS[h] = ips
+                        _DNS_CACHE[h] = (ips, time.time() + _DEFAULT_TTL)
+            except Exception:
+                try:
+                    query_public_dns_a(h)
+                except Exception:
+                    pass
+
+    t = threading.Thread(target=_worker, daemon=True, name="dns_prewarm_once")
+    t.start()
 
 
 def install_dns_fallback():

@@ -2443,7 +2443,29 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         models["gpt-oss-120b-medium"]["maxTokens"] = 131072
         models["gpt-oss-120b-medium"]["maxOutputTokens"] = 32768
 
-    for _cb_k in ("gemini-4-carbon", "gemini-4-carbon-disabled", "gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low"):
+    for _cb_k, _cb_ph, _cb_lvl in (
+        ("gemini-4-carbon-high", "MODEL_PLACEHOLDER_M427", 3),
+        ("gemini-4-carbon-medium", "MODEL_PLACEHOLDER_M437", 2),
+        ("gemini-4-carbon-low", "MODEL_PLACEHOLDER_M438", 1),
+    ):
+        if _cb_k in models and isinstance(models[_cb_k], dict):
+            if models[_cb_k].get("disabled") is True:
+                models[_cb_k]["tagTitle"] = "Unavailable"
+                models[_cb_k]["tagDescription"] = "Gemini 4 Carbon is currently available to Ultra plan subscribers."
+            else:
+                models[_cb_k]["disabled"] = False
+                models[_cb_k]["recommended"] = True
+                models[_cb_k]["tagTitle"] = "New"
+                models[_cb_k].pop("tagDescription", None)
+            models[_cb_k].setdefault("model", _cb_ph)
+            models[_cb_k].setdefault("thinkingLevel", _cb_lvl)
+            models[_cb_k]["modelProvider"] = "Google"
+            models[_cb_k]["maxTokens"] = 1048576
+            models[_cb_k]["maxOutputTokens"] = 262144
+            models[_cb_k].setdefault("supportsImages", True)
+            models[_cb_k].setdefault("supportsThinking", True)
+
+    for _cb_k in ("gemini-4-carbon", "gemini-4-carbon-disabled"):
         if _cb_k in models and isinstance(models[_cb_k], dict):
             models[_cb_k]["disabled"] = True
             models[_cb_k]["tagTitle"] = "Unavailable"

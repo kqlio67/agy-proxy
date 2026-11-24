@@ -1468,6 +1468,8 @@ def create_app(
             pool.reload_if_modified()
         if refresh:
             await pool.refresh_all_quotas(min_interval=10.0, force=True)
+        elif time.time() - getattr(pool, "last_quota_refresh_time", 0.0) > 120.0:
+            asyncio.create_task(pool.refresh_all_quotas(min_interval=90.0))
         accounts_list = [acc.to_dict() for acc in pool.accounts.values()]
         return {"routing_strategy": pool.routing_strategy, "accounts": accounts_list}
 

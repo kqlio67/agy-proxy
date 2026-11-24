@@ -233,8 +233,15 @@ class ExternalProviderManager:
                 for p_id, p_cfg in self.providers.items():
                     if not p_cfg.enabled:
                         continue
-                    # Skip guest web scraper presets from hijacking standard OpenAI compatibility aliases
-                    if p_id == "chatgpt-web-guest" and candidate in ("gpt-4o", "gpt-4o-mini", "o3-mini", "chatgpt-4o-latest"):
+                    # Skip web scraper presets from hijacking standard OpenAI / Gemini compatibility aliases
+                    if p_id in ("chatgpt-web-guest", "chatgpt-web", "gemini-web-guest") and candidate in (
+                        "gpt-4o",
+                        "gpt-4o-mini",
+                        "o3-mini",
+                        "chatgpt-4o-latest",
+                        "gemini-2.0-flash-lite",
+                        "gemini-flash-lite",
+                    ):
                         continue
                     for m in p_cfg.models:
                         if m.enabled and (m.id == candidate or m.display_name == candidate or m.name == candidate):

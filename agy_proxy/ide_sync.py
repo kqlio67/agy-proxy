@@ -347,7 +347,17 @@ def sync_jetski_standalone_token(pool, token_path: Path | None = None) -> int:
     Imports native Antigravity standalone OAuth credentials (~/.gemini/jetski-standalone-oauth-token)
     into AccountPool. Returns 1 if newly imported, 0 otherwise.
     """
-    path = Path(token_path) if token_path else get_jetski_standalone_token_path()
+    if token_path is None:
+        from agy_proxy.auth.constants import DEFAULT_ACCOUNTS_FILE
+        if getattr(pool, "_accounts_file", None) is not None and pool.accounts_file != DEFAULT_ACCOUNTS_FILE:
+            return 0
+        raw_default = get_jetski_standalone_token_path()
+        if not raw_default:
+            return 0
+        path = Path(raw_default)
+    else:
+        path = Path(token_path)
+
     if not path.is_file():
         return 0
 
@@ -359,7 +369,11 @@ def sync_jetski_standalone_token(pool, token_path: Path | None = None) -> int:
         refresh_token = (tok.get("refresh_token") or "").strip()
         access_token = tok.get("access_token")
         expiry_ts = _parse_expiry(tok.get("expiry") or 0.0)
-        email = data.get("id_token_email")
+        email = data.get("id_token_email") or data.get("email")
+        if not email and data.get("id_token"):
+            from agy_proxy.auth.token_utils import _decode_jwt_payload
+            claims = _decode_jwt_payload(data["id_token"]) or {}
+            email = claims.get("email")
         auth_method = data.get("auth_method") or "consumer"
         is_gcp_tos = auth_method == "workforce" or bool(data.get("is_gcp_tos", False))
 
@@ -367,13 +381,21 @@ def sync_jetski_standalone_token(pool, token_path: Path | None = None) -> int:
             return 0
 
         # Check for duplicate
+        has_existing_consumer = False
         for existing_acc in pool.accounts.values():
             if existing_acc.auth_method != "consumer":
                 continue
+            has_existing_consumer = True
             if refresh_token and existing_acc.refresh_token == refresh_token:
+                return 0
+            if access_token and getattr(existing_acc, "access_token", None) == access_token:
                 return 0
             if email and existing_acc.email and existing_acc.email.lower() == email.lower():
                 return 0
+
+        # Never pollute an already-populated consumer pool with an unidentifiable email=None phantom entry
+        if not email and has_existing_consumer and token_path is None:
+            return 0
 
         seed = email if email else (refresh_token or "jetski_standalone")
         acc_id = f"ide_{hashlib.md5(seed.encode('utf-8')).hexdigest()[:8]}"
@@ -435,8 +457,15 @@ def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = 
 
         token_dict["token_type"] = "Bearer"
         data["token"] = token_dict
-        if getattr(account, "email", None):
-            data["id_token_email"] = account.email
+        acc_email = getattr(account, "email", None)
+        prev_email = data.get("id_token_email")
+        if acc_email:
+            data["id_token_email"] = acc_email
+        acc_id_tok = getattr(account, "id_token", None)
+        if acc_id_tok:
+            data["id_token"] = acc_id_tok
+        elif prev_email and acc_email and prev_email.lower() != acc_email.lower():
+            data.pop("id_token", None)
         data.setdefault("auth_method", "consumer")
 
         path.parent.mkdir(parents=True, exist_ok=True)

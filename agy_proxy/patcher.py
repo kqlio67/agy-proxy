@@ -233,7 +233,7 @@ WATCHDOG_LOG="${{TMPDIR:-/tmp}}/agy_ls_watchdog.log"
 if [ "$proxy_online" -eq 1 ]; then
     CURRENT_MODE="proxy"
     export CLOUD_CODE_URL="${{PROXY_URL}}"
-    export AICODE_ENDPOINT_URL="${{PROXY_URL}}"
+    unset AICODE_ENDPOINT_URL 2>/dev/null || true
     export USER_INFO_OVERRIDE_URL="${{PROXY_URL}}/oauth2/v2/userinfo"
     export ANTIGRAVITY_VSCODE_HOST=1
     if [ -n "${{AGY_CA_CERT:-}}" ] && [ -f "${{AGY_CA_CERT:-}}" ]; then
@@ -310,20 +310,6 @@ for ((i=0; i<${{#args[@]}}; i++)); do
             fi
         fi
         has_cloud_endpoint=1
-    elif [[ "$arg" == "--inference_api_server_url" ]]; then
-        next_val="${{args[i+1]}}"
-        if [ "$CURRENT_MODE" = "proxy" ]; then
-            FINAL_ARGS+=("$arg" "$PROXY_URL")
-        else
-            FINAL_ARGS+=("$arg" "$next_val")
-        fi
-        i=$((i+1))
-    elif [[ "$arg" == --inference_api_server_url=* ]]; then
-        if [ "$CURRENT_MODE" = "proxy" ]; then
-            FINAL_ARGS+=("--inference_api_server_url=$PROXY_URL")
-        else
-            FINAL_ARGS+=("$arg")
-        fi
     else
         FINAL_ARGS+=("$arg")
     fi
