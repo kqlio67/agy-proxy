@@ -1177,12 +1177,15 @@ def setup_claude(
             "CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
             "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
             "ANTHROPIC_DEFAULT_FABLE_MODEL", "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
+            "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "CLAUDE_ENABLE_STREAM_WATCHDOG",
+            "CLAUDE_ENABLE_BYTE_WATCHDOG", "API_FORCE_IDLE_TIMEOUT", "API_TIMEOUT_MS",
         ):
             data["env"].pop(k, None)
         data.pop("modelPicker", None)
         data["env"].update({
             "DISABLE_TELEMETRY": "1",
             "DISABLE_ERROR_REPORTING": "1",
+            "DISABLE_FEEDBACK_COMMAND": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_MCP_SKIP_UNCHANGED_RELIST": "1",
         })
@@ -1204,12 +1207,18 @@ def setup_claude(
             "ANTHROPIC_DEFAULT_FABLE_MODEL": "claude-fable-5-2",
             "DISABLE_TELEMETRY": "1",
             "DISABLE_ERROR_REPORTING": "1",
+            "DISABLE_FEEDBACK_COMMAND": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
             "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT": "1",
             "CLAUDE_CODE_MCP_SKIP_UNCHANGED_RELIST": "1",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": default_max_ctx,
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(default_compact),
+            "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1",
+            "CLAUDE_ENABLE_STREAM_WATCHDOG": "0",
+            "CLAUDE_ENABLE_BYTE_WATCHDOG": "0",
+            "API_FORCE_IDLE_TIMEOUT": "0",
+            "API_TIMEOUT_MS": "2147483647",
         })
         data["model"] = model
         data["autoCompactWindow"] = default_compact
@@ -1332,8 +1341,14 @@ def restore_claude(claude_dir: str | Path | None = None) -> dict[str, Any]:
                             "ANTHROPIC_DEFAULT_FABLE_MODEL",
                             "DISABLE_TELEMETRY",
                             "DISABLE_ERROR_REPORTING",
+                            "DISABLE_FEEDBACK_COMMAND",
                             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
                             "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE",
+                            "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+                            "CLAUDE_ENABLE_STREAM_WATCHDOG",
+                            "CLAUDE_ENABLE_BYTE_WATCHDOG",
+                            "API_FORCE_IDLE_TIMEOUT",
+                            "API_TIMEOUT_MS",
                         ]:
                             data["env"].pop(k, None)
                         if not data["env"]:
