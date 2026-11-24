@@ -359,13 +359,7 @@ async def handle_auth_list():
             g_wk = int(q_details.get("gemini", {}).get("weekly", {}).get("percent", q_details.get("gemini", {}).get("percent", 100)))
             c_wk = int(q_details.get("3p", {}).get("weekly", {}).get("percent", q_details.get("3p", {}).get("percent", 100)))
             c_5h = int(q_details.get("3p", {}).get("5h", {}).get("percent", q_details.get("3p", {}).get("percent", 100)))
-            argon_q = q_details.get("argon", {})
-
             gemini_q = f"5h: [bold red]{g_5h}%[/bold red] | Wk: {g_wk}%" if g_5h <= 0 else f"5h: {g_5h}% | Wk: {g_wk}%"
-            if argon_q.get("has_dedicated_bucket"):
-                a_wk = int(argon_q.get("weekly", {}).get("percent", argon_q.get("percent", 0)))
-                a_str = f"[bold red]{a_wk}%[/bold red]" if a_wk <= 0 else f"[bold green]{a_wk}%[/bold green]"
-                gemini_q += f" | Argon: {a_str}"
             claude_q = f"Wk: [bold red]{c_wk}%[/bold red]" if c_wk <= 0 else f"Wk: {c_wk}%"
             if c_5h < 100:
                 claude_q += f" (5h: {c_5h}%)"

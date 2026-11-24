@@ -56,6 +56,11 @@ BLOCKLIST_FLAGS: set[str] = {
     "allow-pss-experimental-monitors",
     "allow-experimental-monitors",
     "shadow-call-aicode-mendel",
+    "shadow-call-aicode-fetch-licenses",
+    "shadow-call-aicode-models",
+    "shadow-call-aicode-user-settings",
+    "use-aicode-fetch-licenses",
+    "sign-out-missing-aicode-scope",
     "enforce-default-permission-preset",
     "enable-citc-top-level-write-guard",
     "enable-chatski-connect-page",
@@ -1718,6 +1723,36 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "tools_plugins",
         "desc": "v2.33.0 Flag: Shows query execution plan details in database viewer",
     },
+    "enable-timeout-notification": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.34.0 Flag: Enables notification alerts when long-running tasks hit timeout thresholds",
+    },
+    "deprecate-ephemeral-messages": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.34.0 Flag: Migrates legacy ephemeral system reminders to structured turn metadata",
+    },
+    "apply-trajectory-acls": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.34.0 Flag: Applies trajectory access control policies cleanly",
+    },
+    "strip-generator-metadata-inline-media": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.34.0 Flag: Strips internal generator EXIF/metadata from inline generated media",
+    },
+    "enable-update-steps-tool": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.34.0 Flag: Enables structured plan/step progress update tool for agents",
+    },
+    "enable-update-focus-tool": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.34.0 Flag: Enables agent workspace focus update tool",
+    },
 }
 
 # Optimized non-bool flag overrides
@@ -1920,8 +1955,20 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "v2.28.2 Config: agy-plugin-marketplaces (official + partners catalogs)",
     },
     "agy-featured-plugins": {
-        "stringValue": '{"cards": [{"id": "featured", "customizationIds": ["antigravity-plugins-official/plugin/firebase", "antigravity-plugins-partners/plugin/notion", "antigravity-plugins-partners/plugin/context7", "antigravity-plugins-partners/plugin/linear", "antigravity-plugins-partners/plugin/dynatrace", "antigravity-plugins-partners/plugin/stripe"]}]}',
-        "desc": "v2.28.2 Config: agy-featured-plugins",
+        "stringValue": '{"cards": [{"id": "featured", "customizationIds": ["antigravity-plugins-official/plugin/firebase", "antigravity-plugins-partners/plugin/notion", "antigravity-plugins-partners/plugin/context7", "antigravity-plugins-partners/plugin/linear", "antigravity-plugins-partners/plugin/dynatrace", "antigravity-plugins-partners/plugin/stripe", "antigravity-plugins-official/plugin/egm"]}]}',
+        "desc": "v2.34.0 Config: agy-featured-plugins (includes official EGM plugin)",
+    },
+    "science-plugin-split-targets": {
+        "stringListValue": {
+            "values": [
+                "antigravity-plugins-official/plugin/science-overview",
+                "antigravity-plugins-official/plugin/genomics",
+                "antigravity-plugins-official/plugin/structural-biology",
+                "antigravity-plugins-official/plugin/scientific-literature",
+                "antigravity-plugins-official/plugin/chemistry",
+            ]
+        },
+        "desc": "v2.34.0 Config: science-plugin-split-targets (official Science suite plugins)",
     },
     "browser-subagent-model": {
         "stringValue": "gemini-3.8-flash-low",
@@ -1952,8 +1999,8 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "Remote control protocol version",
     },
     "agy-plugin-shelves": {
-        "stringValue": '{"shelves": [{"id": "google-workspace", "displayName": "Google Workspace", "description": "Connect to Google Workspace, including Docs, Sheets, Slides, Drive, and Calendar.", "position": 10, "customizationIds": ["antigravity-plugins-official/plugin/gdocs", "antigravity-plugins-official/plugin/gsheets", "antigravity-plugins-official/plugin/gslides", "antigravity-plugins-official/plugin/gdrive", "antigravity-plugins-official/plugin/gcalendar"]}, {"id": "build-with-google", "displayName": "Build with Google", "description": "Build on Google\'s developer platforms, including Android, Chrome, Gemini, and Google Cloud.", "position": 20, "customizationIds": ["antigravity-plugins-official/plugin/gemini-api", "antigravity-plugins-official/plugin/chrome-devtools-plugin", "antigravity-plugins-official/plugin/android-cli-plugin", "antigravity-plugins-official/plugin/firebase", "antigravity-plugins-official/plugin/science", "antigravity-plugins-official/plugin/google-antigravity-sdk", "antigravity-plugins-official/plugin/google-developer-knowledge", "antigravity-plugins-official/plugin/modern-web-guidance-plugin", "antigravity-plugins-official/plugin/google_maps_platform", "antigravity-plugins-official/plugin/flutter", "antigravity-plugins-official/plugin/data-agent-kit-plugin", "antigravity-plugins-official/plugin/google-cloud-developer"]}, {"id": "design-creative-media", "displayName": "Design, Creative & Media", "description": "Design, creative, and media tools.", "position": 30, "customizationIds": ["antigravity-plugins-partners/plugin/canva", "antigravity-plugins-partners/plugin/figma", "antigravity-plugins-partners/plugin/mobbin"]}, {"id": "productivity-project-management", "displayName": "Productivity & Project Management", "description": "Plan work, track issues, sign documents, and manage your notes and files.", "position": 40, "customizationIds": ["antigravity-plugins-partners/plugin/atlassian-twg-cli", "antigravity-plugins-partners/plugin/dropbox", "antigravity-plugins-partners/plugin/linear", "antigravity-plugins-partners/plugin/monday", "antigravity-plugins-partners/plugin/notion", "antigravity-plugins-partners/plugin/pandadoc", "antigravity-plugins-partners/plugin/trello"]}, {"id": "cloud-hosting-deployment", "displayName": "Cloud Hosting & Deployment", "description": "Deploy and host your apps, sites, and their backends.", "position": 50, "customizationIds": ["antigravity-plugins-partners/plugin/netlify", "antigravity-plugins-partners/plugin/railway", "antigravity-plugins-partners/plugin/vercel-plugin", "antigravity-plugins-partners/plugin/wix", "antigravity-plugins-partners/plugin/wordpress"]}, {"id": "developer-tools", "displayName": "Developer Tools", "description": "APIs, services, and tools to build, test, secure, and run your apps.", "position": 60, "customizationIds": ["antigravity-plugins-partners/plugin/auth0", "antigravity-plugins-partners/plugin/base44", "antigravity-plugins-partners/plugin/browse", "antigravity-plugins-partners/plugin/coderabbit", "antigravity-plugins-partners/plugin/context7", "antigravity-plugins-partners/plugin/crowdstrike", "antigravity-plugins-partners/plugin/datadog", "antigravity-plugins-partners/plugin/dynatrace", "antigravity-plugins-partners/plugin/endor-labs-agent-kit", "antigravity-plugins-partners/plugin/soc", "antigravity-plugins-partners/plugin/harness-antigravity", "antigravity-plugins-partners/plugin/keenable", "antigravity-plugins-partners/plugin/leapwork-play", "antigravity-plugins-partners/plugin/mongodb-atlas", "antigravity-plugins-partners/plugin/parallel", "antigravity-plugins-partners/plugin/ping-identity-pingone", "antigravity-plugins-partners/plugin/postman", "antigravity-plugins-partners/plugin/qodo", "antigravity-plugins-partners/plugin/sentinelone-purple-mcp", "antigravity-plugins-partners/plugin/sentry", "antigravity-plugins-partners/plugin/supabase", "antigravity-plugins-partners/plugin/superpowers", "antigravity-plugins-partners/plugin/unity", "antigravity-plugins-partners/plugin/virustotal"]}, {"id": "business", "displayName": "Business", "description": "Payments, CRM, accounting, data, identity, customer support, marketing, and workflow automation.", "position": 70, "customizationIds": ["antigravity-plugins-partners/plugin/zoho-bigin", "antigravity-plugins-partners/plugin/databricks", "antigravity-plugins-partners/plugin/intercom", "antigravity-plugins-partners/plugin/semrush", "antigravity-plugins-partners/plugin/stripe", "antigravity-plugins-partners/plugin/wispr-flow", "antigravity-plugins-partners/plugin/zapier", "antigravity-plugins-partners/plugin/zohobooks-antigravity", "antigravity-plugins-partners/plugin/zoho-crm-plugin", "antigravity-plugins-partners/plugin/zoho-desk-antigravity", "antigravity-plugins-partners/plugin/zoho-projects"]}]}',
-        "desc": "v2.28.2 Config: agy-plugin-shelves (7 official + partner shelves)",
+        "stringValue": '{"shelves": [{"id": "google-workspace", "displayName": "Google Workspace", "description": "Connect to Google Workspace, including Docs, Sheets, Slides, Drive, Calendar, and Gmail.", "position": 10, "customizationIds": ["antigravity-plugins-official/plugin/gdocs", "antigravity-plugins-official/plugin/gsheets", "antigravity-plugins-official/plugin/gslides", "antigravity-plugins-official/plugin/gdrive", "antigravity-plugins-official/plugin/gcalendar", "antigravity-plugins-official/plugin/gmail"]}, {"id": "build-with-google", "displayName": "Build with Google", "description": "Build on Google\'s developer platforms, including Android, Chrome, Gemini, and Google Cloud.", "position": 20, "customizationIds": ["antigravity-plugins-official/plugin/gemini-api", "antigravity-plugins-official/plugin/chrome-devtools-plugin", "antigravity-plugins-official/plugin/android-cli-plugin", "antigravity-plugins-official/plugin/firebase", "antigravity-plugins-official/plugin/robotics", "antigravity-plugins-official/plugin/google-antigravity-sdk", "antigravity-plugins-official/plugin/google-developer-knowledge", "antigravity-plugins-official/plugin/modern-web-guidance-plugin", "antigravity-plugins-official/plugin/google_maps_platform", "antigravity-plugins-official/plugin/flutter", "antigravity-plugins-official/plugin/data-agent-kit-plugin", "antigravity-plugins-official/plugin/google-cloud-developer", "antigravity-plugins-official/plugin/google-health-developer", "antigravity-plugins-official/plugin/google-home-developer", "antigravity-plugins-official/plugin/egm"]}, {"id": "design-creative-media", "displayName": "Design, Creative & Media", "description": "Design, creative, and media tools.", "position": 30, "customizationIds": ["antigravity-plugins-partners/plugin/canva", "antigravity-plugins-partners/plugin/figma", "antigravity-plugins-partners/plugin/invideo", "antigravity-plugins-partners/plugin/mobbin"]}, {"id": "science", "displayName": "Science", "description": "Agent skills, databases, and interactive viewers for scientific research.", "position": 35, "customizationIds": ["antigravity-plugins-official/plugin/science-overview", "antigravity-plugins-official/plugin/genomics", "antigravity-plugins-official/plugin/structural-biology", "antigravity-plugins-official/plugin/scientific-literature", "antigravity-plugins-official/plugin/chemistry"]}, {"id": "productivity-project-management", "displayName": "Productivity & Project Management", "description": "Plan work, track issues, sign documents, and manage your notes and files.", "position": 40, "customizationIds": ["antigravity-plugins-partners/plugin/atlassian-twg-cli", "antigravity-plugins-partners/plugin/clickup", "antigravity-plugins-partners/plugin/docusign", "antigravity-plugins-partners/plugin/dropbox", "antigravity-plugins-partners/plugin/granola", "antigravity-plugins-partners/plugin/linear", "antigravity-plugins-partners/plugin/monday", "antigravity-plugins-partners/plugin/notion", "antigravity-plugins-partners/plugin/pandadoc", "antigravity-plugins-partners/plugin/trello"]}, {"id": "cloud-hosting-deployment", "displayName": "Cloud Hosting & Deployment", "description": "Deploy and host your apps, sites, and their backends.", "position": 50, "customizationIds": ["antigravity-plugins-partners/plugin/cloudflare", "antigravity-plugins-partners/plugin/netlify", "antigravity-plugins-partners/plugin/railway", "antigravity-plugins-partners/plugin/spacefast", "antigravity-plugins-partners/plugin/vercel-plugin", "antigravity-plugins-partners/plugin/wix", "antigravity-plugins-partners/plugin/wordpress"]}, {"id": "developer-tools", "displayName": "Developer Tools", "description": "APIs, services, and tools to build, test, secure, and run your apps.", "position": 60, "customizationIds": ["antigravity-plugins-partners/plugin/arize-skills", "antigravity-plugins-partners/plugin/auth0", "antigravity-plugins-partners/plugin/base44", "antigravity-plugins-partners/plugin/betterstack", "antigravity-plugins-partners/plugin/browse", "antigravity-plugins-partners/plugin/clerk", "antigravity-plugins-partners/plugin/coderabbit", "antigravity-plugins-partners/plugin/context7", "antigravity-plugins-partners/plugin/crowdstrike", "antigravity-plugins-partners/plugin/datadog", "antigravity-plugins-partners/plugin/dynatrace", "antigravity-plugins-partners/plugin/endor-labs-agent-kit", "antigravity-plugins-partners/plugin/soc", "antigravity-plugins-partners/plugin/grafana-cloud-mcp", "antigravity-plugins-partners/plugin/harness-antigravity", "antigravity-plugins-partners/plugin/incident-io", "antigravity-plugins-partners/plugin/keenable", "antigravity-plugins-partners/plugin/keenable-select", "antigravity-plugins-partners/plugin/leapwork-play", "antigravity-plugins-partners/plugin/mongodb-atlas", "antigravity-plugins-partners/plugin/neo4j", "antigravity-plugins-partners/plugin/parallel", "antigravity-plugins-partners/plugin/ping-identity-pingone", "antigravity-plugins-partners/plugin/postman", "antigravity-plugins-partners/plugin/qodo", "antigravity-plugins-partners/plugin/scandit-sdk", "antigravity-plugins-partners/plugin/sentinelone-purple-mcp", "antigravity-plugins-partners/plugin/sentry", "antigravity-plugins-partners/plugin/sonarqube", "antigravity-plugins-partners/plugin/supabase", "antigravity-plugins-partners/plugin/superpowers", "antigravity-plugins-partners/plugin/tavily", "antigravity-plugins-partners/plugin/testmu-ai", "antigravity-plugins-partners/plugin/unity", "antigravity-plugins-partners/plugin/virustotal"]}, {"id": "business", "displayName": "Business", "description": "Payments, CRM, accounting, data, identity, customer support, marketing, and workflow automation.", "position": 70, "customizationIds": ["antigravity-plugins-partners/plugin/zoho-bigin", "antigravity-plugins-partners/plugin/databricks", "antigravity-plugins-partners/plugin/intercom", "antigravity-plugins-partners/plugin/levels-fyi", "antigravity-plugins-partners/plugin/semrush", "antigravity-plugins-partners/plugin/stripe", "antigravity-plugins-partners/plugin/wispr-flow", "antigravity-plugins-partners/plugin/zapier", "antigravity-plugins-partners/plugin/zohobooks-antigravity", "antigravity-plugins-partners/plugin/zoho-crm-plugin", "antigravity-plugins-partners/plugin/zoho-desk-antigravity", "antigravity-plugins-partners/plugin/zoho-projects"]}]}',
+        "desc": "v2.34.0 Config: agy-plugin-shelves (8 official + partner shelves including Science)",
     },
     "checkpoint-variant": {
         "stringValue": "claude-1m_840k",
@@ -2011,7 +2058,7 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     105887299, 106015333, 106021688, 106123597, 106123599, 106140402, 106380926,
     106644204, 106644207, 106666584, 106749606, 106760947, 106825242, 106825244,
     106865005, 106931271, 107002400, 107002418, 107032004, 107032006, 107032102,
-    107032122, 107042622, 107086992, 107087011, 107087014, 107087033,
+    107032122, 107042622, 107086992, 107087011, 107087014, 107087033, 107133070,
 ]
 
 
@@ -2429,11 +2476,27 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
             models[_c_k].setdefault("supportsThinking", True)
             models[_c_k].pop("betaWarningMessage", None)
 
-    if "gemini-pro-orchestrator-g1-pro" in models and isinstance(models["gemini-pro-orchestrator-g1-pro"], dict):
-        models["gemini-pro-orchestrator-g1-pro"]["tagTitle"] = "New"
-        models["gemini-pro-orchestrator-g1-pro"]["tagDescription"] = "Plan and execute agent using Gemini 4 Argon"
-        models["gemini-pro-orchestrator-g1-pro"]["displayName"] = "Orchestrator (Argon)"
-        models["gemini-pro-orchestrator-g1-pro"]["modelProvider"] = "Google"
+    if "gemini-pro-orchestrator" in models and isinstance(models["gemini-pro-orchestrator"], dict):
+        models["gemini-pro-orchestrator"]["disabled"] = False
+        models["gemini-pro-orchestrator"]["recommended"] = True
+        models["gemini-pro-orchestrator"]["tagTitle"] = "New"
+        models["gemini-pro-orchestrator"]["tagDescription"] = "Plan and execute agent using Gemini 4 Carbon"
+        models["gemini-pro-orchestrator"]["displayName"] = "Orchestrator (Carbon)"
+        models["gemini-pro-orchestrator"]["modelProvider"] = "Google"
+        models["gemini-pro-orchestrator"].setdefault("model", "MODEL_PLACEHOLDER_M667")
+
+    for _orch_argon_k, _orch_argon_ph in (
+        ("gemini-pro-orchestrator-argon", "MODEL_PLACEHOLDER_M681"),
+        ("gemini-pro-orchestrator-g1-pro", "MODEL_PLACEHOLDER_M668"),
+    ):
+        if _orch_argon_k in models and isinstance(models[_orch_argon_k], dict):
+            models[_orch_argon_k]["disabled"] = False
+            models[_orch_argon_k]["recommended"] = True
+            models[_orch_argon_k]["tagTitle"] = "New"
+            models[_orch_argon_k]["tagDescription"] = "Plan and execute agent using Gemini 4 Argon"
+            models[_orch_argon_k]["displayName"] = "Orchestrator (Argon)"
+            models[_orch_argon_k]["modelProvider"] = "Google"
+            models[_orch_argon_k].setdefault("model", _orch_argon_ph)
 
     if "gpt-oss-120b-medium" in models and isinstance(models["gpt-oss-120b-medium"], dict):
         models["gpt-oss-120b-medium"]["tagTitle"] = "Notice"
@@ -2482,7 +2545,7 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
             is_preserved = (
                 "gpt-oss" in m_k.lower()
                 or "carbon" in m_k.lower()
-                or tag_t in ("Notice", "Unavailable", "New")
+                or tag_t in ("Notice", "Unavailable", "New", "Leaving Soon")
             )
             if not is_preserved and any(kw in tag_d.lower() for kw in ("retir", "deprecat", "no longer", "switch to")):
                 m_info.pop("tagTitle", None)
@@ -2497,6 +2560,9 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         "gemini-4-neon-low",
         "gemini-4-neon-xhigh",
         "gemini-4-neon",
+        "gemini-4-carbon-medium",
+        "gemini-4-carbon-high",
+        "gemini-4-carbon-low",
         "gemini-4-argon-medium",
         "gemini-4-argon-high",
         "gemini-4-argon-low",
@@ -2505,8 +2571,11 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         "gemini-4-hydrogen-high",
         "gemini-4-hydrogen-xhigh",
         "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-sonar",
         "gemini-4-hydrogen",
         "gemini-pro-orchestrator-neon",
+        "gemini-pro-orchestrator",
+        "gemini-pro-orchestrator-argon",
         "gemini-pro-orchestrator-g1-pro",
         "gemini-3.8-flash-high",
         "gemini-3.8-flash-medium",
@@ -2652,14 +2721,27 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
                     m_entry["disabled"] = False
                     m_entry["tagTitle"] = "New"
                     m_entry["modelProvider"] = "Google"
-                elif "carbon" in m:
+                elif m in ("gemini-4-carbon", "gemini-4-carbon-disabled"):
                     m_entry["disabled"] = True
                     m_entry["tagTitle"] = "Unavailable"
-                    m_entry["tagDescription"] = "Not available with your plan"
+                    m_entry["tagDescription"] = "Gemini 4 Carbon is currently available to Ultra plan subscribers."
+                    m_entry["modelProvider"] = "Google"
+                elif "carbon" in m:
+                    m_entry["maxOutputTokens"] = 262144
+                    m_entry["supportsImages"] = True
+                    m_entry["supportsVideo"] = True
+                    m_entry["recommended"] = True
+                    m_entry["disabled"] = False
+                    m_entry["tagTitle"] = "New"
                     m_entry["modelProvider"] = "Google"
                 elif "orchestrator" in m:
                     m_entry["tagTitle"] = "New"
-                    m_entry["tagDescription"] = "Plan and execute agent using Gemini 4 Argon"
+                    if "neon" in m:
+                        m_entry["tagDescription"] = "Plan and execute agent using Gemini 4 Neon"
+                    elif m == "gemini-pro-orchestrator":
+                        m_entry["tagDescription"] = "Plan and execute agent using Gemini 4 Carbon"
+                    else:
+                        m_entry["tagDescription"] = "Plan and execute agent using Gemini 4 Argon"
                     m_entry["modelProvider"] = "Google"
                 elif "claude" in m and ("5-5" in m or "5.5" in m):
                     m_entry["tagTitle"] = "New"
@@ -2818,6 +2900,23 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
 
     # 11. Inject authentic groupedModels for v2.34.0 Orchestrator Settings and thinking-level selector
     grouped_models_def = {
+        "gemini-4-neon": {
+            "displayName": "Gemini 4 Neon",
+            "supportedThinkingLevels": [
+                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                {"thinkingSuffix": "xhigh", "thinkingDisplayName": "Extra High"},
+            ],
+        },
+        "gemini-4-carbon": {
+            "displayName": "Gemini 4 Carbon",
+            "supportedThinkingLevels": [
+                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+            ],
+        },
         "gemini-4-argon": {
             "displayName": "Gemini 4 Argon",
             "supportedThinkingLevels": [
@@ -3181,8 +3280,15 @@ def enhance_fetch_config(
         ("gemini-4-neon-low", "Gemini 4 Neon (Low)", "LOW", "MODEL_PLACEHOLDER_M534"),
         ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", "XHIGH", "MODEL_PLACEHOLDER_M535"),
     ]
+    carbon_specs = [
+        ("gemini-4-carbon-high", "Gemini 4 Carbon (High)", "HIGH", "MODEL_PLACEHOLDER_M427"),
+        ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)", "MEDIUM", "MODEL_PLACEHOLDER_M437"),
+        ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)", "LOW", "MODEL_PLACEHOLDER_M438"),
+    ]
     orchestrator_specs = [
         ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", "XHIGH", "MODEL_PLACEHOLDER_M537"),
+        ("gemini-pro-orchestrator", "Orchestrator (Carbon)", "XHIGH", "MODEL_PLACEHOLDER_M667"),
+        ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)", "HIGH", "MODEL_PLACEHOLDER_M681"),
     ]
     hydrogen_specs = [
         ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)", "HIGH", "MODEL_PLACEHOLDER_M525"),
@@ -3358,21 +3464,66 @@ def enhance_fetch_config(
                     }
                 )
 
+        for exp_name, disp_name, think_lvl, enum_name in carbon_specs:
+            if exp_name not in existing_names:
+                experiences.append(
+                    {
+                        "name": exp_name,
+                        "model": {
+                            "modelId": "gemini-4-carbon",
+                            "name": "models/gemini-4-carbon",
+                            "displayName": disp_name,
+                            "baseModelId": "gemini-4-carbon",
+                            "version": "4.0-carbon-11-2026",
+                            "description": "Gemini 4 Carbon",
+                            "inputTokenLimit": 1048576,
+                            "outputTokenLimit": 262144,
+                            "supportedThinkingLevels": ["LOW", "MEDIUM", "HIGH"],
+                            "supportedFeatures": [
+                                "AUDIO_INPUT",
+                                "BROWSE_AS_A_TOOL",
+                                "CODE_EXECUTION",
+                                "DOCUMENT_INPUT",
+                                "FUNCTION_CALLING",
+                                "IMAGE_INPUT",
+                                "JSON_SCHEMA_OUTPUT",
+                                "SEARCH_AS_A_TOOL",
+                                "THINKING",
+                                "THINKING_LEVEL",
+                                "TOP_P",
+                                "VIDEO_INPUT",
+                            ],
+                            "generationConfig": {
+                                "thinkingConfig": {
+                                    "includeThoughts": True,
+                                    "thinkingLevel": think_lvl,
+                                },
+                                "maxOutputTokens": 262144,
+                            },
+                            "modelProvider": "GOOGLE",
+                        },
+                        "surfaceConfig": {
+                            "clientModelEnumName": enum_name,
+                            "tags": [{"title": "New"}],
+                        },
+                    }
+                )
+
         for exp_name, disp_name, think_lvl, enum_name in orchestrator_specs:
             if exp_name not in existing_names:
                 experiences.append(
                     {
                         "name": exp_name,
                         "model": {
-                            "modelId": "gemini-pro-orchestrator-neon",
-                            "name": "models/gemini-pro-orchestrator-neon",
+                            "modelId": exp_name,
+                            "name": f"models/{exp_name}",
                             "displayName": disp_name,
-                            "baseModelId": "gemini-pro-orchestrator-neon",
-                            "version": "4.0-neon-orchestrator-11-2026",
-                            "description": "Antigravity Plan-and-Execute Neon Orchestrator",
+                            "baseModelId": exp_name,
+                            "version": "4.0-orchestrator-11-2026",
+                            "description": f"Antigravity Plan-and-Execute {disp_name}",
                             "inputTokenLimit": 1048576,
                             "outputTokenLimit": 262144,
-                            "supportedThinkingLevels": ["XHIGH"],
+                            "supportedThinkingLevels": [think_lvl],
                             "supportedFeatures": [
                                 "AUDIO_INPUT",
                                 "CODE_EXECUTION",
@@ -3481,6 +3632,9 @@ def enhance_fetch_config(
                 if exp_name not in exp_names_list:
                     exp_names_list.insert(0, exp_name)
             for exp_name, _, _, _ in reversed(argon_specs):
+                if exp_name not in exp_names_list:
+                    exp_names_list.insert(0, exp_name)
+            for exp_name, _, _, _ in reversed(carbon_specs):
                 if exp_name not in exp_names_list:
                     exp_names_list.insert(0, exp_name)
             for exp_name, _, _, _ in reversed(neon_specs):

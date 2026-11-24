@@ -163,14 +163,27 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                 m_entry["disabled"] = False
                 m_entry["tagTitle"] = "New"
                 m_entry["modelProvider"] = "Google"
-            elif "carbon" in m:
+            elif m in ("gemini-4-carbon", "gemini-4-carbon-disabled"):
                 m_entry["disabled"] = True
                 m_entry["tagTitle"] = "Unavailable"
-                m_entry["tagDescription"] = "Not available with your plan"
+                m_entry["tagDescription"] = "Gemini 4 Carbon is currently available to Ultra plan subscribers."
+                m_entry["modelProvider"] = "Google"
+            elif "carbon" in m:
+                m_entry["maxOutputTokens"] = 262144
+                m_entry["supportsImages"] = True
+                m_entry["supportsVideo"] = True
+                m_entry["recommended"] = True
+                m_entry["disabled"] = False
+                m_entry["tagTitle"] = "New"
                 m_entry["modelProvider"] = "Google"
             elif "orchestrator" in m:
                 m_entry["tagTitle"] = "New"
-                m_entry["tagDescription"] = "Plan and execute agent using Gemini 4 Argon"
+                if "neon" in m:
+                    m_entry["tagDescription"] = "Plan and execute agent using Gemini 4 Neon"
+                elif m == "gemini-pro-orchestrator":
+                    m_entry["tagDescription"] = "Plan and execute agent using Gemini 4 Carbon"
+                else:
+                    m_entry["tagDescription"] = "Plan and execute agent using Gemini 4 Argon"
                 m_entry["modelProvider"] = "Google"
             elif "claude" in m and ("5-5" in m or "5.5" in m):
                 m_entry["tagTitle"] = "New"
@@ -191,7 +204,7 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                     thinking_level = 2
             elif "gpt-oss-120b" in m:
                 m_entry["tagTitle"] = "Notice"
-                m_entry["tagDescription"] = "Third-party open-weights model"
+                m_entry["tagDescription"] = "GPT-OSS will be removed from Antigravity on November 30, 2026."
                 m_entry["modelProvider"] = "OpenAI"
             if m in CLOUDCODE_PLACEHOLDER_MAP:
                 m_entry["model"] = CLOUDCODE_PLACEHOLDER_MAP[m]
@@ -203,11 +216,13 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
             models_dict[m] = m_entry
         sorted_model_ids = [
             "gemini-4-neon-high",
+            "gemini-4-neon-xhigh",
             "gemini-4-neon-medium",
             "gemini-4-neon-low",
-            "gemini-4-neon-xhigh",
             "gemini-4-neon",
-            "gemini-pro-orchestrator-neon",
+            "gemini-4-carbon-medium",
+            "gemini-4-carbon-high",
+            "gemini-4-carbon-low",
             "gemini-4-argon-medium",
             "gemini-4-argon-high",
             "gemini-4-argon-low",
@@ -220,6 +235,9 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
             "gemini-4-hydrogen-medium",
             "gemini-4-hydrogen-low",
             "gemini-4-hydrogen",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+            "gemini-pro-orchestrator-argon",
             "gemini-pro-orchestrator-g1-pro",
             "gemini-3.8-flash-high",
             "gemini-3.8-flash-medium",
@@ -243,14 +261,6 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
             "models": models_dict,
             "defaultAgentModelId": "gemini-4-neon-high",
             "groupedModels": {
-                "gemini-4-argon": {
-                    "displayName": "Gemini 4 Argon",
-                    "supportedThinkingLevels": [
-                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
-                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
-                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
-                    ],
-                },
                 "gemini-4-neon": {
                     "displayName": "Gemini 4 Neon",
                     "supportedThinkingLevels": [
@@ -258,6 +268,22 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                         {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
                         {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
                         {"thinkingSuffix": "xhigh", "thinkingDisplayName": "Extra High"},
+                    ],
+                },
+                "gemini-4-carbon": {
+                    "displayName": "Gemini 4 Carbon",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                    ],
+                },
+                "gemini-4-argon": {
+                    "displayName": "Gemini 4 Argon",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
                     ],
                 },
                 "claude-sonnet-5-5": {
@@ -319,8 +345,8 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
             "experimentIds": ["exp-antigravity-models"],
             "tieredModelIds": {
                 "flashLite": ["gemini-3.5-flash-lite"],
-                "flash": ["gemini-3.8-flash-tiered"],
-                "pro": ["gemini-3.8-flash-tiered"],
+                "flash": ["gemini-4-hydrogen-tiered-high", "gemini-3.8-flash-tiered"],
+                "pro": ["gemini-4-hydrogen-tiered-xhigh", "gemini-3.8-flash-tiered"],
             },
         }
     elif action_key == "loadCodeAssist":
@@ -448,7 +474,7 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                         },
                     ],
                     "displayName": "Gemini Models",
-                    "description": "Models within this group: Gemini Flash, Gemini Pro",
+                    "description": "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon), Gemini 3.8 Flash",
                 },
                 {
                     "buckets": [
@@ -468,23 +494,10 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                         },
                     ],
                     "displayName": "Claude and GPT models",
-                    "description": "Models within this group: Claude Opus, Claude Sonnet, GPT-OSS",
-                },
-                {
-                    "buckets": [
-                        {
-                            "bucketId": "gemini-argon-wtu-weekly",
-                            "displayName": "Weekly Limit Remaining",
-                            "window": "weekly",
-                            "description": "You have full weekly limit remaining.",
-                            "remainingFraction": 1.0,
-                        },
-                    ],
-                    "displayName": "Gemini 4 Argon",
-                    "description": "Gemini 4 Argon uses an isolated weekly quota.",
+                    "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B",
                 },
             ],
-            "description": "Within each group, models share a weekly limit and a 5-hour limit.",
+            "description": "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.",
         }
     elif action_key == "cascadeNuxes":
         default_nuxes_file = Path(__file__).parent / "default_nuxes.json"

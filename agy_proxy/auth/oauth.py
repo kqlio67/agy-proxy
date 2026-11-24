@@ -453,9 +453,11 @@ class AntigravityOAuthSession(AccountSession):
             return False
         for group in qs.get("groups", []):
             g_name = str(group.get("displayName") or "").lower()
+            g_desc = str(group.get("description") or "").lower()
             buckets = group.get("buckets", []) or []
             has_match = (
                 any(kw in g_name for kw in ("argon", "carbon", "hydrogen"))
+                or any(kw in g_desc for kw in ("gemini 4 neon", "gemini 4 carbon", "gemini 4 argon", "gemini 4 hydrogen"))
                 or any(any(kw in str(b.get("bucketId", "")).lower() for kw in ("argon", "carbon", "hydrogen")) for b in buckets)
             )
             if has_match:

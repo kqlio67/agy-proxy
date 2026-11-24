@@ -262,9 +262,10 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         resp_quota = await self.client.post("/v1internal:retrieveUserQuotaSummary")
         self.assertEqual(resp_quota.status_code, 200)
         self.assertIn("groups", resp_quota.json())
-        self.assertEqual(len(resp_quota.json()["groups"]), 3)
+        self.assertEqual(len(resp_quota.json()["groups"]), 2)
         group_names = [g.get("displayName") for g in resp_quota.json()["groups"]]
-        self.assertIn("Gemini 4 Argon", group_names)
+        self.assertEqual(group_names, ["Gemini Models", "Claude and GPT models"])
+        self.assertIn("Gemini 4 Carbon", resp_quota.json()["groups"][0]["description"])
 
         # 6. POST action fetchAvailableModels schema fidelity
         resp_m = await self.client.post("/v1internal:fetchAvailableModels")

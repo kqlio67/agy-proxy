@@ -452,7 +452,7 @@ def format_agy_quota_display(account: AccountSession) -> str:
         lines.extend([
             "",
             "GEMINI MODELS",
-            "Models within this group: Gemini Flash, Gemini Pro",
+            "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon), Gemini 3.8 Flash",
             "",
             "Weekly Limit Remaining",
             format_progress_bar(gem_wk),
@@ -464,7 +464,7 @@ def format_agy_quota_display(account: AccountSession) -> str:
             "",
             "",
             "CLAUDE AND GPT MODELS",
-            "Models within this group: Claude Opus, Claude Sonnet, GPT-OSS",
+            "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B",
             "",
             "Weekly Limit Remaining",
             format_progress_bar(c_wk),
@@ -476,19 +476,6 @@ def format_agy_quota_display(account: AccountSession) -> str:
             format_progress_bar(c_5h),
             claude_q.get("5h", {}).get("description") or "Quota available",
         ])
-        argon_q = q_det.get("argon", {})
-        if argon_q.get("has_dedicated_bucket"):
-            a_wk = _get_fraction(argon_q.get("weekly", argon_q))
-            lines.extend([
-                "",
-                "",
-                "GEMINI 4 ARGON",
-                "Models within this group: Gemini 4 Argon",
-                "",
-                "Weekly Limit Remaining",
-                format_progress_bar(a_wk),
-                argon_q.get("weekly", {}).get("description") or argon_q.get("description") or "Quota available",
-            ])
         return "\n".join(lines)
 
     for i, group in enumerate(groups):
