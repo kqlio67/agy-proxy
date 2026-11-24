@@ -5923,7 +5923,12 @@ def create_app(
                             else:
                                 resp = await c.post(target_url, headers=headers, params=query_params, timeout=timeout_sec)
                         elif request.method == "GET":
-                            resp = await c.get(target_url, headers=headers, params=query_params, timeout=timeout_sec)
+                            if is_metadata or action_key in COLON_ACTIONS or (action_path and any(ca in action_path for ca in COLON_ACTIONS)):
+                                # Google CloudCode RPC methods only accept POST with project payload
+                                get_post_body = candidate_body if isinstance(candidate_body, dict) else {"project": getattr(acc, "project_id", None) or "aicode-consumers"}
+                                resp = await c.post(target_url, headers=headers, json=get_post_body, params=query_params, timeout=timeout_sec)
+                            else:
+                                resp = await c.get(target_url, headers=headers, params=query_params, timeout=timeout_sec)
                         else:
                             resp = await c.request(request.method, target_url, headers=headers, json=candidate_body if isinstance(candidate_body, dict) else None, params=query_params, timeout=timeout_sec)
                         break
@@ -6483,13 +6488,14 @@ def create_app(
 
                 if resp.status_code >= 400:
                     err_summary = _extract_error_message(resp)
-                    logger.error("[%s] CloudCode Error %d: %s", acc_label, resp.status_code, err_summary)
-                    logger.debug("[%s] CloudCode raw error response: %s", acc_label, resp.text)
                     if not is_generation and is_metadata:
-                        logger.debug("[%s] Upstream error %d for metadata %s. Serving cached/default fallback.", acc_label, resp.status_code, route_desc)
+                        logger.warning("[%s] Upstream returned %d for metadata %s (%s). Serving cached/default fallback.", acc_label, resp.status_code, route_desc, err_summary)
                         cached_data = _get_cached_or_default_passthrough(action_key)
                         cached_data = _process_passthrough_metadata(action_key, cached_data)
                         return JSONResponse(status_code=200, content=cached_data)
+                    else:
+                        logger.error("[%s] CloudCode Error %d: %s", acc_label, resp.status_code, err_summary)
+                        logger.debug("[%s] CloudCode raw error response: %s", acc_label, resp.text)
 
                 # Success tracking
                 if resp.status_code == 200 and is_generation:
