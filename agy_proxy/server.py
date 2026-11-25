@@ -2949,7 +2949,7 @@ def create_app(
                     "pool_remaining_fraction": 0.0,
                 }
                 for m_id in sorted(VALID_CLOUDCODE_MODELS)
-                if not m_id.startswith(("tab_", "chat_"))
+                if not m_id.startswith(("tab_", "chat_")) and not m_id.endswith("-disabled")
             }
         try:
             from agy_proxy.providers import external_provider_manager

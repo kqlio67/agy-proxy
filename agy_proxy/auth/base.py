@@ -372,6 +372,24 @@ class BaseAccountSession:
         active_limits = {k: max(0, int(v - now)) for k, v in list(self.rate_limited_models.items()) if v > now}
         self.rate_limited_models = {k: v for k, v in self.rate_limited_models.items() if v > now}
 
+        raw_avail = getattr(self, "available_models", None) or {}
+        if isinstance(raw_avail, dict):
+            avail_models = [
+                m
+                for m, info in raw_avail.items()
+                if not m.startswith(("tab_", "chat_"))
+                and not m.endswith("-disabled")
+                and not (isinstance(info, dict) and info.get("disabled") is True)
+            ]
+        else:
+            avail_models = [
+                m
+                for m in raw_avail
+                if isinstance(m, str)
+                and not m.startswith(("tab_", "chat_"))
+                and not m.endswith("-disabled")
+            ]
+
         return {
             "account_id": self.account_id,
             "email": self.email,
@@ -401,7 +419,7 @@ class BaseAccountSession:
             "rate_limited_models": active_limits,
             "quota_summary": getattr(self, "quota_summary", {}),
             "quota_details": self.get_quota_details(),
-            "available_models": [m for m in (getattr(self, "available_models", None) or {}).keys() if not m.startswith(("tab_", "chat_"))],
+            "available_models": avail_models,
             "error_message": self.error_message,
             "proxy_url": getattr(self, "proxy_url", None),
         }

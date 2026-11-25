@@ -6640,6 +6640,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         if (
           key.startsWith('tab_') ||
           key.startsWith('chat_') ||
+          key.endsWith('-disabled') ||
+          info?.disabled === true ||
           key === 'gemini-flash-worker-agy' ||
           key === 'claude-haiku-4-5' ||
           key === 'claude-haiku-4-5-thinking'
@@ -6694,7 +6696,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-opus-5-5-low', 'claude-opus-5-5-max',
         'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-max',
         'gpt-oss-120b-medium',
-        'gemini-4-carbon', 'gemini-4-carbon-disabled'
+        'gemini-4-carbon'
       ];
       const pRankMap = Object.fromEntries(poolPriority.map((id, idx) => [id, idx]));
       entries.sort((a, b) => (pRankMap[a.id] !== undefined ? pRankMap[a.id] : 999) - (pRankMap[b.id] !== undefined ? pRankMap[b.id] : 999));
@@ -7083,8 +7085,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       { id: 'claude-sonnet-5-5-low', name: 'claude-sonnet-5-5-low (Anthropic 3P Fast · New)' },
       { id: 'claude-sonnet-5-5-max', name: 'claude-sonnet-5-5-max (Anthropic 3P Max · New)' },
       { id: 'gpt-oss-120b-medium', name: 'gpt-oss-120b-medium (OpenAI 3P 120B ⚠️ Removed Nov 30, 2026)' },
-      { id: 'gemini-4-carbon', name: 'gemini-4-carbon (Next-Gen · Unavailable)' },
-      { id: 'gemini-4-carbon-disabled', name: 'gemini-4-carbon-disabled (Unavailable)' },
+      { id: 'gemini-4-carbon', name: 'gemini-4-carbon (Flagship · New)' },
       { id: 'gemini-3.5-flash-lite', name: 'gemini-3.5-flash-lite' },
       { id: 'gemini-3.1-flash-lite', name: 'gemini-3.1-flash-lite (Ultra Fast)' },
       { id: 'gemini-3.1-flash-image', name: 'gemini-3.1-flash-image' },
@@ -7175,6 +7176,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           const valid = rawList.filter(m =>
             !m.startsWith('tab_') &&
             !m.startsWith('chat_') &&
+            !m.endsWith('-disabled') &&
             m !== 'gemini-flash-worker-agy' &&
             m !== 'claude-haiku-4-5' &&
             m !== 'claude-haiku-4-5-thinking'
@@ -7190,7 +7192,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
               'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-opus-5-5-low', 'claude-opus-5-5-max',
               'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-max',
               'gpt-oss-120b-medium',
-              'gemini-4-carbon', 'gemini-4-carbon-disabled'
+              'gemini-4-carbon'
             ];
             const pRank = Object.fromEntries(priorityOrder.map((id, idx) => [id, idx]));
             valid.sort((a, b) => (pRank[a] !== undefined ? pRank[a] : 999) - (pRank[b] !== undefined ? pRank[b] : 999));

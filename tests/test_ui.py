@@ -495,6 +495,30 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, f"Node XSS test failed: {proc.stderr}")
         self.assertIn("XSS_OK", proc.stdout)
 
+    def test_dashboard_excludes_disabled_models(self):
+        html = get_dashboard_html()
+        self.assertNotIn("gemini-4-carbon-disabled", html)
+        self.assertNotIn("gemini-4-argon-disabled", html)
+        self.assertNotIn("gemini-4-neon-disabled", html)
+        self.assertIn("key.endsWith('-disabled')", html)
+        self.assertIn("!m.endsWith('-disabled')", html)
+
+        from agy_proxy.auth.base import AccountSession
+        acc = AccountSession(
+            account_id="acc_disabled_filter",
+            email="filter@example.com",
+            available_models={
+                "gemini-4-carbon-medium": {"disabled": False},
+                "gemini-4-carbon-disabled": {"disabled": True},
+                "gemini-4-argon-disabled": {"disabled": True},
+                "gemini-4-neon-disabled": {},
+                "custom-disabled-flag": {"disabled": True},
+                "tab_autocomplete": {},
+            },
+        )
+        d = acc.to_dict()
+        self.assertEqual(d["available_models"], ["gemini-4-carbon-medium"])
+
 
 if __name__ == "__main__":
     unittest.main()
