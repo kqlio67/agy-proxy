@@ -5923,8 +5923,13 @@ def create_app(
                             else:
                                 resp = await c.post(target_url, headers=headers, params=query_params, timeout=timeout_sec)
                         elif request.method == "GET":
-                            if is_metadata or action_key in COLON_ACTIONS or (action_path and any(ca in action_path for ca in COLON_ACTIONS)):
-                                # Google CloudCode RPC methods only accept POST with project payload
+                            is_colon_rpc = (
+                                "/v1internal:" in target_url
+                                or action_key in COLON_ACTIONS
+                                or (action_path and any(ca in action_path for ca in COLON_ACTIONS))
+                            )
+                            if is_colon_rpc:
+                                # Google CloudCode colon RPC methods only accept POST with project payload
                                 get_post_body = candidate_body if isinstance(candidate_body, dict) else {"project": getattr(acc, "project_id", None) or "aicode-consumers"}
                                 resp = await c.post(target_url, headers=headers, json=get_post_body, params=query_params, timeout=timeout_sec)
                             else:

@@ -277,6 +277,46 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(m_data["tieredModelIds"], dict)
         self.assertIn("flashLite", m_data["tieredModelIds"])
 
+    async def test_cloudcode_rest_get_metadata_uses_get_not_post(self):
+        """REST metadata endpoints (/v1internal/agentPlugins, /v1internal/cascadeNuxes) must use HTTP GET, not POST."""
+        mock_acc = MagicMock()
+        mock_acc.account_id = "test_rest_get_acc"
+        mock_acc.email = "rest_get@example.com"
+        mock_acc.auth_method = "consumer"
+        mock_acc.enabled = True
+        mock_acc.is_primary = True
+        mock_acc.is_gcp_tos = False
+        mock_acc.project_id = "aicode-consumers"
+        mock_acc.get_auth_headers = AsyncMock(return_value={"Authorization": "Bearer test"})
+
+        mock_get_resp = MagicMock()
+        mock_get_resp.status_code = 200
+        mock_get_resp.json = MagicMock(return_value={"agentPlugins": []})
+        mock_get_resp.text = '{"agentPlugins": []}'
+        mock_get_resp.headers = {"content-type": "application/json"}
+
+        mock_post_resp = MagicMock()
+        mock_post_resp.status_code = 200
+        mock_post_resp.json = MagicMock(return_value={"adminControls": {}})
+        mock_post_resp.text = '{"adminControls": {}}'
+        mock_post_resp.headers = {"content-type": "application/json"}
+
+        mock_http = MagicMock()
+        mock_http.get = AsyncMock(return_value=mock_get_resp)
+        mock_http.post = AsyncMock(return_value=mock_post_resp)
+        mock_acc.get_http_client = AsyncMock(return_value=mock_http)
+
+        with patch.object(self.pool, "accounts", {mock_acc.account_id: mock_acc}):
+            resp = await self.client.get("/v1internal/agentPlugins")
+            self.assertEqual(resp.status_code, 200)
+            mock_http.get.assert_awaited_once()
+            mock_http.post.assert_not_awaited()
+
+            # Colon RPC over GET must still convert to POST
+            resp_rpc = await self.client.get("/v1internal:fetchAdminControls")
+            self.assertEqual(resp_rpc.status_code, 200)
+            mock_http.post.assert_awaited_once()
+
     async def test_cloudcode_passthrough_transport_error_formatting_and_cleanup(self):
         # Verify that an httpx.RemoteProtocolError or ReadTimeout with empty string message
         # is formatted cleanly with class name and does not log empty message
