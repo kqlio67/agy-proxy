@@ -2662,6 +2662,85 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ph_entry.get("quotaInfo", {}).get("remainingFraction"), 1.0)
         self.assertFalse(ph_entry.get("quotaInfo", {}).get("disabled"))
 
+    async def test_sidecar_loopback_bridge_rewrites_html_and_persists_session(self):
+        """Tests that /_agy_sidecar/{port} persists sidecar token/cookies server-side and rewrites HTML assets."""
+        async def handle_sidecar(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+            try:
+                raw = await reader.readuntil(b"\r\n\r\n")
+                lines = raw.decode("utf-8", errors="replace").split("\r\n")
+                req_line = lines[0]
+                _method, path_q, _proto = req_line.split(" ", 2)
+                hdrs = {}
+                for ln in lines[1:]:
+                    if ":" in ln:
+                        hk, hv = ln.split(":", 1)
+                        hdrs[hk.strip().lower()] = hv.strip()
+
+                if path_q.startswith("/preload.js"):
+                    has_cookie = "agy_sidecar_swarm=sec123" in hdrs.get("cookie", "")
+                    has_tok = hdrs.get("x-sidecar-token") == "tok-abc" and "token=tok-abc" in path_q
+                    if not (has_cookie and has_tok):
+                        body = b"Unauthorized"
+                        resp = (
+                            b"HTTP/1.1 401 Unauthorized\r\n"
+                            b"Content-Type: text/plain\r\n"
+                            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                            + body
+                        )
+                    else:
+                        body = b"window.sidecar={};"
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\n"
+                            b"Content-Type: application/javascript\r\n"
+                            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                            + body
+                        )
+                else:
+                    body = (
+                        b'<!DOCTYPE html><html><head>'
+                        b'<script src="/preload.js"></script>'
+                        b'<link rel="stylesheet" href="/styles.css">'
+                        b'<link rel="stylesheet" href="/hive.css">'
+                        b'</head><body><script src="/app.js"></script></body></html>'
+                    )
+                    resp = (
+                        b"HTTP/1.1 200 OK\r\n"
+                        b"Content-Type: text/html\r\n"
+                        b"Set-Cookie: agy_sidecar_swarm=sec123; Path=/; HttpOnly; SameSite=Lax\r\n"
+                        + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                        + body
+                    )
+                writer.write(resp)
+                await writer.drain()
+            finally:
+                writer.close()
+
+        srv = await asyncio.start_server(handle_sidecar, "127.0.0.1", 0)
+        sc_port = srv.sockets[0].getsockname()[1]
+        try:
+            r_html = await self.client.get(f"/_agy_sidecar/{sc_port}/?token=tok-abc&conversationId=conv-1")
+            self.assertEqual(r_html.status_code, 200)
+            self.assertNotIn("set-cookie", {k.lower() for k in r_html.headers.keys()})
+            self.assertIn(f'src="/_agy_sidecar/{sc_port}/preload.js"', r_html.text)
+            self.assertIn(f'href="/_agy_sidecar/{sc_port}/styles.css"', r_html.text)
+            self.assertIn(f'href="/_agy_sidecar/{sc_port}/hive.css"', r_html.text)
+            self.assertIn(f'src="/_agy_sidecar/{sc_port}/app.js"', r_html.text)
+            self.assertIn(f'var P="/_agy_sidecar/{sc_port}";', r_html.text)
+
+            # Subsequent asset request without ?token= or browser cookies succeeds via server-side bridge state
+            r_js = await self.client.get(f"/_agy_sidecar/{sc_port}/preload.js")
+            self.assertEqual(r_js.status_code, 200)
+            self.assertIn("application/javascript", r_js.headers.get("content-type", ""))
+            self.assertIn("window.sidecar={};", r_js.text)
+        finally:
+            srv.close()
+            await srv.wait_closed()
+
+        # Invalid privileged port rejected
+        r_bad = await self.client.get("/_agy_sidecar/80/")
+        self.assertEqual(r_bad.status_code, 400)
+
+
 
 if __name__ == "__main__":
     unittest.main()

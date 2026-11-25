@@ -356,8 +356,8 @@ def test_enhance_list_experiments_input_immutability():
 def test_v2_26_0_updates():
     """Verify v2.29.0, v2.31.0, v2.33.0 & v2.34.0 User-Agent, experiment IDs, and experimental flags."""
     from agy_proxy.auth.constants import USER_AGENT
-    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0"))
-    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980"))
+    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1"))
+    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470"))
 
     payload = get_default_experiments_payload()
     exp_ids = payload["experimentIds"]
@@ -966,8 +966,8 @@ def test_v2_33_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0"))
-    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980"))
+    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1"))
+    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470"))
 
     # 2. Curated safe flags
     v2_33_flags = [
@@ -1073,8 +1073,8 @@ def test_v2_34_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert "2.34.0" in USER_AGENT
-    assert "1026637980" in USER_AGENT
+    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1"))
+    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470"))
 
     # 2. Curated flags
     assert "enable-orchestrator-model-selection" in CURATED_SAFE_FLAGS
@@ -1121,6 +1121,61 @@ def test_v2_34_0_flags_and_capabilities():
     assert enhanced_m["models"]["claude-opus-5-5-high"]["maxOutputTokens"] == 128000
     assert enhanced_m["models"]["gpt-oss-120b-medium"]["maxTokens"] == 131072
     assert enhanced_m["models"]["gpt-oss-120b-medium"]["tagTitle"] == "Notice"
+
+
+def test_v2_35_1_flags_and_capabilities():
+    """Verify Antigravity v2.35.1 User-Agent, live experiment ID, build tag, and curated flags."""
+    from agy_proxy.auth.constants import USER_AGENT
+    from agy_proxy.web_launcher import DEFAULT_IDE_VERSION, _BUILD_TAG
+    from agy_proxy.experiments import (
+        BLOCKLIST_FLAGS,
+        CURATED_EXPERIMENT_IDS,
+        CURATED_SAFE_FLAGS,
+        enhance_available_models,
+        enhance_list_experiments,
+    )
+
+    assert "2.35.1" in USER_AGENT
+    assert "1029194470" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.35.1"
+    assert _BUILD_TAG.startswith("2.35.1-")
+
+    assert 107102962 in CURATED_EXPERIMENT_IDS
+    assert "use-aicode-preprod-endpoint" in BLOCKLIST_FLAGS
+
+    for flag in (
+        "enable-clearcut-upload-gzip",
+        "enable-product-api-skill",
+        "enable-authenticated-ui-bootstrap",
+        "enable-settings-search",
+        "enable-agent-plugins-spec-1-1",
+        "enable-move-conversation-to-project",
+        "enable-open-with",
+        "enable-antigravity-api-keys",
+    ):
+        assert flag in CURATED_SAFE_FLAGS
+        assert CURATED_SAFE_FLAGS[flag]["value"] is True
+
+    enhanced_exp = enhance_list_experiments(
+        {"experimentIds": [], "flags": [{"name": "use-aicode-preprod-endpoint", "boolValue": True}]},
+        config_override={"enabled": True, "mode": "curated", "custom_overrides": {}},
+    )
+    fmap = {f["name"]: f for f in enhanced_exp["flags"]}
+    assert fmap["enable-settings-search"]["boolValue"] is True
+    assert fmap["enable-product-api-skill"]["boolValue"] is True
+    assert fmap["use-aicode-preprod-endpoint"]["boolValue"] is False
+
+    enhanced_m = enhance_available_models({"models": {}})
+    assert set(enhanced_m["groupedModels"].keys()) >= {
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-4-argon",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+    }
+
 
 
 

@@ -992,6 +992,165 @@ def create_app(
     async def web_domain_info():
         return {"allowed": True, "can_fetch": True}
 
+    _sidecar_bridge_state: dict[int, dict[str, Any]] = {}
+    _sidecar_http_client: httpx.AsyncClient | None = None
+
+    def _get_sidecar_client() -> httpx.AsyncClient:
+        nonlocal _sidecar_http_client
+        if _sidecar_http_client is None or _sidecar_http_client.is_closed:
+            _sidecar_http_client = httpx.AsyncClient(trust_env=False, timeout=15.0, follow_redirects=False)
+        return _sidecar_http_client
+
+    @app.get("/api/sidecar-bridge/ready", include_in_schema=False)
+    async def sidecar_bridge_ready():
+        return {"ready": True}
+
+    @app.api_route(
+        "/_agy_sidecar/{port:int}",
+        methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+        include_in_schema=False,
+    )
+    @app.api_route(
+        "/_agy_sidecar/{port:int}/{subpath:path}",
+        methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+        include_in_schema=False,
+    )
+    async def sidecar_loopback_bridge(request: Request, port: int, subpath: str = ""):
+        """
+        Loopback sidecar cookie/token bridge for Antigravity Web Hub (e.g. Swarm / Hive panels).
+        Chromium blocks SameSite=Lax cookies inside cross-site / mixed-scheme iframes
+        (https://127.0.0.1:44741 -> http://localhost:<port>), causing 401 on /preload.js & CSS.
+        This bridge keeps the sidecar session cookie & token server-side per port.
+        """
+        client_host = (request.client.host if request.client else "") or ""
+        if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(status_code=403, detail="Sidecar bridge is loopback-only")
+
+        req_port = request.url.port
+        if port < 1024 or port > 65535 or (req_port and port == req_port):
+            raise HTTPException(status_code=400, detail="Invalid sidecar port")
+
+        if request.method == "OPTIONS":
+            return Response(status_code=204)
+
+        state = _sidecar_bridge_state.setdefault(port, {"token": "", "cookies": {}})
+        q_items = list(request.query_params.multi_items())
+        q_token = request.query_params.get("token")
+        if q_token:
+            state["token"] = q_token
+        saved_token: str = state.get("token") or ""
+        if saved_token and not q_token:
+            q_items.append(("token", saved_token))
+
+        fwd_headers: dict[str, str] = {}
+        for k, v in request.headers.items():
+            kl = k.lower()
+            if kl in ("host", "connection", "content-length", "accept-encoding", "cookie"):
+                continue
+            fwd_headers[k] = v
+
+        if saved_token and "x-sidecar-token" not in {k.lower() for k in fwd_headers}:
+            fwd_headers["X-Sidecar-Token"] = saved_token
+
+        cookies_map: dict[str, str] = state.get("cookies") or {}
+        if cookies_map:
+            fwd_headers["Cookie"] = "; ".join(f"{ck}={cv}" for ck, cv in cookies_map.items())
+
+        upstream_path = f"/{subpath}" if subpath else "/"
+        upstream_url = f"http://127.0.0.1:{port}{upstream_path}"
+        body_bytes = await request.body()
+
+        try:
+            sc_client = _get_sidecar_client()
+            resp = await sc_client.request(
+                method=request.method,
+                url=upstream_url,
+                params=q_items,
+                headers=fwd_headers,
+                content=body_bytes if body_bytes else None,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Sidecar unreachable on 127.0.0.1:{port}: {exc}")
+
+        for raw_sc in resp.headers.get_list("set-cookie"):
+            first_part = raw_sc.split(";", 1)[0].strip()
+            if "=" in first_part:
+                ck_name, ck_val = first_part.split("=", 1)
+                state["cookies"][ck_name.strip()] = ck_val.strip()
+
+        out_headers: dict[str, str] = {}
+        for k, v in resp.headers.items():
+            if k.lower() in (
+                "content-length",
+                "content-encoding",
+                "transfer-encoding",
+                "connection",
+                "keep-alive",
+                "set-cookie",
+            ):
+                continue
+            out_headers[k] = v
+
+        ctype = (resp.headers.get("content-type") or "").lower()
+        prefix = f"/_agy_sidecar/{port}"
+        content = resp.content
+
+        if "text/html" in ctype and resp.status_code == 200:
+            html_text = content.decode("utf-8", errors="replace")
+            bridge_js = (
+                f"<script>(function(){{"
+                f'var P="{prefix}";'
+                f'function rw(u){{return(typeof u==="string"&&u.charAt(0)==="/"&&u.charAt(1)!=="/"&&u.indexOf(P+"/")!==0&&u!==P)?P+u:u;}}'
+                f"var _f=window.fetch;"
+                f'if(_f)window.fetch=function(i,init){{if(typeof i==="string")i=rw(i);'
+                f'else if(i&&typeof i==="object"&&typeof i.url==="string"&&i.url.indexOf(location.origin+"/")===0&&i.url.indexOf(location.origin+P+"/")!==0)'
+                f"i=new Request(location.origin+P+i.url.slice(location.origin.length),i);"
+                f"return _f.call(this,i,init);}};"
+                f'if(typeof XMLHttpRequest!=="undefined"){{var _xo=XMLHttpRequest.prototype.open;'
+                f'XMLHttpRequest.prototype.open=function(m,u){{if(typeof u==="string")arguments[1]=rw(u);return _xo.apply(this,arguments);}};}}'
+                f'if(typeof EventSource!=="undefined"){{var _ES=window.EventSource;'
+                f"window.EventSource=function(u,c){{return new _ES(rw(u),c);}};window.EventSource.prototype=_ES.prototype;}}"
+                f'["HTMLImageElement","HTMLScriptElement","HTMLLinkElement"].forEach(function(tn){{'
+                f"var cls=window[tn];if(!cls||!cls.prototype)return;"
+                f'["src","href"].forEach(function(prop){{var d=Object.getOwnPropertyDescriptor(cls.prototype,prop);'
+                f"if(d&&d.set)Object.defineProperty(cls.prototype,prop,{{configurable:true,enumerable:d.enumerable,get:d.get,"
+                f"set:function(v){{d.set.call(this,rw(v));}}}});}});}});"
+                f"}})();</script>"
+            )
+            html_text = re.sub(
+                r'(<(?:script|link|img|form)\b[^>]*?\b(?:src|href|action)=["\'])/(?!/|_agy_sidecar/)',
+                rf"\1{prefix}/",
+                html_text,
+                flags=re.IGNORECASE,
+            )
+            if re.search(r"<head\b[^>]*>", html_text, flags=re.IGNORECASE):
+                html_text = re.sub(
+                    r"(<head\b[^>]*>)",
+                    lambda m: m.group(1) + bridge_js,
+                    html_text,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+            else:
+                html_text = bridge_js + html_text
+            content = html_text.encode("utf-8")
+        elif "text/css" in ctype and resp.status_code == 200:
+            css_text = content.decode("utf-8", errors="replace")
+            css_text = re.sub(
+                r'(url\(\s*["\']?)/(?!/|_agy_sidecar/)',
+                rf"\1{prefix}/",
+                css_text,
+                flags=re.IGNORECASE,
+            )
+            content = css_text.encode("utf-8")
+
+        return Response(
+            content=content,
+            status_code=resp.status_code,
+            headers=out_headers,
+            media_type=resp.headers.get("content-type"),
+        )
+
     @app.post("/api/web-search")
     @app.post("/v1/web-search")
     @app.post("/web-search")

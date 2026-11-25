@@ -1046,6 +1046,96 @@ def test_print_web_banner_full_paths(tmp_path):
         wl.console = orig_console
 
 
+def test_sync_bundle_proxy_mode_idempotent_no_syntax_error(tmp_path):
+    """Repeated sync_bundle_proxy_mode calls must never duplicate/corrupt nested try/catch blocks."""
+    import re
+    import shutil
+    import subprocess
+    from agy_proxy.web_launcher import patch_web_bundle, sync_bundle_proxy_mode
+
+    bundle = tmp_path / "web_bundle"
+    bundle.mkdir()
+    (bundle / "main.js").write_text("console.log('test');", encoding="utf-8")
+    (bundle / "index.html").write_text(
+        "<html><head><title>Web Hub</title></head><body></body></html>",
+        encoding="utf-8",
+    )
+
+    assert patch_web_bundle(bundle) is True
+
+    # Call sync_bundle_proxy_mode multiple times (including toggling proxy_active)
+    sync_bundle_proxy_mode(bundle, proxy_active=True)
+    sync_bundle_proxy_mode(bundle, proxy_active=False)
+    sync_bundle_proxy_mode(bundle, proxy_active=True)
+
+    html = (bundle / "index.html").read_text(encoding="utf-8")
+    assert html.count("/* AGY_PROXY_STATE_START */") == 1
+    assert html.count("/* AGY_PROXY_STATE_END */") == 1
+    assert html.count('var _cWeb = localStorage.getItem("agy.webModels")') == 1
+
+    # Also verify self-healing of an already-corrupted legacy line with duplicate trailing tail
+    corrupted = html.replace(
+        "/* AGY_PROXY_STATE_START */ ", ""
+    ).replace(
+        " /* AGY_PROXY_STATE_END */",
+        ' } var _cWeb = localStorage.getItem("agy.webModels"); } catch (e) {}',
+    )
+    (bundle / "index.html").write_text(corrupted, encoding="utf-8")
+    sync_bundle_proxy_mode(bundle, proxy_active=True)
+
+    healed = (bundle / "index.html").read_text(encoding="utf-8")
+    assert healed.count("/* AGY_PROXY_STATE_START */") == 1
+    assert healed.count('var _cWeb = localStorage.getItem("agy.webModels")') == 1
+
+    if shutil.which("node"):
+        scripts = re.findall(r"<script[^>]*>([\s\S]*?)</script>", healed)
+        for idx, sc in enumerate(scripts):
+            if not sc.strip():
+                continue
+            js_file = tmp_path / f"inline_{idx}.js"
+            js_file.write_text(sc, encoding="utf-8")
+            proc = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
+            assert proc.returncode == 0, f"Inline script {idx} syntax error: {proc.stderr}"
+
+
+def test_patch_builtin_sidecars_token_auth(tmp_path):
+    """Sidecar index.html should dynamically attach ?token= to scripts, stylesheets, and fetch."""
+    from agy_proxy.web_launcher import patch_builtin_sidecars
+
+    sc_dir = tmp_path / "builtin" / "plugins" / "swarm" / "sidecars" / "swarm_board"
+    sc_dir.mkdir(parents=True)
+    idx = sc_dir / "index.html"
+    idx.write_text(
+        '<!DOCTYPE html><html><head>'
+        '<script src="/preload.js"></script>'
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">'
+        '<link rel="stylesheet" href="/styles.css">'
+        '<link rel="stylesheet" href="/hive.css">'
+        '</head><body>'
+        '<div id="board"></div>'
+        '<script src="/gif.js"></script>'
+        '<script src="/hive.js"></script>'
+        '<script src="/app.js"></script>'
+        '</body></html>',
+        encoding="utf-8",
+    )
+
+    assert patch_builtin_sidecars(tmp_path) == 1
+    # Idempotent second call
+    assert patch_builtin_sidecars(tmp_path) == 0
+
+    patched = idx.read_text(encoding="utf-8")
+    assert "<!-- agy-sidecar-token-auth-v2 -->" in patched
+    assert 'window.location.protocol === "about:"' in patched
+    assert 'src="/preload.js"' not in patched
+    assert 'href="/styles.css"' not in patched
+    assert 'https://fonts.googleapis.com/css2?family=Inter' in patched
+    assert '["/styles.css", "/hive.css"]' in patched
+    assert '["/preload.js", "/gif.js", "/hive.js", "/app.js"]' in patched
+
+
+
+
 
 
 

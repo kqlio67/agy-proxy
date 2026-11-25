@@ -46,14 +46,14 @@ console = Console()
 DEFAULT_WEB_PORT = 44741
 DEFAULT_PROXY_PORT = 8000
 DEFAULT_PROXY_URL = f"http://127.0.0.1:{DEFAULT_PROXY_PORT}"
-DEFAULT_IDE_VERSION = "2.34.0"
+DEFAULT_IDE_VERSION = "2.35.1"
 DEFAULT_BUNDLE_DIR = Path.home() / ".config" / "agy-proxy" / "web_ui"
 DEFAULT_BIN_DIR = Path.home() / ".config" / "agy-proxy" / "bin"
 
 # ─── Auto-download URLs for the Antigravity Hub standalone binary ────────────
 #   Platform key → (download_url, archive_type)
 #   archive_type: "tar.gz" → extract language_server from tar; "exe" → copy directly
-_BUILD_TAG = "2.34.0-5887025308631040"
+_BUILD_TAG = "2.35.1-4615540875067392"
 _BASE_URL = f"https://storage.googleapis.com/antigravity-public/antigravity-hub/{_BUILD_TAG}"
 RELEASES_API_URL = "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases"
 
@@ -1976,6 +1976,181 @@ def is_bundle_patched(bundle_dir: Path) -> bool:
         return False
 
 
+def patch_sidecar_html(html: str) -> str:
+    """
+    Rewrites root-relative <link rel="stylesheet"> and <script src="/..."> tags in an
+    Antigravity sidecar index.html (e.g. Swarm / Hive board) so they propagate ?token=
+    from window.location.search instead of relying on SameSite=Lax cookies blocked by
+    Chromium inside https://127.0.0.1 -> http://localhost iframes.
+    """
+    if "<!-- agy-sidecar-token-auth-v2 -->" in html:
+        return html
+
+    import json as _json
+
+    css_hrefs: list[str] = []
+    script_srcs: list[str] = []
+
+    # Upgrade v1 patch blocks cleanly back to v2 if already applied
+    v1_head_pat = re.compile(
+        r'[ \t]*<!-- agy-sidecar-token-auth -->\s*<script>[\s\S]*?(\[[^\]]+\])\.forEach[\s\S]*?</script>\r?\n?',
+        re.IGNORECASE,
+    )
+    v1_body_pat = re.compile(
+        r'[ \t]*<!-- agy-sidecar-scripts -->\s*<script>[\s\S]*?(\[[^\]]+\])\.forEach[\s\S]*?</script>\r?\n?',
+        re.IGNORECASE,
+    )
+    v1_head_m = v1_head_pat.search(html)
+    if v1_head_m:
+        try:
+            for h in _json.loads(v1_head_m.group(1)):
+                if isinstance(h, str) and h not in css_hrefs:
+                    css_hrefs.append(h)
+        except Exception:
+            pass
+        html = v1_head_pat.sub("", html)
+
+    v1_body_m = v1_body_pat.search(html)
+    if v1_body_m:
+        try:
+            for s in _json.loads(v1_body_m.group(1)):
+                if isinstance(s, str) and s not in script_srcs:
+                    script_srcs.append(s)
+        except Exception:
+            pass
+        html = v1_body_pat.sub("", html)
+
+    link_pat = re.compile(
+        r'[ \t]*<link\b[^>]*?\brel=["\']stylesheet["\'][^>]*?\bhref=["\'](/(?!/|http)[^"\']+)["\'][^>]*>\r?\n?',
+        re.IGNORECASE,
+    )
+    link_pat_rev = re.compile(
+        r'[ \t]*<link\b[^>]*?\bhref=["\'](/(?!/|http)[^"\']+)["\'][^>]*?\brel=["\']stylesheet["\'][^>]*>\r?\n?',
+        re.IGNORECASE,
+    )
+    script_pat = re.compile(
+        r'[ \t]*<script\b[^>]*?\bsrc=["\'](/(?!/|http)[^"\']+)["\'][^>]*>\s*</script>\r?\n?',
+        re.IGNORECASE,
+    )
+
+    for m in link_pat.finditer(html):
+        if m.group(1) not in css_hrefs:
+            css_hrefs.append(m.group(1))
+    html = link_pat.sub("", html)
+
+    for m in link_pat_rev.finditer(html):
+        if m.group(1) not in css_hrefs:
+            css_hrefs.append(m.group(1))
+    html = link_pat_rev.sub("", html)
+
+    for m in script_pat.finditer(html):
+        if m.group(1) not in script_srcs:
+            script_srcs.append(m.group(1))
+    html = script_pat.sub("", html)
+
+    if not css_hrefs and not script_srcs:
+        return html
+
+    head_inject = (
+        "  <!-- agy-sidecar-token-auth-v2 -->\n"
+        "  <script>\n"
+        "  (function() {\n"
+        '    if (window.location.protocol === "about:") return;\n'
+        '    var tok = new URLSearchParams(window.location.search).get("token") || "";\n'
+        "    function withTok(u) {\n"
+        '      if (!tok || typeof u !== "string" || u.charAt(0) !== "/" || u.charAt(1) === "/") return u;\n'
+        "      if (/[?&]token=/.test(u)) return u;\n"
+        '      return u + (u.indexOf("?") === -1 ? "?" : "&") + "token=" + encodeURIComponent(tok);\n'
+        "    }\n"
+        "    var _f = window.fetch;\n"
+        "    if (_f) {\n"
+        "      window.fetch = function(input, init) {\n"
+        '        if (typeof input === "string") input = withTok(input);\n'
+        '        else if (input && typeof input === "object" && typeof input.url === "string" && input.url.indexOf(location.origin + "/") === 0) {\n'
+        "          var rel = input.url.slice(location.origin.length);\n"
+        "          var next = withTok(rel);\n"
+        "          if (next !== rel) input = new Request(location.origin + next, input);\n"
+        "        }\n"
+        "        return _f.call(this, input, init);\n"
+        "      };\n"
+        "    }\n"
+        '    if (typeof XMLHttpRequest !== "undefined") {\n'
+        "      var _xo = XMLHttpRequest.prototype.open;\n"
+        "      XMLHttpRequest.prototype.open = function(m, u) {\n"
+        '        if (typeof u === "string") arguments[1] = withTok(u);\n'
+        "        return _xo.apply(this, arguments);\n"
+        "      };\n"
+        "    }\n"
+        '    if (typeof EventSource !== "undefined") {\n'
+        "      var _ES = window.EventSource;\n"
+        "      window.EventSource = function(u, c) { return new _ES(withTok(u), c); };\n"
+        "      window.EventSource.prototype = _ES.prototype;\n"
+        "    }\n"
+        f"    {_json.dumps(css_hrefs)}.forEach(function(href) {{\n"
+        '      var l = document.createElement("link");\n'
+        '      l.rel = "stylesheet";\n'
+        "      l.href = withTok(href);\n"
+        "      document.head.appendChild(l);\n"
+        "    });\n"
+        "  })();\n"
+        "  </script>\n"
+    )
+
+    body_inject = (
+        "  <!-- agy-sidecar-scripts -->\n"
+        "  <script>\n"
+        "  (function() {\n"
+        '    if (window.location.protocol === "about:") return;\n'
+        '    var tok = new URLSearchParams(window.location.search).get("token") || "";\n'
+        "    function withTok(u) {\n"
+        "      if (!tok || /[?&]token=/.test(u)) return u;\n"
+        '      return u + (u.indexOf("?") === -1 ? "?" : "&") + "token=" + encodeURIComponent(tok);\n'
+        "    }\n"
+        f"    {_json.dumps(script_srcs)}.forEach(function(src) {{\n"
+        '      var s = document.createElement("script");\n'
+        "      s.async = false;\n"
+        "      s.src = withTok(src);\n"
+        "      (document.body || document.head).appendChild(s);\n"
+        "    });\n"
+        "  })();\n"
+        "  </script>\n"
+    )
+
+    if "</head>" in html:
+        html = html.replace("</head>", head_inject + "</head>", 1)
+    else:
+        html = head_inject + html
+
+    if script_srcs:
+        if "</body>" in html:
+            html = html.replace("</body>", body_inject + "</body>", 1)
+        else:
+            html = html + "\n" + body_inject
+
+    return html
+
+
+def patch_builtin_sidecars(agy_data_dir: Optional[Path] = None) -> int:
+    """
+    Patches installed Antigravity sidecar index.html files (e.g. ~/.gemini/antigravity/builtin/plugins/*/sidecars/*/index.html)
+    so Web Hub iframes authenticate all static scripts/CSS/API calls via ?token= without third-party cookies.
+    """
+    base = agy_data_dir or (Path.home() / ".gemini" / "antigravity")
+    patched_count = 0
+    for pattern in ("builtin/plugins/*/sidecars/*/index.html", "plugins/*/sidecars/*/index.html"):
+        for idx_file in base.glob(pattern):
+            try:
+                orig = idx_file.read_text(encoding="utf-8")
+                updated = patch_sidecar_html(orig)
+                if updated != orig:
+                    idx_file.write_text(updated, encoding="utf-8")
+                    patched_count += 1
+                    logger.info("Patched sidecar Web Hub token auth: %s", idx_file)
+            except Exception as exc:
+                logger.debug("Could not patch sidecar %s: %s", idx_file, exc)
+    return patched_count
+
+
 def sync_bundle_proxy_mode(
     bundle_dir: Optional[Path] = None,
     proxy_active: bool = True,
@@ -2028,6 +2203,7 @@ def sync_bundle_proxy_mode(
             pass
 
         new_stmt = (
+            f'/* AGY_PROXY_STATE_START */ '
             f'window.__AGY_PROXY_ACTIVE__ = {val_str}; '
             f'window.__AGY_EXTERNAL_MODELS__ = {ext_json}; '
             f'window.__AGY_WEB_MODELS__ = {web_json}; '
@@ -2046,7 +2222,8 @@ def sync_bundle_proxy_mode(
             f'    localStorage.setItem("agy.webModels", JSON.stringify(_pw)); '
             f'  }} '
             f'}} '
-            f'}} catch (e) {{}}'
+            f'}} catch (e) {{}} '
+            f'/* AGY_PROXY_STATE_END */'
         )
 
         bg_sync_script = (
@@ -2097,20 +2274,22 @@ def sync_bundle_proxy_mode(
             f'</script>'
         )
 
-        script_pattern = re.compile(
-            r'window\.__AGY_PROXY_ACTIVE__\s*=\s*(?:true|false);.*?try\s*\{\s*localStorage\.setItem\("agy\.proxyActive",\s*"(?:true|false)"\);\s*.*?\}\s*catch\s*\(e\)\s*\{\}',
-            re.DOTALL
+        marker_pattern = re.compile(
+            r'/\*\s*AGY_PROXY_STATE_START\s*\*/[\s\S]*?/\*\s*AGY_PROXY_STATE_END\s*\*/'
         )
-        if script_pattern.search(html):
-            html = script_pattern.sub(new_stmt, html)
-        elif re.search(r'window\.__AGY_PROXY_ACTIVE__\s*=\s*(?:true|false);?', html):
-            html = re.sub(r'window\.__AGY_PROXY_ACTIVE__\s*=\s*(?:true|false);?', new_stmt, html)
+        legacy_line_pattern = re.compile(
+            r'window\.__AGY_PROXY_ACTIVE__\s*=\s*(?:true|false);[^\n]*'
+        )
+        if marker_pattern.search(html):
+            html = marker_pattern.sub(lambda _m: new_stmt, html, count=1)
+        elif legacy_line_pattern.search(html):
+            html = legacy_line_pattern.sub(lambda _m: new_stmt, html, count=1)
         elif "</head>" in html:
             html = html.replace("</head>", f"    <script>{new_stmt}</script>\n  </head>")
 
         # Inject or update background sync script
         if '<script id="agy-dynamic-sync">' in html:
-            html = re.sub(r'<script id="agy-dynamic-sync">[\s\S]*?</script>', bg_sync_script, html)
+            html = re.sub(r'<script id="agy-dynamic-sync">[\s\S]*?</script>', lambda _m: bg_sync_script, html)
         elif "</head>" in html:
             html = html.replace("</head>", f"  {bg_sync_script}\n  </head>")
 
@@ -2121,6 +2300,7 @@ def sync_bundle_proxy_mode(
             html = re.sub(r'\s*<style id="agy-hide-status-bar">[\s\S]*?</style>', "", html)
 
         index_html_path.write_text(html, encoding="utf-8")
+        patch_builtin_sidecars()
     except Exception as e:
         logger.debug(f"Could not sync bundle proxy mode in index.html: {e}")
 

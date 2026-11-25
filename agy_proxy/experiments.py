@@ -66,6 +66,7 @@ BLOCKLIST_FLAGS: set[str] = {
     "enable-chatski-connect-page",
     "enable-scoped-csrf-tokens",
     "use-aicode-jetski-endpoint",
+    "use-aicode-preprod-endpoint",
 }
 
 # =============================================================================
@@ -1753,6 +1754,47 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "tools_plugins",
         "desc": "v2.34.0 Flag: Enables agent workspace focus update tool",
     },
+    # --- Antigravity v2.35.1 (CL: 1029194470) ---
+    "enable-clearcut-upload-gzip": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.35.1 Flag: Compresses diagnostic uploads with gzip",
+    },
+    "enable-product-api-skill": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.35.1 Flag: Enables Conversation Management Product API skill",
+    },
+    "enable-authenticated-ui-bootstrap": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.35.1 Flag: Enables authenticated Hub UI bootstrap handshake",
+    },
+    "enable-settings-search": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.35.1 Flag: Enables instant search in Antigravity settings",
+    },
+    "enable-agent-plugins-spec-1-1": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.35.1 Flag: Enables Agent Plugins specification v1.1 support",
+    },
+    "enable-move-conversation-to-project": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.35.1 Flag: Enables moving conversations between projects",
+    },
+    "enable-open-with": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.35.1 Flag: Enables 'Open With' external app integration menu",
+    },
+    "enable-antigravity-api-keys": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.35.1 Flag: Enables Antigravity API Keys management UI",
+    },
 }
 
 # Optimized non-bool flag overrides
@@ -2059,6 +2101,8 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     106644204, 106644207, 106666584, 106749606, 106760947, 106825242, 106825244,
     106865005, 106931271, 107002400, 107002418, 107032004, 107032006, 107032102,
     107032122, 107042622, 107086992, 107087011, 107087014, 107087033, 107133070,
+    # v2.35.1 Experiment IDs (Live Traffic CL: 1029194470)
+    107102962,
 ]
 
 
@@ -2895,10 +2939,10 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
                     q_info["remainingFraction"] = 1.0
                 q_info["disabled"] = False
 
-    # 10. Update defaultAgentModelId to authentic v2.34.0 flagship
+    # 10. Update defaultAgentModelId to authentic v2.35.1 flagship
     data["defaultAgentModelId"] = "gemini-4-neon-high"
 
-    # 11. Inject authentic groupedModels for v2.34.0 Orchestrator Settings and thinking-level selector
+    # 11. Inject authentic groupedModels for v2.35.1 Orchestrator Settings and thinking-level selector
     grouped_models_def = {
         "gemini-4-neon": {
             "displayName": "Gemini 4 Neon",
@@ -2923,15 +2967,6 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
                 {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
                 {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
                 {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
-            ],
-        },
-        "gemini-4-neon": {
-            "displayName": "Gemini 4 Neon",
-            "supportedThinkingLevels": [
-                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
-                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
-                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
-                {"thinkingSuffix": "xhigh", "thinkingDisplayName": "Extra High"},
             ],
         },
         "claude-sonnet-5-5": {
