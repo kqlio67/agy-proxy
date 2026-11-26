@@ -835,18 +835,30 @@ def find_agy_cli_binary(custom_path: Optional[str | Path] = None) -> Optional[Pa
 
     home = Path.home()
     candidates = [
-        home / ".local" / "bin" / bn for bn in bin_names
-    ] + [
         home / ".gemini" / "bin" / bn for bn in bin_names
     ] + [
         home / ".gemini" / "antigravity-cli" / bn for bn in bin_names
     ] + [
+        home / ".local" / "bin" / bn for bn in bin_names
+    ] + [
         DEFAULT_BIN_DIR / bn for bn in bin_names
     ]
-    for cand in candidates:
+    found_candidates: List[tuple[int, float, Path]] = []
+    seen_resolved: set[Path] = set()
+    for idx, cand in enumerate(candidates):
         res = _check_path(cand)
-        if res:
-            return res
+        if res and res not in seen_resolved:
+            seen_resolved.add(res)
+            try:
+                mtime = res.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            found_candidates.append((idx, mtime, res))
+    if found_candidates:
+        # Prefer the most recently updated binary (whether updated via IDE auto-updater
+        # in ~/.gemini/bin/agy or via `agy update` in ~/.local/bin/agy); tie-break by priority order.
+        found_candidates.sort(key=lambda item: (-item[1], item[0]))
+        return found_candidates[0][2]
 
     which_agy = shutil.which("agy")
     if which_agy:

@@ -730,6 +730,8 @@ class TestCliV26Subcommands(unittest.TestCase):
             self.assertEqual(cmd[0], ["/fake/bin/agy", "--mode", "auto", "--effort", "max", "--dangerously-skip-permissions", "--foo", "bar"])
             env = kwargs.get("env", {})
             self.assertEqual(env.get("CLOUD_CODE_URL"), "http://127.0.0.1:8080")
+            self.assertEqual(env.get("USER_INFO_OVERRIDE_URL"), "http://127.0.0.1:8080/oauth2/v2/userinfo")
+            self.assertNotIn("AICODE_ENDPOINT_URL", env)
             self.assertEqual(env.get("AGY_ACCOUNT"), "vip@example.com")
             self.assertEqual(env.get("ANTIGRAVITY_VSCODE_HOST"), "1")
             self.assertEqual(env.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"), "1")

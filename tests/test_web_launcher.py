@@ -1134,6 +1134,34 @@ def test_patch_builtin_sidecars_token_auth(tmp_path):
     assert '["/preload.js", "/gif.js", "/hive.js", "/app.js"]' in patched
 
 
+def test_find_agy_cli_binary_prefers_gemini_bin_over_local_bin(tmp_path, monkeypatch):
+    """Picks the most recently updated agy binary; ties favor ~/.gemini/bin/agy."""
+    from agy_proxy.web_launcher import find_agy_cli_binary
+
+    monkeypatch.delenv("AGY_CLI_BIN", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    local_bin = tmp_path / ".local" / "bin" / "agy"
+    local_bin.parent.mkdir(parents=True)
+    local_bin.write_bytes(b"\x7fELF_old_1_5_11")
+    local_bin.chmod(0o755)
+    os.utime(local_bin, (1_700_000_000, 1_700_000_000))
+
+    gemini_bin = tmp_path / ".gemini" / "bin" / "agy"
+    gemini_bin.parent.mkdir(parents=True)
+    gemini_bin.write_bytes(b"\x7fELF_new_1_5_18")
+    gemini_bin.chmod(0o755)
+    os.utime(gemini_bin, (1_700_000_000, 1_700_000_000))
+
+    # On identical mtime, ~/.gemini/bin/agy wins
+    assert find_agy_cli_binary() == gemini_bin.resolve()
+
+    # After `agy update` refreshes ~/.local/bin/agy, the newer binary wins
+    os.utime(local_bin, (1_800_000_000, 1_800_000_000))
+    assert find_agy_cli_binary() == local_bin.resolve()
+
+
+
 
 
 

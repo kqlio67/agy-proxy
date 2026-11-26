@@ -1212,6 +1212,8 @@ def handle_run_agy(
 
     env = dict(os.environ)
     env["CLOUD_CODE_URL"] = proxy_url
+    env.pop("AICODE_ENDPOINT_URL", None)
+    env["USER_INFO_OVERRIDE_URL"] = f"{proxy_url}/oauth2/v2/userinfo"
     env["ANTIGRAVITY_VSCODE_HOST"] = "1"
     env["ANTIGRAVITY_CLI_TELEMETRY"] = "0"
     if account:
@@ -1277,6 +1279,8 @@ def handle_run_acp(
 
     env = dict(os.environ)
     env["CLOUD_CODE_URL"] = proxy_url
+    env.pop("AICODE_ENDPOINT_URL", None)
+    env["USER_INFO_OVERRIDE_URL"] = f"{proxy_url}/oauth2/v2/userinfo"
     env["ANTIGRAVITY_VSCODE_HOST"] = "1"
     env["ANTIGRAVITY_CLI_TELEMETRY"] = "0"
     if account:

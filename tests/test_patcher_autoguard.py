@@ -53,3 +53,25 @@ def test_autoguard_check_and_repair(tmp_path):
     guard = AutoGuard(target_path=tmp_path / "non_existent")
     res = guard.check_and_repair()
     assert res["repaired"] is False
+
+
+def test_desktop_launcher_detects_user_antigravity_ide_and_quotes_exec(tmp_path, monkeypatch):
+    mock_local = tmp_path / ".local"
+    ide_bin = tmp_path / "Antigravity IDE" / "Antigravity IDE" / "antigravity-ide"
+    ide_bin.parent.mkdir(parents=True)
+    ide_bin.write_text("#!/bin/sh\nexit 0\n")
+    ide_bin.chmod(0o755)
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(DesktopLauncher, "get_desktop_file_path", lambda *args: mock_local / "share" / "applications" / "antigravity.desktop")
+    monkeypatch.setattr(DesktopLauncher, "get_cli_wrapper_path", lambda *args: mock_local / "bin" / "antigravity")
+    monkeypatch.setattr(DesktopLauncher, "get_agy_cli_wrapper_path", lambda *args: mock_local / "bin" / "agy-proxy-exec")
+
+    launcher = DesktopLauncher(proxy_url="http://127.0.0.1:8000")
+    res = launcher.install()
+    assert res["success"] is True
+
+    desktop_txt = Path(res["desktop_file"]).read_text()
+    assert f'"{ide_bin}" %U' in desktop_txt
+    cli_txt = Path(res["cli_wrapper"]).read_text()
+    assert f'exec "{ide_bin}" "$@"' in cli_txt
