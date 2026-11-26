@@ -49,7 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 #      Emulated / mapped to `claude-sonnet-4-6` / `claude-opus-4-6-thinking`.
 # ==============================================================================
 
-DEFAULT_MODEL = "gemini-3.8-flash-high"
+DEFAULT_MODEL = "gemini-4-hydrogen-high"
 
 MODEL_ALIASES: dict[str, str] = {
     # --------------------------------------------------------------------------
@@ -168,21 +168,21 @@ MODEL_ALIASES: dict[str, str] = {
 
 
     # Legacy & Specific Gemini Models (Mapped to authentic CloudCode endpoints)
-    "gemini-3.7-flash": "gemini-3.8-flash-high",
-    "gemini-3.7-flash-high": "gemini-3.8-flash-high",
-    "gemini-3.7-flash-medium": "gemini-3.8-flash-medium",
-    "gemini-3.7-flash-low": "gemini-3.8-flash-low",
-    "gemini-3.7-flash-tiered": "gemini-3.8-flash-tiered",
-    "gemini-3.6-flash": "gemini-3.8-flash-tiered",
-    "gemini-3.6-flash-high": "gemini-3.8-flash-high",
-    "gemini-3.6-flash-medium": "gemini-3.8-flash-medium",
-    "gemini-3.6-flash-low": "gemini-3.8-flash-low",
-    "gemini-3.6-flash-tiered": "gemini-3.8-flash-tiered",
-    "gemini-3.5-flash": "gemini-3.8-flash-low",
-    "gemini-3.5-flash-high": "gemini-3.8-flash-high",
-    "gemini-3.5-flash-medium": "gemini-3.8-flash-low",
-    "gemini-3.5-flash-low": "gemini-3.8-flash-low",
-    "gemini-3.5-flash-extra-low": "gemini-3.8-flash-low",
+    "gemini-3.7-flash": "gemini-4-hydrogen-high",
+    "gemini-3.7-flash-high": "gemini-4-hydrogen-high",
+    "gemini-3.7-flash-medium": "gemini-4-hydrogen-medium",
+    "gemini-3.7-flash-low": "gemini-4-hydrogen-low",
+    "gemini-3.7-flash-tiered": "gemini-4-hydrogen-tiered-high",
+    "gemini-3.6-flash": "gemini-4-hydrogen-high",
+    "gemini-3.6-flash-high": "gemini-4-hydrogen-high",
+    "gemini-3.6-flash-medium": "gemini-4-hydrogen-medium",
+    "gemini-3.6-flash-low": "gemini-4-hydrogen-low",
+    "gemini-3.6-flash-tiered": "gemini-4-hydrogen-tiered-high",
+    "gemini-3.5-flash": "gemini-4-hydrogen-low",
+    "gemini-3.5-flash-high": "gemini-4-hydrogen-high",
+    "gemini-3.5-flash-medium": "gemini-4-hydrogen-low",
+    "gemini-3.5-flash-low": "gemini-4-hydrogen-low",
+    "gemini-3.5-flash-extra-low": "gemini-4-hydrogen-low",
     "gemini-3.5-flash-lite": "gemini-3.5-flash-lite",
     "gemini-3-5-flash-lite": "gemini-3.5-flash-lite",
     "gemini-3.5-lite": "gemini-3.5-flash-lite",
@@ -409,57 +409,57 @@ MODEL_ALIASES: dict[str, str] = {
 
     # --------------------------------------------------------------------------
     # 4. OPENAI CODEX CLI AND STANDARD OPENAI MODEL COMPATIBILITY
-    #    (Compatibility aliases mapping standard IDs to Gemini 3.8 Flash)
+    #    (Compatibility aliases mapping standard IDs to Gemini 4 Hydrogen)
     # --------------------------------------------------------------------------
-    "codex-1": "gemini-3.8-flash-high",
+    "codex-1": "gemini-4-hydrogen-high",
     "codex-mini": "gemini-3.1-flash-lite",
-    "codex": "gemini-3.8-flash-high",
-    "codex-auto-review": "gemini-3.8-flash-high",
-    "gpt-6-astra": "gemini-3.8-flash-high",
-    "gpt-6.1-sol": "gemini-3.8-flash-high",
+    "codex": "gemini-4-hydrogen-high",
+    "codex-auto-review": "gemini-4-hydrogen-high",
+    "gpt-6-astra": "gemini-4-hydrogen-high",
+    "gpt-6.1-sol": "gemini-4-hydrogen-high",
     "gpt-6.1-terra": "gemini-3.1-pro-high",
-    "gpt-6-sol": "gemini-3.8-flash-high",
+    "gpt-6-sol": "gemini-4-hydrogen-high",
     "gpt-6-luna": "gemini-3.5-flash-lite",
-    "gpt-6": "gemini-3.8-flash-high",
-    "gpt-5.6-sol": "gemini-3.8-flash-high",
+    "gpt-6": "gemini-4-hydrogen-high",
+    "gpt-5.6-sol": "gemini-4-hydrogen-high",
     "gpt-5.6-terra": "gemini-3.1-pro-high",
     "gpt-5.6-luna": "gemini-3.5-flash-lite",
-    "gpt-5.5": "gemini-3.8-flash-high",
-    "gpt-5-5": "gemini-3.8-flash-high",
-    "gpt-5": "gemini-3.8-flash-high",
-    "gpt-daybreak-blue-latest": "gemini-3.8-flash-high",
+    "gpt-5.5": "gemini-4-hydrogen-high",
+    "gpt-5-5": "gemini-4-hydrogen-high",
+    "gpt-5": "gemini-4-hydrogen-high",
+    "gpt-daybreak-blue-latest": "gemini-4-hydrogen-high",
     "gpt-daybreak-red-latest": "gemini-3.1-pro-high",
-    "gpt-4.5": "gemini-3.8-flash-high",
-    "gpt-4.5-preview": "gemini-3.8-flash-high",
-    "gpt-4.1": "gemini-3.8-flash-high",
+    "gpt-4.5": "gemini-4-hydrogen-high",
+    "gpt-4.5-preview": "gemini-4-hydrogen-high",
+    "gpt-4.1": "gemini-4-hydrogen-high",
     "gpt-4.1-mini": "gemini-3.1-flash-lite",
     "gpt-4.1-nano": "gemini-3.1-flash-lite",
-    "gpt-4o": "gemini-3.8-flash-high",
+    "gpt-4o": "gemini-4-hydrogen-high",
     "gpt-4o-mini": "gemini-3.1-flash-lite",
-    "gpt-4-turbo": "gemini-3.8-flash-high",
-    "gpt-4": "gemini-3.8-flash-high",
+    "gpt-4-turbo": "gemini-4-hydrogen-high",
+    "gpt-4": "gemini-4-hydrogen-high",
     "gpt-3.5-turbo": "gemini-3.1-flash-lite",
-    "o1": "gemini-3.8-flash-high",
-    "o1-mini": "gemini-3.8-flash-high",
-    "o1-preview": "gemini-3.8-flash-high",
-    "o3": "gemini-3.8-flash-high",
-    "o3-high": "gemini-3.8-flash-high",
-    "o3-medium": "gemini-3.8-flash-medium",
-    "o3-low": "gemini-3.8-flash-low",
-    "o3-mini": "gemini-3.8-flash-high",
-    "o3-mini-high": "gemini-3.8-flash-high",
-    "o3-mini-medium": "gemini-3.8-flash-medium",
-    "o3-mini-low": "gemini-3.8-flash-low",
-    "o4": "gemini-3.8-flash-high",
+    "o1": "gemini-4-hydrogen-high",
+    "o1-mini": "gemini-4-hydrogen-high",
+    "o1-preview": "gemini-4-hydrogen-high",
+    "o3": "gemini-4-hydrogen-high",
+    "o3-high": "gemini-4-hydrogen-high",
+    "o3-medium": "gemini-4-hydrogen-medium",
+    "o3-low": "gemini-4-hydrogen-low",
+    "o3-mini": "gemini-4-hydrogen-high",
+    "o3-mini-high": "gemini-4-hydrogen-high",
+    "o3-mini-medium": "gemini-4-hydrogen-medium",
+    "o3-mini-low": "gemini-4-hydrogen-low",
+    "o4": "gemini-4-hydrogen-high",
     "o4-mini": "gemini-3.1-flash-lite",
     "gpt-oss-120b": "gpt-oss-120b-medium",
     "gpt-oss-120b-medium": "gpt-oss-120b-medium",
 
     # --------------------------------------------------------------------------
-    # 6. DEEPSEEK COMPATIBILITY (Aliases mapped to Gemini 3.8 Flash High)
+    # 6. DEEPSEEK COMPATIBILITY (Aliases mapped to Gemini 4 Hydrogen High)
     # --------------------------------------------------------------------------
-    "deepseek-r1": "gemini-3.8-flash-high",
-    "deepseek-v3": "gemini-3.8-flash-high",
+    "deepseek-r1": "gemini-4-hydrogen-high",
+    "deepseek-v3": "gemini-4-hydrogen-high",
 
     # --------------------------------------------------------------------------
     # 7. DEEPAGENT SWARM PRESET (Autonomous agent preset with 64k thinking)
@@ -1322,7 +1322,7 @@ PROXY_CATALOG_MODELS: dict[str, dict[str, Any]] = {
     "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Neon extra-high reasoning with 256k generation tokens", "category": "Google Gemini"},
     "gemini-pro-orchestrator-neon": {"displayName": "Orchestrator (Neon)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Antigravity Plan-and-Execute Neon Orchestrator", "category": "Google Gemini"},
     "gemini-4-hydrogen": {"displayName": "Gemini 4 Hydrogen", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Google Next-Gen Gemini 4 Hydrogen flagship with 256k generation tokens", "category": "Google Gemini"},
-    "gemini-4-hydrogen-high": {"displayName": "Gemini 4 Hydrogen (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen deep reasoning with 256k generation tokens", "category": "Google Gemini"},
+    "gemini-4-hydrogen-high": {"displayName": "Gemini 4 Hydrogen (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen deep reasoning with 256k generation tokens (Default)", "category": "Google Gemini"},
     "gemini-4-hydrogen-medium": {"displayName": "Gemini 4 Hydrogen (Medium)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen balanced reasoning with 256k generation tokens", "category": "Google Gemini"},
     "gemini-4-hydrogen-low": {"displayName": "Gemini 4 Hydrogen (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen fast reasoning with 256k generation tokens", "category": "Google Gemini"},
     "gemini-4-hydrogen-xhigh": {"displayName": "Gemini 4 Hydrogen (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen extra-high reasoning with 256k generation tokens", "category": "Google Gemini"},
@@ -1340,7 +1340,7 @@ PROXY_CATALOG_MODELS: dict[str, dict[str, Any]] = {
     "gemini-4-argon-high": {"displayName": "Gemini 4 Argon (High)", "maxTokens": 1048576, "description": "Gemini 4 Argon with deep reasoning (Argon-supported tier)", "category": "Google Gemini"},
     "gemini-4-argon-medium": {"displayName": "Gemini 4 Argon (Medium)", "maxTokens": 1048576, "description": "Gemini 4 Argon with balanced reasoning (Argon-supported tier)", "category": "Google Gemini"},
     "gemini-4-argon-low": {"displayName": "Gemini 4 Argon (Low)", "maxTokens": 1048576, "description": "Gemini 4 Argon with fast reasoning (Argon-supported tier)", "category": "Google Gemini"},
-    "gemini-3.8-flash-high": {"displayName": "Gemini 3.8 Flash (High Reasoning)", "maxTokens": 1048576, "description": "Google Flagship model with deep thinking & reasoning (Default)", "category": "Google Gemini"},
+    "gemini-3.8-flash-high": {"displayName": "Gemini 3.8 Flash (High Reasoning)", "maxTokens": 1048576, "description": "Google Gemini 3.8 Flash with deep thinking & reasoning (Leaving Soon)", "category": "Google Gemini"},
     "gemini-3.8-flash-medium": {"displayName": "Gemini 3.8 Flash (Medium Reasoning)", "maxTokens": 1048576, "description": "Balances speed and reasoning depth", "category": "Google Gemini"},
     "gemini-3.8-flash-low": {"displayName": "Gemini 3.8 Flash (Low Reasoning)", "maxTokens": 1048576, "description": "Fast responses with light reasoning", "category": "Google Gemini"},
     "gemini-3.8-flash-tiered": {"displayName": "Gemini 3.8 Flash (Tiered)", "maxTokens": 1048576, "description": "Dynamic tiered reasoning allocation", "category": "Google Gemini"},
@@ -1591,8 +1591,10 @@ def normalize_model_name(model_name: Any) -> str:
                 return "gemini-pro-agent"
             if "deepagent" in cleaned:
                 return "gemini-3.8-flash-deepagent"
-            if "3.8" in cleaned or ("flash" in cleaned and "lite" not in cleaned):
+            if "3.8" in cleaned:
                 return "gemini-3.8-flash-high"
+            if "flash" in cleaned and "lite" not in cleaned:
+                return DEFAULT_MODEL
             return "gemini-4-argon-high"
         if "carbon" in cleaned:
             if "spark" in cleaned or "task" in cleaned or "agent" in cleaned:
@@ -1622,20 +1624,20 @@ def normalize_model_name(model_name: Any) -> str:
             return "gemini-3.8-flash-high"
         if "3.7" in cleaned or "3-7" in cleaned:
             if "low" in cleaned:
-                return "gemini-3.8-flash-low"
+                return "gemini-4-hydrogen-low"
             if "med" in cleaned:
-                return "gemini-3.8-flash-medium"
+                return "gemini-4-hydrogen-medium"
             if "tiered" in cleaned:
-                return "gemini-3.8-flash-tiered"
-            return "gemini-3.8-flash-high"
+                return "gemini-4-hydrogen-tiered-high"
+            return "gemini-4-hydrogen-high"
         if "3.6" in cleaned or "3-6" in cleaned:
             if "low" in cleaned:
-                return "gemini-3.8-flash-low"
+                return "gemini-4-hydrogen-low"
             if "med" in cleaned:
-                return "gemini-3.8-flash-medium"
+                return "gemini-4-hydrogen-medium"
             if "tiered" in cleaned:
-                return "gemini-3.8-flash-tiered"
-            return "gemini-3.8-flash-high"
+                return "gemini-4-hydrogen-tiered-high"
+            return "gemini-4-hydrogen-high"
         if "3.5" in cleaned or "3-5" in cleaned:
             if "lite" in cleaned:
                 if "high" in cleaned:
@@ -1645,7 +1647,7 @@ def normalize_model_name(model_name: Any) -> str:
                 if "low" in cleaned:
                     return "gemini-3.5-flash-lite-low"
                 return "gemini-3.5-flash-lite"
-            return "gemini-3.8-flash-low"
+            return "gemini-4-hydrogen-low"
         if "3.1-pro" in cleaned or "3_1-pro" in cleaned or "3-1-pro" in cleaned:
             # Standard API CloudCode has no 3.1 Pro: map to CloudCode native Pro architecture
             return "gemini-2.5-pro"
@@ -1673,7 +1675,7 @@ def normalize_model_name(model_name: Any) -> str:
     if "haiku" in cleaned or "flash-lite" in cleaned or "lite" in cleaned or "-mini" in cleaned or "mini-" in cleaned or cleaned == "mini" or "small" in cleaned or "micro" in cleaned:
         return "gemini-3.1-flash-lite"
     if "flash" in cleaned:
-        return "gemini-3.8-flash-high"
+        return DEFAULT_MODEL
     if "claude" in cleaned:
         return "claude-sonnet-4-6"
 
@@ -1936,17 +1938,17 @@ def is_web_only_argon_model(model_name: str | None) -> bool:
 
 def get_argon_fallback_model(model_name: str | None) -> str:
     """
-    Returns the corresponding Google Flagship Gemini 3.8 fallback model for an Argon variant.
-    Preserves reasoning level (High -> Flash High, Medium -> Flash Medium, Low -> Flash Low).
+    Returns the corresponding universal Gemini 4 Hydrogen fallback model for an Argon variant.
+    Preserves reasoning level (High -> High, Medium -> Medium, Low -> Low).
     """
     if not model_name:
-        return "gemini-3.8-flash-high"
+        return "gemini-4-hydrogen-high"
     norm = normalize_model_name(model_name)
     if "low" in norm:
-        return "gemini-3.8-flash-low"
+        return "gemini-4-hydrogen-low"
     if "med" in norm:
-        return "gemini-3.8-flash-medium"
-    return "gemini-3.8-flash-high"
+        return "gemini-4-hydrogen-medium"
+    return "gemini-4-hydrogen-high"
 
 
 def is_deepagent_model(model_name: str | None) -> bool:

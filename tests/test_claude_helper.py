@@ -135,6 +135,7 @@ class TestClaudeHelper(unittest.TestCase):
         self.assertIn("gemini-3.1-flash-image", models)
         self.assertIn("tab_flash_lite_preview", models)
         self.assertIn("gemini-3.8-flash-tiered", models)
+        self.assertIn("anthropic.gemini-4-hydrogen-high", models)
         self.assertIn("anthropic.gemini-3.8-flash-high", models)
         self.assertIn("gemini-4-argon-web-high", models)
         self.assertIn("gemini-4-argon-web-spark", models)

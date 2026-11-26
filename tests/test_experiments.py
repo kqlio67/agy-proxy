@@ -356,8 +356,8 @@ def test_enhance_list_experiments_input_immutability():
 def test_v2_26_0_updates():
     """Verify v2.29.0, v2.31.0, v2.33.0 & v2.34.0 User-Agent, experiment IDs, and experimental flags."""
     from agy_proxy.auth.constants import USER_AGENT
-    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1"))
-    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470"))
+    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1", "2.35.2"))
+    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470", "1029311855"))
 
     payload = get_default_experiments_payload()
     exp_ids = payload["experimentIds"]
@@ -966,8 +966,8 @@ def test_v2_33_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1"))
-    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470"))
+    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1", "2.35.2"))
+    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470", "1029311855"))
 
     # 2. Curated safe flags
     v2_33_flags = [
@@ -1073,8 +1073,8 @@ def test_v2_34_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1"))
-    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470"))
+    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1", "2.35.2"))
+    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470", "1029311855"))
 
     # 2. Curated flags
     assert "enable-orchestrator-model-selection" in CURATED_SAFE_FLAGS
@@ -1135,10 +1135,10 @@ def test_v2_35_1_flags_and_capabilities():
         enhance_list_experiments,
     )
 
-    assert "2.35.1" in USER_AGENT
-    assert "1029194470" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.35.1"
-    assert _BUILD_TAG.startswith("2.35.1-")
+    assert any(v in USER_AGENT for v in ("2.35.1", "2.35.2"))
+    assert any(cl in USER_AGENT for cl in ("1029194470", "1029311855"))
+    assert DEFAULT_IDE_VERSION in ("2.35.1", "2.35.2")
+    assert _BUILD_TAG.startswith(("2.35.1-", "2.35.2-"))
 
     assert 107102962 in CURATED_EXPERIMENT_IDS
     assert "use-aicode-preprod-endpoint" in BLOCKLIST_FLAGS
@@ -1175,6 +1175,50 @@ def test_v2_35_1_flags_and_capabilities():
         "claude-opus-5-5",
         "claude-sonnet-5-5",
     }
+
+
+def test_v2_35_2_flags_and_capabilities():
+    """Verify Antigravity v2.35.2 User-Agent, build tag, science shelf, and safe/blocked flags."""
+    import json
+    from agy_proxy.auth.constants import USER_AGENT
+    from agy_proxy.web_launcher import DEFAULT_IDE_VERSION, _BUILD_TAG
+    from agy_proxy.experiments import (
+        BLOCKLIST_FLAGS,
+        CURATED_SAFE_FLAGS,
+        enhance_list_experiments,
+    )
+
+    assert "2.35.2" in USER_AGENT
+    assert "1029311855" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.35.2"
+    assert _BUILD_TAG == "2.35.2-4585983447007232"
+
+    assert "enable-mdm-auth-controls-and-allowed-domains" in BLOCKLIST_FLAGS
+    assert "enable-remote-human-identity-survey" in BLOCKLIST_FLAGS
+
+    for flag in (
+        "enable-youtube-tools",
+        "enable-remote-plugin-sync",
+        "enable-faithful-content-replay",
+    ):
+        assert flag in CURATED_SAFE_FLAGS
+        assert CURATED_SAFE_FLAGS[flag]["value"] is True
+
+    enhanced_exp = enhance_list_experiments(
+        {
+            "experimentIds": [],
+            "flags": [{"name": "enable-mdm-auth-controls-and-allowed-domains", "boolValue": True}],
+        },
+        config_override={"enabled": True, "mode": "curated", "custom_overrides": {}},
+    )
+    fmap = {f["name"]: f for f in enhanced_exp["flags"]}
+    assert fmap["enable-youtube-tools"]["boolValue"] is True
+    assert fmap["enable-remote-plugin-sync"]["boolValue"] is True
+    assert fmap["enable-mdm-auth-controls-and-allowed-domains"]["boolValue"] is False
+    shelves = json.loads(fmap["agy-plugin-shelves"]["stringValue"])["shelves"]
+    science_shelf = next(s for s in shelves if s["id"] == "science")
+    assert "antigravity-plugins-official/plugin/mass-spectrometry" in science_shelf["customizationIds"]
+
 
 
 

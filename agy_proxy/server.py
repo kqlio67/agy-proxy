@@ -415,6 +415,9 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                 },
                 "agentExperiences": {
                     "experienceNames": [
+                        "gemini-4-hydrogen-high",
+                        "gemini-4-hydrogen-medium",
+                        "gemini-4-hydrogen-low",
                         "gemini-4-argon-high",
                         "gemini-4-argon-medium",
                         "gemini-4-argon-low",
@@ -424,7 +427,7 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                         "claude-opus-5-5-high",
                         "claude-sonnet-5-5-high",
                     ],
-                    "defaultExperience": "gemini-4-argon-medium",
+                    "defaultExperience": "gemini-4-hydrogen-high",
                 },
                 "tieredFlashLiteExperiences": {
                     "experienceNames": ["gemini-3.5-flash-lite"],
@@ -3327,14 +3330,14 @@ def create_app(
 
     class CodexSetupRequest(BaseModel):
         port: int | None = None
-        model: str | None = "gemini-3.8-flash-high"
+        model: str | None = "gemini-4-hydrogen-high"
 
     @app.post("/api/codex/setup")
     async def setup_codex_endpoint(request: Request, req: CodexSetupRequest | None = None):
         """Automatically configures OpenAI Codex CLI with full models catalog and safe backup."""
         from agy_proxy.codex_helper import setup_codex
         target_port = (req.port if req and req.port else None) or request.url.port or 8000
-        target_model = (req.model if req and req.model else "gemini-3.8-flash-high")
+        target_model = (req.model if req and req.model else "gemini-4-hydrogen-high")
         return setup_codex(port=target_port, model=target_model)
 
     @app.post("/api/codex/restore")
@@ -5883,7 +5886,7 @@ def create_app(
                     if getattr(acc, "supports_claude_5_5", False):
                         mapped_haiku = "claude-sonnet-5-5-low"
                     elif "claude-sonnet-4-6" in unsupported_set:
-                        mapped_haiku = "gemini-3.8-flash-low"
+                        mapped_haiku = "gemini-4-hydrogen-low"
                     else:
                         mapped_haiku = "claude-sonnet-4-6"
                     logger.info("[%s] Auto-mapping retired alias %s -> %s for CloudCode backend", acc_label, target_m, mapped_haiku)
@@ -5903,7 +5906,7 @@ def create_app(
                         target_m = "claude-sonnet-4-6"
                         logger.info("[%s] Routing Claude Sonnet DeepAgent (%s) -> %s (64k reasoning)", acc_label, req_model, target_m)
                     else:
-                        target_m = "gemini-3.8-flash-high"
+                        target_m = "gemini-4-hydrogen-high"
                         logger.info("[%s] Routing Gemini DeepAgent (%s) -> %s (64k reasoning)", acc_label, req_model, target_m)
                     if isinstance(candidate_body, dict):
                         candidate_body["model"] = target_m
@@ -5915,17 +5918,17 @@ def create_app(
                             th_cfg["thinkingBudget"] = 64000
                             th_cfg["thinkingLevel"] = "HIGH"
 
-                # 2. Map Gemini 3.6 / 3.7 to real Google CloudCode 3.8 endpoints
+                # 2. Map legacy Gemini 3.6 / 3.7 to Gemini 4 Hydrogen endpoints
                 target_m_lower = target_m.lower()
                 if "gemini-3.6" in target_m_lower or "gemini-3.7" in target_m_lower:
                     if "low" in target_m_lower:
-                        map_m = "gemini-3.8-flash-low"
+                        map_m = "gemini-4-hydrogen-low"
                     elif "med" in target_m_lower:
-                        map_m = "gemini-3.8-flash-medium"
+                        map_m = "gemini-4-hydrogen-medium"
                     elif "tiered" in target_m_lower:
-                        map_m = "gemini-3.8-flash-tiered"
+                        map_m = "gemini-4-hydrogen-tiered-high"
                     else:
-                        map_m = "gemini-3.8-flash-high"
+                        map_m = "gemini-4-hydrogen-high"
                     logger.info("[%s] Auto-mapping %s -> %s for CloudCode backend", acc_label, target_m, map_m)
                     target_m = map_m
                     if isinstance(candidate_body, dict):
@@ -6282,7 +6285,7 @@ def create_app(
                     if getattr(external_provider_manager.routing_settings, "enable_model_fallback", False):
                         fallback_model = external_provider_manager.routing_settings.model_fallbacks.get(
                             req_model,
-                            external_provider_manager.routing_settings.model_fallback_target or "gemini-3.8-flash-high"
+                            external_provider_manager.routing_settings.model_fallback_target or "gemini-4-hydrogen-high"
                         )
                         logger.warning(
                             "[%s] ⚠️ All accounts reported 503 capacity exhausted for %s. 🔄 Auto-falling back to %s to prevent failure!",

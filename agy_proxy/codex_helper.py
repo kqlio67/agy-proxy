@@ -32,8 +32,8 @@ def get_catalog_dict() -> dict[str, Any]:
     return {
         "models": [
             {
-                "slug": "gemini-3.8-flash-high",
-                "display_name": "Gemini 3.8 Flash (High Reasoning)",
+                "slug": "gemini-4-hydrogen-high",
+                "display_name": "Gemini 4 Hydrogen (High Reasoning)",
                 "description": "Google Flagship model with deep thinking & reasoning capabilities (Default)",
                 "visibility": "list",
                 "shell_type": "unified_exec",
@@ -90,7 +90,7 @@ def update_toml_content(
 def setup_codex(
     codex_dir: str | None = None,
     port: int = 8000,
-    model: str = "gemini-3.8-flash-high",
+    model: str = "gemini-4-hydrogen-high",
 ) -> dict[str, Any]:
     """
     Configures Codex CLI to use Antigravity Proxy with the full 25+ model catalog.

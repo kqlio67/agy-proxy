@@ -398,6 +398,12 @@ CLAUDE_RECOMMENDED_MODELS: dict[str, dict[str, str]] = {
     },
 
     # ── Anthropic Compatibility Aliases (Claude Code Model Picker) ──
+    "anthropic.gemini-4-hydrogen-high": {
+        "displayName": "Gemini 4 Hydrogen (High Reasoning)",
+        "description": "Google Gemini 4 Hydrogen Flagship Model (1M Context, All Tiers)",
+        "effortLevel": "high",
+        "behavesAs": "claude-sonnet-4-6",
+    },
     "anthropic.gemini-4-neon-high": {
         "displayName": "Gemini 4 Neon (High Reasoning)",
         "description": "Google Antigravity Flagship Model (1M Context)",
@@ -956,14 +962,14 @@ def build_dynamic_claude_models_bundle(
             model_contexts[m_id] = ctx
 
     # Pick best fast & universally available default model from live available list
-    default_model = available_models[0] if available_models else "gemini-3.8-flash-high"
+    default_model = available_models[0] if available_models else "gemini-4-hydrogen-high"
     for candidate in (
-        "gemini-3.8-flash-high",
+        "gemini-4-hydrogen-high",
         "claude-sonnet-4-6",
         "claude-sonnet-5-5-high",
-        "gemini-4-hydrogen-high",
         "gemini-4-argon-high",
         "gemini-4-neon-high",
+        "gemini-3.8-flash-high",
         "claude-opus-5-5-high",
     ):
         if candidate in available_models:
@@ -1014,11 +1020,11 @@ def get_claude_model_picker(
     seen: set[str] = set()
 
     priority_models = [
+        "gemini-4-hydrogen-high",
         "gemini-4-neon-high",
         "gemini-4-argon-high",
         "claude-opus-5-5-high",
         "claude-sonnet-5-5-high",
-        "gemini-4-hydrogen-high",
         "gemini-3.8-flash-high",
         "claude-opus-5-5-medium",
         "claude-sonnet-5-5-medium",
@@ -1118,7 +1124,7 @@ def get_claude_dir(custom_dir: str | Path | None = None) -> Path:
 def setup_claude(
     claude_dir: str | Path | None = None,
     port: int = 8000,
-    model: str = "anthropic.gemini-3.8-flash-high",
+    model: str = "anthropic.gemini-4-hydrogen-high",
     host: str = "127.0.0.1",
     proxy_url: str | None = None,
     direct: bool = False,
@@ -1189,7 +1195,7 @@ def setup_claude(
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_MCP_SKIP_UNCHANGED_RELIST": "1",
         })
-        if model != "anthropic.gemini-3.8-flash-high":
+        if model != "anthropic.gemini-4-hydrogen-high":
             data["model"] = model
     else:
         # Proxy routing mode

@@ -758,7 +758,7 @@ class TestModularConvertersPackage(unittest.TestCase):
         from agy_proxy.converters.common import DEFAULT_MODEL, normalize_model_name
 
         self.assertEqual(normalize_model_name("claude-3-5-sonnet"), "claude-sonnet-4-6")
-        self.assertEqual(facade.normalize_model_name("gpt-4o"), "gemini-3.8-flash-high")
+        self.assertEqual(facade.normalize_model_name("gpt-4o"), "gemini-4-hydrogen-high")
         self.assertEqual(pkg.normalize_model_name("gpt-4o-mini"), "gemini-3.1-flash-lite")
         self.assertEqual(facade.DEFAULT_MODEL, DEFAULT_MODEL)
         self.assertEqual(pkg.DEFAULT_MODEL, DEFAULT_MODEL)

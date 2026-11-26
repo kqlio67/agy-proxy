@@ -56,16 +56,16 @@ class TestModelNormalization(unittest.TestCase):
         self.assertEqual(normalize_model_name("gemini-infinityjet"), "gemini-infinityjet")
         self.assertEqual(normalize_model_name("claude-sonnet-4.6"), "claude-sonnet-4-6")
         self.assertEqual(normalize_model_name("claude-opus-4.6"), "claude-opus-4-6-thinking")
-        self.assertEqual(normalize_model_name("gpt-4o"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("gpt-4o"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("gpt-4o-mini"), "gemini-3.1-flash-lite")
-        self.assertEqual(normalize_model_name("o3"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("o3"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("o4-mini"), "gemini-3.1-flash-lite")
-        self.assertEqual(normalize_model_name("gpt-4.5"), "gemini-3.8-flash-high")
-        self.assertEqual(normalize_model_name("gpt-4.1"), "gemini-3.8-flash-high")
-        self.assertEqual(normalize_model_name("gpt-5"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("gpt-4.5"), "gemini-4-hydrogen-high")
+        self.assertEqual(normalize_model_name("gpt-4.1"), "gemini-4-hydrogen-high")
+        self.assertEqual(normalize_model_name("gpt-5"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("gpt-5-mini"), "gemini-3.1-flash-lite")
-        self.assertEqual(normalize_model_name("codex-1"), "gemini-3.8-flash-high")
-        self.assertEqual(normalize_model_name("deepseek-r1"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("codex-1"), "gemini-4-hydrogen-high")
+        self.assertEqual(normalize_model_name("deepseek-r1"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("gemini-3.5-flash-lite"), "gemini-3.5-flash-lite")
         self.assertEqual(normalize_model_name("gemini-3.5-lite"), "gemini-3.5-flash-lite")
         # Gemini Web Models (Clean canonical suffix format)
@@ -96,14 +96,14 @@ class TestModelNormalization(unittest.TestCase):
 
     def test_prefix_stripping(self):
         self.assertEqual(normalize_model_name("anthropic/claude-sonnet-4-6"), "claude-sonnet-4-6")
-        self.assertEqual(normalize_model_name("openai/gpt-4o"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("openai/gpt-4o"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("google/gemini-3.8-flash-high"), "gemini-3.8-flash-high")
-        self.assertEqual(normalize_model_name("google/gemini-3.7-flash-high"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("google/gemini-3.7-flash-high"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("models/gemini-2.5-pro"), "gemini-2.5-pro")
 
     def test_context_annotations_stripping(self):
         self.assertEqual(normalize_model_name("gemini-3.8-flash-high[1m]"), "gemini-3.8-flash-high")
-        self.assertEqual(normalize_model_name("gemini-3.7-flash-high[1m]"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("gemini-3.7-flash-high[1m]"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("claude-sonnet-4-6 (1m context)"), "claude-sonnet-4-6")
         self.assertEqual(normalize_model_name("gemini-3.8-flash-tiered [thinking]"), "gemini-3.8-flash-tiered")
 
@@ -180,9 +180,9 @@ class TestModelNormalization(unittest.TestCase):
         self.assertEqual(get_claude_fallback_model("claude-5-5-opus"), "claude-opus-4-6-thinking")
 
         # GPT 5.5 / 5-5 normalization must not resolve to Claude
-        self.assertEqual(normalize_model_name("gpt-5-5"), "gemini-3.8-flash-high")
-        self.assertEqual(normalize_model_name("gpt-5.5"), "gemini-3.8-flash-high")
-        self.assertEqual(normalize_model_name("gpt-5.5-preview"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("gpt-5-5"), "gemini-4-hydrogen-high")
+        self.assertEqual(normalize_model_name("gpt-5.5"), "gemini-4-hydrogen-high")
+        self.assertEqual(normalize_model_name("gpt-5.5-preview"), "gemini-4-hydrogen-high")
 
         # Claude 4.6 detection and aliases
         self.assertTrue(is_claude_4_6_model("claude-sonnet-4-6"))
@@ -218,13 +218,13 @@ class TestModelNormalization(unittest.TestCase):
         self.assertFalse(is_argon_model(""))
 
         # Fallback mappings preserving reasoning level
-        self.assertEqual(get_argon_fallback_model("gemini-4-argon-high"), "gemini-3.8-flash-high")
-        self.assertEqual(get_argon_fallback_model("anthropic.gemini-4-argon-high"), "gemini-3.8-flash-high")
-        self.assertEqual(get_argon_fallback_model("gemini-4-argon-medium"), "gemini-3.8-flash-medium")
-        self.assertEqual(get_argon_fallback_model("gemini-4-argon-low"), "gemini-3.8-flash-low")
-        self.assertEqual(get_argon_fallback_model("gemini-4-argon"), "gemini-3.8-flash-high")
-        self.assertEqual(get_argon_fallback_model("argon"), "gemini-3.8-flash-high")
-        self.assertEqual(get_argon_fallback_model("gemini-4"), "gemini-3.8-flash-high")
+        self.assertEqual(get_argon_fallback_model("gemini-4-argon-high"), "gemini-4-hydrogen-high")
+        self.assertEqual(get_argon_fallback_model("anthropic.gemini-4-argon-high"), "gemini-4-hydrogen-high")
+        self.assertEqual(get_argon_fallback_model("gemini-4-argon-medium"), "gemini-4-hydrogen-medium")
+        self.assertEqual(get_argon_fallback_model("gemini-4-argon-low"), "gemini-4-hydrogen-low")
+        self.assertEqual(get_argon_fallback_model("gemini-4-argon"), "gemini-4-hydrogen-high")
+        self.assertEqual(get_argon_fallback_model("argon"), "gemini-4-hydrogen-high")
+        self.assertEqual(get_argon_fallback_model("gemini-4"), "gemini-4-hydrogen-high")
         self.assertFalse(is_claude_4_6_model(None))
 
         # Claude 5.5 upgrade mapping
@@ -293,13 +293,13 @@ class TestModelNormalization(unittest.TestCase):
         self.assertEqual(normalize_model_name("gemini-deepagent"), "gemini-3.8-flash-deepagent")
         self.assertEqual(normalize_model_name("gemini-3.8-flash-deepagent"), "gemini-3.8-flash-deepagent")
 
-        # Payload generation: max reasoning budget (64k), HIGH level, mapped to gemini-3.8-flash-high
+        # Payload generation: max reasoning budget (64k), HIGH level, mapped to gemini-4-hydrogen-high
         req = AnthropicRequest(
             model="gemini-3.8-flash-deepagent",
             messages=[{"role": "user", "content": "Run deepagent task"}],
         )
         payload = anthropic_to_cloudcode_payload(req, project_id="test-proj")
-        self.assertEqual(payload["model"], "gemini-3.8-flash-high")
+        self.assertEqual(payload["model"], "gemini-4-hydrogen-high")
         tc = payload["request"]["generationConfig"]["thinkingConfig"]
         self.assertEqual(tc["thinkingBudget"], 64000)
         self.assertEqual(tc["thinkingLevel"], "HIGH")

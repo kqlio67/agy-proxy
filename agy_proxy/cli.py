@@ -638,7 +638,7 @@ async def handle_update_command(check_only: bool = False):
         console.print(f"[bold red]❌ Automatic update failed:[/bold red] {res.get('output') or res.get('error')}")
         console.print("\n[bold yellow]Manual update command:[/bold yellow] `git pull origin main`")
 
-def handle_setup_codex(port: int = 8000, model: str = "gemini-3.8-flash-high"):
+def handle_setup_codex(port: int = 8000, model: str = "gemini-4-hydrogen-high"):
     """Configures Codex CLI to use Antigravity Proxy with the full 25+ model catalog."""
     from agy_proxy.codex_helper import setup_codex
     res = setup_codex(port=port, model=model)
@@ -672,7 +672,7 @@ def handle_restore_codex():
 
 def handle_setup_claude(
     port: int = 8000,
-    model: str = "anthropic.gemini-3.8-flash-high",
+    model: str = "anthropic.gemini-4-hydrogen-high",
     url: str | None = None,
     direct: bool = False,
     code_mode: bool = False,
@@ -797,7 +797,7 @@ def handle_patch_claude_command(args: argparse.Namespace) -> None:
 
 def handle_run_claude(
     port: int = 8000,
-    model: str = "anthropic.gemini-3.8-flash-high",
+    model: str = "anthropic.gemini-4-hydrogen-high",
     url: str | None = None,
     danger: bool = False,
     extra_danger: bool = False,
@@ -855,7 +855,7 @@ def handle_run_claude(
     proxy_url = (url or os.environ.get("ANTHROPIC_BASE_URL") or f"http://127.0.0.1:{port}").rstrip("/")
 
     # Normalize model selection (dynamic models from proxy will override default below)
-    is_default_model_arg = model in ("anthropic.gemini-3.8-flash-high", "gemini-3.8-flash-high")
+    is_default_model_arg = model in ("anthropic.gemini-4-hydrogen-high", "gemini-4-hydrogen-high", "anthropic.gemini-3.8-flash-high", "gemini-3.8-flash-high")
     if direct:
         target_model = "claude-sonnet-4-6" if is_default_model_arg else model
     else:
@@ -1058,7 +1058,7 @@ def handle_run_claude(
         env["ANTHROPIC_BASE_URL"] = proxy_url
         env["_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL"] = "1"
         env["ANTHROPIC_MODEL"] = target_model
-        env["ANTHROPIC_SMALL_FAST_MODEL"] = "gemini-3.8-flash-low" if "gemini-3.8-flash-low" in available_models else target_model
+        env["ANTHROPIC_SMALL_FAST_MODEL"] = "gemini-4-hydrogen-low" if "gemini-4-hydrogen-low" in available_models else target_model
         env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = "claude-opus-5-5-medium"
         env["ANTHROPIC_DEFAULT_FABLE_MODEL"] = "claude-fable-5-2"
         env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] = "1"
@@ -1128,7 +1128,7 @@ def handle_run_claude(
                 pass
 
 
-def handle_run_codex(port: int = 8000, model: str = "gemini-3.8-flash-high", extra_args: list = None):
+def handle_run_codex(port: int = 8000, model: str = "gemini-4-hydrogen-high", extra_args: list = None):
     """Launches Codex CLI in ephemeral test mode with proxy and catalog without modifying ~/.codex/config.toml."""
     import shutil
     import subprocess
@@ -2096,7 +2096,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     setup_claude_p.add_argument("--port", "-p", type=int, default=8000, help="Proxy server port (default: 8000)")
     setup_claude_p.add_argument("--url", type=str, default=None, help="Custom proxy base URL (e.g. http://127.0.0.1:8000)")
-    setup_claude_p.add_argument("--model", "-m", type=str, default="anthropic.gemini-3.8-flash-high", help="Default model (default: anthropic.gemini-3.8-flash-high)")
+    setup_claude_p.add_argument("--model", "-m", type=str, default="anthropic.gemini-4-hydrogen-high", help="Default model (default: anthropic.gemini-4-hydrogen-high)")
     setup_claude_p.add_argument("--direct", action="store_true", help="Configure Claude Code for direct official Anthropic API with telemetry disabled & debloated settings")
     setup_claude_p.add_argument("--code-mode", action="store_true", help="Enable experimental Code Mode (CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1) in ~/.claude/settings.json")
 
@@ -2128,7 +2128,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     claude_run_p.add_argument("--port", type=int, default=8000, help="Proxy server port (default: 8000)")
     claude_run_p.add_argument("--url", type=str, default=None, help="Custom proxy base URL (e.g. http://127.0.0.1:8000)")
-    claude_run_p.add_argument("--model", "-m", type=str, default="anthropic.gemini-3.8-flash-high", help="Model to use (default: anthropic.gemini-3.8-flash-high)")
+    claude_run_p.add_argument("--model", "-m", type=str, default="anthropic.gemini-4-hydrogen-high", help="Model to use (default: anthropic.gemini-4-hydrogen-high)")
     claude_run_p.add_argument(
         "--direct",
         "--official",
@@ -2172,7 +2172,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Configure OpenAI Codex CLI to use Antigravity Proxy with full model catalog",
     )
     setup_codex_p.add_argument("--port", "-p", type=int, default=8000, help="Proxy server port (default: 8000)")
-    setup_codex_p.add_argument("--model", "-m", type=str, default="gemini-3.8-flash-high", help="Default model (default: gemini-3.8-flash-high)")
+    setup_codex_p.add_argument("--model", "-m", type=str, default="gemini-4-hydrogen-high", help="Default model (default: gemini-4-hydrogen-high)")
 
     # restore-codex subcommand (agy-proxy restore-codex)
     subparsers.add_parser(
@@ -2188,7 +2188,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Launch OpenAI Codex CLI with proxy in ephemeral mode without modifying ~/.codex/config.toml",
     )
     codex_run_p.add_argument("--port", "-p", type=int, default=8000, help="Proxy server port (default: 8000)")
-    codex_run_p.add_argument("--model", "-m", type=str, default="gemini-3.8-flash-high", help="Model to use (default: gemini-3.8-flash-high)")
+    codex_run_p.add_argument("--model", "-m", type=str, default="gemini-4-hydrogen-high", help="Model to use (default: gemini-4-hydrogen-high)")
 
     # agy CLI runner (agy-proxy agy / agy-proxy cli)
     agy_run_p = subparsers.add_parser(
@@ -2269,7 +2269,7 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--debug", "--verbose", "-v", dest="verbose", action="store_true", help="Show raw language_server debug output in console (default: hidden, logged to file)")
     web_parser.add_argument("--direct", "--no-proxy", "-D", action="store_true", help="Bypass agy-proxy and connect directly to official Google backend")
     web_parser.add_argument("--restart", "-r", action="store_true", help="Force restart Antigravity Web even if already running")
-    web_parser.add_argument("--ide-version", type=str, default="2.35.1", help="Reported IDE version (default: 2.35.1)")
+    web_parser.add_argument("--ide-version", type=str, default="2.35.2", help="Reported IDE version (default: 2.35.2)")
     web_parser.add_argument("--patched", "-P", action="store_true", help="Launch with feature-patched Web UI bundle (unlocks Web Terminal, custom models, and UI enhancements)")
     web_parser.add_argument("--force-patch", "-f", "--force", action="store_true", help="Force re-extraction and re-patching of the Web UI bundle")
     web_parser.add_argument("--bundle-dir", "-d", type=str, default=None, help="Target directory for extracted & patched bundle (default: ~/.config/agy-proxy/web_ui)")
@@ -2675,7 +2675,7 @@ def main():
     elif args.subcommand in ("setup-claude", "claude-setup"):
         handle_setup_claude(
             port=getattr(args, "port", 8000),
-            model=getattr(args, "model", "anthropic.gemini-3.8-flash-high"),
+            model=getattr(args, "model", "anthropic.gemini-4-hydrogen-high"),
             url=getattr(args, "url", None),
             direct=getattr(args, "direct", False),
             code_mode=getattr(args, "code_mode", False),
@@ -2690,7 +2690,7 @@ def main():
     elif args.subcommand in ("claude", "run-claude"):
         handle_run_claude(
             port=getattr(args, "port", 8000),
-            model=getattr(args, "model", "anthropic.gemini-3.8-flash-high"),
+            model=getattr(args, "model", "anthropic.gemini-4-hydrogen-high"),
             url=getattr(args, "url", None),
             danger=getattr(args, "danger", False),
             extra_danger=getattr(args, "extra_danger", False),
@@ -2703,7 +2703,7 @@ def main():
         )
         return
     elif args.subcommand in ("setup-codex", "codex-setup"):
-        handle_setup_codex(port=getattr(args, "port", 8000), model=getattr(args, "model", "gemini-3.8-flash-high"))
+        handle_setup_codex(port=getattr(args, "port", 8000), model=getattr(args, "model", "gemini-4-hydrogen-high"))
         return
     elif args.subcommand in ("restore-codex", "codex-restore"):
         handle_restore_codex()
@@ -2711,7 +2711,7 @@ def main():
     elif args.subcommand in ("codex", "run-codex"):
         handle_run_codex(
             port=getattr(args, "port", 8000),
-            model=getattr(args, "model", "gemini-3.8-flash-high"),
+            model=getattr(args, "model", "gemini-4-hydrogen-high"),
             extra_args=getattr(args, "codex_args", []),
         )
         return
@@ -2805,7 +2805,7 @@ def main():
             ls_path=getattr(args, "ls_path", None),
             editor_path=getattr(args, "editor", None),
             detach=getattr(args, "detach", False),
-            ide_version=getattr(args, "ide_version", "2.35.1"),
+            ide_version=getattr(args, "ide_version", "2.35.2"),
             verbose=getattr(args, "verbose", False),
             direct=getattr(args, "direct", False),
             restart=getattr(args, "restart", False),

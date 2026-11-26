@@ -332,7 +332,7 @@ def openai_to_cloudcode_payload(
         req_type = "checkpoint"
     elif is_checkpoint_or_compact:
         from agy_proxy.compactor import compactor_settings
-        backend_model = compactor_settings.model or "gemini-3.8-flash-low"
+        backend_model = compactor_settings.model or "gemini-4-hydrogen-low"
         generation_config["thinkingConfig"] = {"includeThoughts": False, "thinkingBudget": 1024}
         generation_config["maxOutputTokens"] = min(max_tokens, 6144)
         req_type = "checkpoint"
@@ -388,7 +388,7 @@ def openai_to_cloudcode_payload(
 
     target_backend_model = resolve_cloudcode_argon_model(backend_model)
     if backend_model == "gemini-3.8-flash-deepagent":
-        target_backend_model = "gemini-3.8-flash-high"
+        target_backend_model = "gemini-4-hydrogen-high"
     elif backend_model == "claude-opus-4-6-deepagent":
         target_backend_model = "claude-opus-4-6-thinking"
     elif backend_model == "claude-sonnet-4-6-deepagent":

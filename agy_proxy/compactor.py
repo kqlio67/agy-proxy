@@ -1,6 +1,6 @@
 """
 Context Compactor and Auto-Summarizer for Antigravity Proxy.
-Automatically compresses long conversation histories using gemini-3.8-flash-low
+Automatically compresses long conversation histories using gemini-4-hydrogen-low
 to prevent context overflow, reduce token consumption by 80%+, and optimize response latency.
 """
 
@@ -29,7 +29,7 @@ class CompactorSettings:
         enabled: bool = False,
         threshold_tokens: int = 130000,
         keep_last_n: int = 24,
-        model: str = "gemini-3.8-flash-low",
+        model: str = "gemini-4-hydrogen-low",
         pruning_enabled: bool = False,
         prune_keep_tools: int = 15,
         prune_max_chars: int = 15000,
@@ -120,7 +120,7 @@ class CompactorSettings:
                     self.pruning_enabled = False
                     self.threshold_tokens = 130000
                     self.keep_last_n = 24
-                    self.model = "gemini-3.8-flash-low"
+                    self.model = "gemini-4-hydrogen-low"
                     self.prune_keep_tools = 15
                     self.prune_max_chars = 15000
                     self.checkpointer_threshold = 50000
@@ -131,7 +131,7 @@ class CompactorSettings:
                     self.enabled = bool(data.get("enabled", False))
                     self.threshold_tokens = int(data.get("threshold_tokens", 130000))
                     self.keep_last_n = int(data.get("keep_last_n", 24))
-                    self.model = str(data.get("model", "gemini-3.8-flash-low"))
+                    self.model = str(data.get("model", "gemini-4-hydrogen-low"))
                     self.pruning_enabled = bool(data.get("pruning_enabled", False))
                     self.prune_keep_tools = int(data.get("prune_keep_tools", 15))
                     self.prune_max_chars = int(data.get("prune_max_chars", 15000))
@@ -948,14 +948,14 @@ async def generate_compact_summary(
         transcript_lines.append(f"[{role} #{idx+1}]: {content_str}")
 
     transcript_text = "\n\n".join(transcript_lines)
-    summary_model = model or compactor_settings.model or "gemini-3.8-flash-low"
+    summary_model = model or compactor_settings.model or "gemini-4-hydrogen-low"
     return await _call_summarizer_llm(account_pool, transcript_text, model=summary_model, timeout=timeout, prompt=prompt)
 
 
 async def _call_summarizer_llm(
     account_pool: Any,
     transcript: str,
-    model: str = "gemini-3.8-flash-low",
+    model: str = "gemini-4-hydrogen-low",
     timeout: float = 35.0,
     prompt: str | None = None,
 ) -> str | None:

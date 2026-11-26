@@ -2297,91 +2297,102 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         await real_client.aclose()
 
     async def test_cloudcode_passthrough_claude_429_fallback_to_gemini_sanitizes_thought_signatures(self):
-        """Tests that when Claude 4.6 hits 429 quota, fallback to gemini-3.8-flash-high sanitizes thought signatures on tool calls."""
+        """Tests that when Claude 4.6 hits 429 quota, fallback to gemini-4-hydrogen-high sanitizes thought signatures on tool calls."""
         from agy_proxy.providers import external_provider_manager
         orig_fb = external_provider_manager.routing_settings.enable_model_fallback
+        orig_rules = list(external_provider_manager.routing_settings.fallback_rules)
+        orig_target = external_provider_manager.routing_settings.model_fallback_target
+        orig_map = dict(external_provider_manager.routing_settings.model_fallbacks)
         external_provider_manager.routing_settings.enable_model_fallback = True
-        acc1 = AccountSession(
-            account_id="acc_amy_test",
-            email="amystery894@gmail.com",
-            refresh_token="rf_amy",
-            is_primary=True,
-        )
-        self.pool.accounts["acc_amy_test"] = acc1
+        external_provider_manager.routing_settings.fallback_rules = []
+        external_provider_manager.routing_settings.model_fallback_target = "gemini-4-hydrogen-high"
+        external_provider_manager.routing_settings.model_fallbacks = {}
+        try:
+            acc1 = AccountSession(
+                account_id="acc_amy_test",
+                email="amystery894@gmail.com",
+                refresh_token="rf_amy",
+                is_primary=True,
+            )
+            self.pool.accounts["acc_amy_test"] = acc1
 
-        posted_requests = []
+            posted_requests = []
 
-        class ClaudeToGeminiClient:
-            async def post(self, url, json=None, **kwargs):
-                body = dict(json or {})
-                posted_requests.append(body)
-                req_m = body.get("model", "")
-                if "claude" in req_m:
+            class ClaudeToGeminiClient:
+                async def post(self, url, json=None, **kwargs):
+                    body = dict(json or {})
+                    posted_requests.append(body)
+                    req_m = body.get("model", "")
+                    if "claude" in req_m:
+                        return unittest.mock.Mock(
+                            status_code=429,
+                            text='{"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}}',
+                            content=b'{"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}}',
+                            headers={"content-type": "application/json"},
+                            json=lambda: {"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}},
+                        )
+                    # Fallback to gemini-4-hydrogen-high succeeds
                     return unittest.mock.Mock(
-                        status_code=429,
-                        text='{"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}}',
-                        content=b'{"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}}',
+                        status_code=200,
+                        text='{"response": {"text": "Recovered seamlessly via Gemini 4 Hydrogen"}}',
+                        content=b'{"response": {"text": "Recovered seamlessly via Gemini 4 Hydrogen"}}',
                         headers={"content-type": "application/json"},
-                        json=lambda: {"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}},
+                        json=lambda: {"response": {"text": "Recovered seamlessly via Gemini 4 Hydrogen"}},
                     )
-                # Fallback to gemini-3.8-flash-high succeeds
-                return unittest.mock.Mock(
-                    status_code=200,
-                    text='{"response": {"text": "Recovered seamlessly via Gemini 3.8 Flash"}}',
-                    content=b'{"response": {"text": "Recovered seamlessly via Gemini 3.8 Flash"}}',
-                    headers={"content-type": "application/json"},
-                    json=lambda: {"response": {"text": "Recovered seamlessly via Gemini 3.8 Flash"}},
-                )
 
-        acc1.get_http_client = unittest.mock.AsyncMock(return_value=ClaudeToGeminiClient())
-        acc1.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer tok_amy"})
+            acc1.get_http_client = unittest.mock.AsyncMock(return_value=ClaudeToGeminiClient())
+            acc1.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer tok_amy"})
 
-        # Request Claude 4.6 with a conversation history containing a tool call missing thought signature
-        payload = {
-            "model": "claude-sonnet-4-6",
-            "request": {
+            # Request Claude 4.6 with a conversation history containing a tool call missing thought signature
+            payload = {
                 "model": "claude-sonnet-4-6",
-                "contents": [
-                    {"role": "user", "parts": [{"text": "call tool"}]},
-                    {
-                        "role": "model",
-                        "parts": [
-                            {"text": "Calling MCP tool"},
-                            {"functionCall": {"name": "default_api:call_mcp_tool", "args": {}}},
-                        ],
-                    },
-                    {
-                        "role": "user",
-                        "parts": [
-                            {"functionResponse": {"name": "default_api:call_mcp_tool", "response": {"result": "ok"}}},
-                        ],
-                    },
-                ],
-            },
-        }
+                "request": {
+                    "model": "claude-sonnet-4-6",
+                    "contents": [
+                        {"role": "user", "parts": [{"text": "call tool"}]},
+                        {
+                            "role": "model",
+                            "parts": [
+                                {"text": "Calling MCP tool"},
+                                {"functionCall": {"name": "default_api:call_mcp_tool", "args": {}}},
+                            ],
+                        },
+                        {
+                            "role": "user",
+                            "parts": [
+                                {"functionResponse": {"name": "default_api:call_mcp_tool", "response": {"result": "ok"}}},
+                            ],
+                        },
+                    ],
+                },
+            }
 
-        resp = await self.client.post("/v1internal:streamGenerateContent", json=payload)
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"response": {"text": "Recovered seamlessly via Gemini 3.8 Flash"}})
-        self.assertEqual(len(posted_requests), 2)
+            resp = await self.client.post("/v1internal:streamGenerateContent", json=payload)
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.json(), {"response": {"text": "Recovered seamlessly via Gemini 4 Hydrogen"}})
+            self.assertEqual(len(posted_requests), 2)
 
-        # 1. First request attempted Claude 4.6
-        self.assertEqual(posted_requests[0]["model"], "claude-sonnet-4-6")
-        # In Claude request, thought signatures are stripped
-        claude_fc = posted_requests[0]["request"]["contents"][1]["parts"][1]
-        self.assertNotIn("thoughtSignature", claude_fc)
+            # 1. First request attempted Claude 4.6
+            self.assertEqual(posted_requests[0]["model"], "claude-sonnet-4-6")
+            # In Claude request, thought signatures are stripped
+            claude_fc = posted_requests[0]["request"]["contents"][1]["parts"][1]
+            self.assertNotIn("thoughtSignature", claude_fc)
 
-        # 2. Second request was fallback to gemini-3.8-flash-high
-        self.assertEqual(posted_requests[1]["model"], "gemini-3.8-flash-high")
-        # In Gemini fallback request, thought signature MUST be populated to avoid 400 error!
-        gemini_fc = posted_requests[1]["request"]["contents"][1]["parts"][1]
-        self.assertIn("thoughtSignature", gemini_fc)
-        self.assertTrue(len(gemini_fc["thoughtSignature"]) > 0)
-        # Claude labels must be stripped
-        labels = posted_requests[1]["request"].get("labels", {})
-        self.assertNotIn("used_claude", labels)
-        self.assertNotIn("model_enum", labels)
-        external_provider_manager.routing_settings.enable_model_fallback = orig_fb
+            # 2. Second request was fallback to gemini-4-hydrogen-high
+            self.assertEqual(posted_requests[1]["model"], "gemini-4-hydrogen-high")
+            # In Gemini fallback request, thought signature MUST be populated to avoid 400 error!
+            gemini_fc = posted_requests[1]["request"]["contents"][1]["parts"][1]
+            self.assertIn("thoughtSignature", gemini_fc)
+            self.assertTrue(len(gemini_fc["thoughtSignature"]) > 0)
+            # Claude labels must be stripped
+            labels = posted_requests[1]["request"].get("labels", {})
+            self.assertNotIn("used_claude", labels)
+            self.assertNotIn("model_enum", labels)
+        finally:
+            external_provider_manager.routing_settings.enable_model_fallback = orig_fb
+            external_provider_manager.routing_settings.fallback_rules = orig_rules
+            external_provider_manager.routing_settings.model_fallback_target = orig_target
+            external_provider_manager.routing_settings.model_fallbacks = orig_map
 
     async def test_strict_mode_prevents_silent_fallback_on_429(self):
         """Tests that when enable_model_fallback is False (default), 429 returns an honest error without silent downgrade."""
@@ -2430,93 +2441,99 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
 
     async def test_model_fallback_rules_crud_and_routing(self):
         """Tests that granular model-to-model fallback rules configure and route accurately."""
+        import tempfile
+        from pathlib import Path
         from agy_proxy.providers import external_provider_manager, ModelFallbackRule
         orig_fb = external_provider_manager.routing_settings.enable_model_fallback
         orig_rules = list(external_provider_manager.routing_settings.fallback_rules)
-        try:
-            # 1. Update rules via API
-            routing_payload = {
-                "enable_model_fallback": True,
-                "fallback_rules": [
-                    {
-                        "id": "rule_c46_to_g38",
-                        "source_model": "claude-sonnet-4-6",
-                        "target_model": "gemini-3.8-flash-high",
-                        "enabled": True,
-                    },
-                    {
-                        "id": "rule_g25_to_disabled",
-                        "source_model": "gemini-2.5-pro",
-                        "target_model": "chatgpt-web-guest/gpt-4o",
-                        "enabled": False,
-                    },
-                ],
-            }
-            resp = await self.client.post("/api/providers/routing", json=routing_payload)
-            self.assertEqual(resp.status_code, 200)
-            data = resp.json()
-            self.assertTrue(data["routing"]["enable_model_fallback"])
-            self.assertEqual(len(data["routing"]["fallback_rules"]), 2)
+        orig_path = external_provider_manager.routing_path
+        with tempfile.TemporaryDirectory() as td:
+            external_provider_manager.routing_path = Path(td) / "routing_settings.json"
+            try:
+                # 1. Update rules via API
+                routing_payload = {
+                    "enable_model_fallback": True,
+                    "fallback_rules": [
+                        {
+                            "id": "rule_c46_to_g38",
+                            "source_model": "claude-sonnet-4-6",
+                            "target_model": "gemini-3.8-flash-high",
+                            "enabled": True,
+                        },
+                        {
+                            "id": "rule_g25_to_disabled",
+                            "source_model": "gemini-2.5-pro",
+                            "target_model": "chatgpt-web-guest/gpt-4o",
+                            "enabled": False,
+                        },
+                    ],
+                }
+                resp = await self.client.post("/api/providers/routing", json=routing_payload)
+                self.assertEqual(resp.status_code, 200)
+                data = resp.json()
+                self.assertTrue(data["routing"]["enable_model_fallback"])
+                self.assertEqual(len(data["routing"]["fallback_rules"]), 2)
 
-            rs = external_provider_manager.routing_settings
-            # 2. Check get_target_for_model
-            self.assertEqual(rs.get_target_for_model("claude-sonnet-4-6"), "gemini-3.8-flash-high")
-            # Disabled rule returns None
-            self.assertIsNone(rs.get_target_for_model("gemini-2.5-pro"))
-            # Unmapped model returns None
-            self.assertIsNone(rs.get_target_for_model("unknown-model"))
+                rs = external_provider_manager.routing_settings
+                # 2. Check get_target_for_model
+                self.assertEqual(rs.get_target_for_model("claude-sonnet-4-6"), "gemini-3.8-flash-high")
+                # Disabled rule returns None
+                self.assertIsNone(rs.get_target_for_model("gemini-2.5-pro"))
+                # Unmapped model returns None
+                self.assertIsNone(rs.get_target_for_model("unknown-model"))
 
-            # 3. Simulate request to claude-sonnet-4-6 getting 429 -> successfully routes to gemini-3.8-flash-high
-            acc1 = AccountSession(
-                account_id="acc_rule_test",
-                email="rule_test@gmail.com",
-                refresh_token="rf_rule",
-                is_primary=True,
-            )
-            self.pool.accounts["acc_rule_test"] = acc1
-            posted_requests = []
+                # 3. Simulate request to claude-sonnet-4-6 getting 429 -> successfully routes to gemini-3.8-flash-high
+                acc1 = AccountSession(
+                    account_id="acc_rule_test",
+                    email="rule_test@gmail.com",
+                    refresh_token="rf_rule",
+                    is_primary=True,
+                )
+                self.pool.accounts["acc_rule_test"] = acc1
+                posted_requests = []
 
-            class QuotaRuleFallbackClient:
-                async def post(self, url, json=None, **kwargs):
-                    body = dict(json or {})
-                    posted_requests.append(body)
-                    req_m = body.get("model", "")
-                    if "claude" in req_m:
+                class QuotaRuleFallbackClient:
+                    async def post(self, url, json=None, **kwargs):
+                        body = dict(json or {})
+                        posted_requests.append(body)
+                        req_m = body.get("model", "")
+                        if "claude" in req_m:
+                            return unittest.mock.Mock(
+                                status_code=429,
+                                text='{"error": {"code": 429, "message": "Resource has been exhausted."}}',
+                                content=b'{"error": {"code": 429, "message": "Resource has been exhausted."}}',
+                                headers={"content-type": "application/json"},
+                                json=lambda: {"error": {"code": 429, "message": "Resource has been exhausted."}},
+                            )
                         return unittest.mock.Mock(
-                            status_code=429,
-                            text='{"error": {"code": 429, "message": "Resource has been exhausted."}}',
-                            content=b'{"error": {"code": 429, "message": "Resource has been exhausted."}}',
+                            status_code=200,
+                            text='{"response": {"text": "Success via Gemini Fallback Rule"}}',
+                            content=b'{"response": {"text": "Success via Gemini Fallback Rule"}}',
                             headers={"content-type": "application/json"},
-                            json=lambda: {"error": {"code": 429, "message": "Resource has been exhausted."}},
+                            json=lambda: {"response": {"text": "Success via Gemini Fallback Rule"}},
                         )
-                    return unittest.mock.Mock(
-                        status_code=200,
-                        text='{"response": {"text": "Success via Gemini Fallback Rule"}}',
-                        content=b'{"response": {"text": "Success via Gemini Fallback Rule"}}',
-                        headers={"content-type": "application/json"},
-                        json=lambda: {"response": {"text": "Success via Gemini Fallback Rule"}},
-                    )
 
-            acc1.get_http_client = unittest.mock.AsyncMock(return_value=QuotaRuleFallbackClient())
-            acc1.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer tok_rule"})
+                acc1.get_http_client = unittest.mock.AsyncMock(return_value=QuotaRuleFallbackClient())
+                acc1.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer tok_rule"})
 
-            req_payload = {
-                "model": "claude-sonnet-4-6",
-                "request": {
+                req_payload = {
                     "model": "claude-sonnet-4-6",
-                    "contents": [{"role": "user", "parts": [{"text": "Write code"}]}],
-                },
-            }
-            exec_resp = await self.client.post("/v1internal:streamGenerateContent", json=req_payload)
-            self.assertEqual(exec_resp.status_code, 200)
-            self.assertEqual(exec_resp.json(), {"response": {"text": "Success via Gemini Fallback Rule"}})
-            self.assertEqual(len(posted_requests), 2)
-            self.assertEqual(posted_requests[0]["model"], "claude-sonnet-4-6")
-            self.assertEqual(posted_requests[1]["model"], "gemini-3.8-flash-high")
+                    "request": {
+                        "model": "claude-sonnet-4-6",
+                        "contents": [{"role": "user", "parts": [{"text": "Write code"}]}],
+                    },
+                }
+                exec_resp = await self.client.post("/v1internal:streamGenerateContent", json=req_payload)
+                self.assertEqual(exec_resp.status_code, 200)
+                self.assertEqual(exec_resp.json(), {"response": {"text": "Success via Gemini Fallback Rule"}})
+                self.assertEqual(len(posted_requests), 2)
+                self.assertEqual(posted_requests[0]["model"], "claude-sonnet-4-6")
+                self.assertEqual(posted_requests[1]["model"], "gemini-3.8-flash-high")
 
-        finally:
-            external_provider_manager.routing_settings.enable_model_fallback = orig_fb
-            external_provider_manager.routing_settings.fallback_rules = orig_rules
+            finally:
+                external_provider_manager.routing_settings.enable_model_fallback = orig_fb
+                external_provider_manager.routing_settings.fallback_rules = orig_rules
+                external_provider_manager.routing_path = orig_path
 
     async def test_claude_otlp_metrics_sink(self):
         """Tests that OTLP metrics endpoint absorbs telemetry silently without 404."""

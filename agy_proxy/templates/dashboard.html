@@ -734,14 +734,14 @@
                 <option value="gemini-4-carbon-high">gemini-4-carbon-high (Thinking High · New)</option>
                 <option value="gemini-4-carbon-low">gemini-4-carbon-low (Fast · New)</option>
                 <option value="gemini-4-hydrogen-medium">gemini-4-hydrogen-medium (Flagship · 256k Output · New)</option>
-                <option value="gemini-4-hydrogen-high">gemini-4-hydrogen-high (Thinking High · 256k · New)</option>
+                <option value="gemini-4-hydrogen-high" selected>gemini-4-hydrogen-high (Thinking High · 256k · New)</option>
                 <option value="gemini-4-hydrogen-xhigh">gemini-4-hydrogen-xhigh (Thinking XHigh · 256k · New)</option>
                 <option value="gemini-pro-orchestrator-neon">gemini-pro-orchestrator-neon (Orchestrator Neon · New)</option>
                 <option value="gemini-pro-orchestrator">gemini-pro-orchestrator (Orchestrator Carbon · New)</option>
                 <option value="gemini-pro-orchestrator-argon">gemini-pro-orchestrator-argon (Orchestrator Argon · New)</option>
                 <option value="gemini-4-argon-medium">gemini-4-argon-medium (Leaving Soon)</option>
                 <option value="gemini-4-argon-high">gemini-4-argon-high (Leaving Soon)</option>
-                <option value="gemini-3.8-flash-high" selected>gemini-3.8-flash-high (Thinking · Leaving Soon)</option>
+                <option value="gemini-3.8-flash-high">gemini-3.8-flash-high (Thinking · Leaving Soon)</option>
                 <option value="gemini-3.8-flash-medium">gemini-3.8-flash-medium (Leaving Soon)</option>
                 <option value="gemini-3.8-flash-low">gemini-3.8-flash-low (Leaving Soon)</option>
                 <option value="gemini-3.8-flash-tiered">gemini-3.8-flash-tiered (1M Context)</option>
@@ -823,7 +823,7 @@
             <i class="fa-solid fa-comments text-indigo-400 shrink-0"></i>
             <span class="font-bold text-xs sm:text-sm text-white shrink-0">Live Playground</span>
             <button type="button" class="text-[10px] sm:text-xs font-mono text-indigo-300 bg-indigo-500/15 px-2.5 py-0.5 rounded-full border border-indigo-500/30 truncate cursor-pointer hover:bg-indigo-500/25 transition inline-flex items-center gap-1.5" id="activeModelBadgeBtn" onclick="openModelPickerModal()" title="Click to browse & switch model by company">
-              <span id="activeModelBadge">gemini-3.8-flash-high</span>
+              <span id="activeModelBadge">gemini-4-hydrogen-high</span>
               <i class="fa-solid fa-chevron-down text-[9px] opacity-75"></i>
             </button>
             <span class="text-[10px] sm:text-xs font-mono text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded-full border border-emerald-500/30 truncate" id="activeAccountBadge">Route: Auto Pool</span>
@@ -1303,12 +1303,12 @@ Model:    gemini-3.7-flash-high</pre>
               <span>Copy</span>
             </button>
             <pre id="codeCodexCli" class="text-slate-300 font-mono text-[10.5px] overflow-x-auto custom-scrollbar pr-12"># 1-Line Launch:
-OPENAI_API_KEY="dummy" codex -c 'openai_base_url="http://localhost:8000/v1"' -m "gemini-3.8-flash-high"
+OPENAI_API_KEY="dummy" codex -c 'openai_base_url="http://localhost:8000/v1"' -m "gemini-4-hydrogen-high"
 
 # Persistent config (~/.codex/config.toml) with native provider:
 # (Or run: agy-proxy setup-codex)
 model_provider = "antigravity"
-model = "gemini-3.8-flash-high"
+model = "gemini-4-hydrogen-high"
 
 [model_providers.antigravity]
 name = "Antigravity Proxy"
@@ -1711,7 +1711,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         </label>
       </div>
       <p class="text-xs text-slate-400 leading-relaxed">
-        Auto-compresses long chat histories using <span class="font-mono text-purple-300">gemini-3.8-flash-low</span> when full. <span class="text-amber-400">Disabled by default</span> so Claude Code manages its own native compaction without double compression or context desync.
+        Auto-compresses long chat histories using <span class="font-mono text-purple-300">gemini-4-hydrogen-low</span> when full. <span class="text-amber-400">Disabled by default</span> so Claude Code manages its own native compaction without double compression or context desync.
       </p>
       <div class="space-y-4 pt-1">
         <div>
@@ -2487,7 +2487,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
     let currentOAuthGcpTos = false;
     let rawAccountsData = [];
     let rawProvidersData = [];
-    let rawRoutingSettings = { enable_external_failover: false, fallback_model: null, enable_model_fallback: false, model_fallback_target: 'gemini-3.8-flash-high', model_fallbacks: {} };
+    let rawRoutingSettings = { enable_external_failover: false, fallback_model: null, enable_model_fallback: false, model_fallback_target: 'gemini-4-hydrogen-high', model_fallbacks: {} };
     let currentAccountView = 'grid';
     let currentCompanyFilter = 'all';
     let currentMethodFilter = 'all';
@@ -3107,7 +3107,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
 
       const origin = window.location.origin;
       if (param === 'claude') {
-        text = `export ANTHROPIC_BASE_URL="${origin}" && claude --settings '{"availableModels": ["anthropic.gemini-3.8-flash-high", "anthropic.gemini-4-argon", "anthropic.gemini-3.8-flash-tiered"]}'`;
+        text = `export ANTHROPIC_BASE_URL="${origin}" && claude --settings '{"availableModels": ["anthropic.gemini-4-hydrogen-high", "anthropic.gemini-4-argon", "anthropic.gemini-4-hydrogen-tiered-high"]}'`;
         name = 'Claude Code launcher';
       } else if (param === 'agy') {
         text = `agy-proxy agy --mode auto`;
@@ -3116,7 +3116,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         text = `agy-proxy acp`;
         name = 'ACP Stdio Server launcher';
       } else if (param === 'codex') {
-        text = `OPENAI_API_KEY="dummy" codex -c 'openai_base_url="${origin}/v1"' -m "gemini-3.8-flash-high"`;
+        text = `OPENAI_API_KEY="dummy" codex -c 'openai_base_url="${origin}/v1"' -m "gemini-4-hydrogen-high"`;
         name = 'Codex CLI launcher';
       } else if (param === 'agyweb') {
         text = `agy-proxy web`;
@@ -3737,8 +3737,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         { id: 'claude-sonnet-4-6', name: 'Claude 4.6 Sonnet (Thinking)' },
         { id: 'claude-opus-4-6', name: 'Claude 4.6 Opus (Thinking)' },
         { id: 'claude-sonnet-5-5-high', name: 'Claude 5.5 Sonnet' },
-        { id: 'gemini-4-argon-high', name: 'Gemini 4 Argon' },
         { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen' },
+        { id: 'gemini-4-argon-high', name: 'Gemini 4 Argon' },
         { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash' },
         { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
         { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash Lite' },
@@ -3915,7 +3915,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           if (provRes && provRes.ok) {
             const provData = await provRes.json();
             rawProvidersData = sortProvidersByEcosystem(provData.providers || []);
-            rawRoutingSettings = provData.routing || { enable_external_failover: false, fallback_model: null, enable_model_fallback: false, model_fallback_target: 'gemini-3.8-flash-high', model_fallbacks: {} };
+            rawRoutingSettings = provData.routing || { enable_external_failover: false, fallback_model: null, enable_model_fallback: false, model_fallback_target: 'gemini-4-hydrogen-high', model_fallbacks: {} };
             updateModelFallbackUI(rawRoutingSettings);
           }
           renderAccounts();
@@ -7205,9 +7205,9 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           opt.innerText = m.name && m.name !== m.id ? `${m.id} — ${m.name}` : m.id;
           select.appendChild(opt);
         });
-        const defaultTarget = list.some(m => m.id === 'gemini-4-hydrogen-medium')
-          ? 'gemini-4-hydrogen-medium'
-          : (list.some(m => m.id === 'gemini-4-argon-medium') ? 'gemini-4-argon-medium' : (list[0]?.id || 'gemini-3.8-flash-high'));
+        const defaultTarget = list.some(m => m.id === 'gemini-4-hydrogen-high')
+          ? 'gemini-4-hydrogen-high'
+          : (list.some(m => m.id === 'gemini-4-hydrogen-medium') ? 'gemini-4-hydrogen-medium' : (list[0]?.id || 'gemini-4-hydrogen-high'));
         select.value = list.some(m => m.id === prevVal) ? prevVal : defaultTarget;
       } else {
         // Auto Pool mode: clean company-grouped options (no duplicates or misclassifications)
@@ -7240,9 +7240,9 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           });
 
           const allKeys = Array.from(select.options).map(o => o.value);
-          const defaultTarget = allKeys.includes('gemini-4-hydrogen-medium')
-            ? 'gemini-4-hydrogen-medium'
-            : (allKeys.includes('gemini-4-argon-medium') ? 'gemini-4-argon-medium' : (allKeys[0] || 'gemini-3.8-flash-high'));
+          const defaultTarget = allKeys.includes('gemini-4-hydrogen-high')
+            ? 'gemini-4-hydrogen-high'
+            : (allKeys.includes('gemini-4-hydrogen-medium') ? 'gemini-4-hydrogen-medium' : (allKeys[0] || 'gemini-4-hydrogen-high'));
           if (allKeys.includes(prevVal)) {
             select.value = prevVal;
           } else {
@@ -9217,7 +9217,7 @@ ${data.stderr || data.stdout || data.error || data.detail || res.statusText}`;
       } catch (e) {}
     }
 
-    let currentCompactorModel = 'gemini-3.8-flash-low';
+    let currentCompactorModel = 'gemini-4-hydrogen-low';
 
     async function loadCompactorSettings() {
       try {
@@ -9268,7 +9268,7 @@ ${data.stderr || data.stdout || data.error || data.detail || res.statusText}`;
             keep_last_n: select ? parseInt(select.value, 10) : 24,
             prune_keep_tools: pruneKeepSelect ? parseInt(pruneKeepSelect.value, 10) : 15,
             prune_max_chars: pruneCharsSelect ? parseInt(pruneCharsSelect.value, 10) : 15000,
-            model: currentCompactorModel || 'gemini-3.8-flash-low'
+            model: currentCompactorModel || 'gemini-4-hydrogen-low'
           })
         });
         if (res.ok) {

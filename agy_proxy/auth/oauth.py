@@ -493,9 +493,9 @@ class AntigravityOAuthSession(AccountSession):
         if is_gemini_web_model(model_name) or is_gemini_web_model(norm):
             return False
 
-        # 0. DeepAgent swarm preset routes through gemini-3.8-flash-high
+        # 0. DeepAgent swarm preset routes through gemini-4-hydrogen-high
         if is_deepagent_model(norm):
-            return self.is_model_supported("gemini-3.8-flash-high")
+            return self.is_model_supported("gemini-4-hydrogen-high")
 
         # 1. Any model explicitly marked unsupported on this account
         unsupported = getattr(self, "unsupported_models", None)

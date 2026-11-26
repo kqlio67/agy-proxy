@@ -1366,7 +1366,7 @@ class AccountPool:
                             allow_auto_routing=False,
                         )
                 if "pro" in norm_model and not is_gemini_web_model(norm_model):
-                    fallback_m = "gemini-3.8-flash-high"
+                    fallback_m = "gemini-4-hydrogen-high"
                     fb_pool = [
                         a for a in self.accounts.values()
                         if a.enabled and a.is_model_supported(fallback_m)
@@ -1385,7 +1385,7 @@ class AccountPool:
                             allow_auto_routing=False,
                         )
                 if is_argon_model(norm_model):
-                    fallback_m = get_argon_fallback_model(norm_model) or "gemini-3.8-flash-high"
+                    fallback_m = get_argon_fallback_model(norm_model) or "gemini-4-hydrogen-high"
                     fb_pool = [
                         a for a in self.accounts.values()
                         if a.enabled and a.is_model_supported(fallback_m)

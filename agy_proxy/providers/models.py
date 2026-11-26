@@ -51,7 +51,7 @@ class ModelFallbackRule(BaseModel):
     """Explicit mapping from a source model to a fallback target model."""
     id: str = Field(default_factory=lambda: f"rule_{uuid.uuid4().hex[:8]}")
     source_model: str                        # e.g. "claude-sonnet-4-6", "gemini-2.5-pro", "gpt-4o"
-    target_model: str                        # e.g. "chatgpt-web-guest/gpt-4o", "gemini-3.8-flash-high"
+    target_model: str                        # e.g. "chatgpt-web-guest/gpt-4o", "gemini-4-hydrogen-high"
     enabled: bool = True
 
 
@@ -61,7 +61,7 @@ class RoutingSettings(BaseModel):
     fallback_model: str | None = None        # Model ID to use when all Google accounts return 429
     fallback_provider_id: str | None = None  # Provider ID hosting the fallback model
     enable_model_fallback: bool = False      # Allow falling back to alternate models on 429/errors (Default False: strict mode!)
-    model_fallback_target: str = "gemini-3.8-flash-high" # Default fallback target if enabled and legacy mapping matched
+    model_fallback_target: str = "gemini-4-hydrogen-high" # Default fallback target if enabled and legacy mapping matched
     model_fallbacks: dict[str, str] = Field(default_factory=dict) # Legacy mapping: e.g. {"claude-opus-4-6": "claude-sonnet-4-6"}
     fallback_rules: list[ModelFallbackRule] = Field(default_factory=list) # Granular model-to-model rules
 

@@ -1283,7 +1283,7 @@ class CloudCodeClient:
             if (status_code in (503, 429) and ("capacity" in err_str or "pro" in str(model_name).lower())) or (
                 status_code in (404, 429) and is_claude_4_6_model(model_name)
             ):
-                fallback_m = "gemini-3.8-flash-high"
+                fallback_m = "gemini-4-hydrogen-high"
                 logger.warning(
                     "[Model Fallback] ⚠️ %s encountered error (%s) across accounts. 🔄 Auto-falling back to %s to prevent failure!",
                     model_name,
