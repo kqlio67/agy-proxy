@@ -1188,9 +1188,11 @@ def handle_run_agy(
 ) -> int:
     """Launches Antigravity CLI (agy v1.5.5+) routed through agy-proxy."""
     import subprocess
-    from agy_proxy.web_launcher import find_agy_cli_binary, get_agy_cli_version
+    from agy_proxy.web_launcher import download_agy_cli, find_agy_cli_binary, get_agy_cli_version
 
     agy_bin = find_agy_cli_binary(custom_path=custom_bin)
+    if not agy_bin and not custom_bin and sys.stdin and sys.stdin.isatty():
+        agy_bin = download_agy_cli(interactive=True)
     if not agy_bin:
         console.print("[bold red]Error:[/bold red] Antigravity CLI binary ('agy') was not found.")
         console.print("[dim]Checked: ~/.local/bin/agy, PATH, ~/.gemini/bin/agy, and AGY_CLI_BIN.[/dim]")

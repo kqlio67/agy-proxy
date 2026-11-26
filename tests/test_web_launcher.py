@@ -1161,6 +1161,60 @@ def test_find_agy_cli_binary_prefers_gemini_bin_over_local_bin(tmp_path, monkeyp
     assert find_agy_cli_binary() == local_bin.resolve()
 
 
+def test_download_agy_cli_extracts_and_verifies_sha512(tmp_path, monkeypatch):
+    """download_agy_cli fetches manifest, verifies sha512, and extracts agy binary."""
+    import hashlib
+    import io
+    import tarfile
+    from agy_proxy.web_launcher import download_agy_cli
+
+    # Create a real in-memory .tar.gz archive containing a fake agy binary
+    archive_path = tmp_path / "cli_linux_x64.tar.gz"
+    payload = b"\x7fELF_fake_agy_1_5_18_binary"
+    with tarfile.open(archive_path, "w:gz") as tf:
+        ti = tarfile.TarInfo(name="agy")
+        ti.size = len(payload)
+        ti.mode = 0o755
+        tf.addfile(ti, io.BytesIO(payload))
+
+    archive_bytes = archive_path.read_bytes()
+    good_sha512 = hashlib.sha512(archive_bytes).hexdigest()
+
+    def _fake_download(url, dest):
+        Path(dest).write_bytes(archive_bytes)
+
+    monkeypatch.setattr("agy_proxy.web_launcher._download_with_progress", _fake_download)
+
+    # 1. Valid checksum -> succeeds and extracts binary
+    monkeypatch.setattr(
+        "agy_proxy.web_launcher.fetch_latest_cli_release",
+        lambda platform_key=None, timeout=5.0: {
+            "version": "1.5.18",
+            "url": "https://example.invalid/cli_linux_x64.tar.gz",
+            "sha512": good_sha512,
+        },
+    )
+    dest_dir = tmp_path / "out_bin"
+    installed = download_agy_cli(dest_dir=dest_dir, interactive=False, platform_key="linux-x64")
+    assert installed is not None
+    assert installed == dest_dir / "agy"
+    assert installed.read_bytes() == payload
+    assert os.access(installed, os.X_OK)
+
+    # 2. Tampered checksum -> rejected
+    monkeypatch.setattr(
+        "agy_proxy.web_launcher.fetch_latest_cli_release",
+        lambda platform_key=None, timeout=5.0: {
+            "version": "1.5.18",
+            "url": "https://example.invalid/cli_linux_x64.tar.gz",
+            "sha512": "0" * 128,
+        },
+    )
+    bad_dir = tmp_path / "bad_bin"
+    assert download_agy_cli(dest_dir=bad_dir, interactive=False, platform_key="linux-x64") is None
+    assert not (bad_dir / "agy").exists()
+
+
 
 
 

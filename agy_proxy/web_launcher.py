@@ -56,6 +56,15 @@ DEFAULT_BIN_DIR = Path.home() / ".config" / "agy-proxy" / "bin"
 _BUILD_TAG = "2.35.2-4585983447007232"
 _BASE_URL = f"https://storage.googleapis.com/antigravity-public/antigravity-hub/{_BUILD_TAG}"
 RELEASES_API_URL = "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases"
+CLI_MANIFEST_BASE_URL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
+_CLI_PLATFORM_MAP: Dict[str, str] = {
+    "linux-x64": "linux_amd64",
+    "linux-arm": "linux_arm64",
+    "darwin-arm": "darwin_arm64",
+    "darwin-x64": "darwin_amd64",
+    "windows-x64": "windows_amd64",
+    "windows-arm": "windows_arm64",
+}
 
 
 def fetch_latest_hub_release(timeout: float = 3.0) -> Optional[dict]:
@@ -605,6 +614,161 @@ def download_language_server(
         console.print(f"[bold red]❌ Download failed: {e}[/bold red]")
         logger.exception("download_language_server error")
         return None
+
+
+def fetch_latest_cli_release(
+    platform_key: Optional[str] = None,
+    timeout: float = 5.0,
+) -> Optional[dict]:
+    """
+    Fetches the latest official Antigravity CLI (`agy`) release manifest from Google's
+    Cloud Run auto-updater (`antigravity-cli-auto-updater`).
+    Returns dict with 'version', 'url', and optional 'sha512'/'sha256'.
+    """
+    pkey = platform_key or detect_platform_key()
+    manifest_key = _CLI_PLATFORM_MAP.get(pkey or "")
+    if not manifest_key:
+        return None
+    manifest_url = f"{CLI_MANIFEST_BASE_URL}/{manifest_key}.json"
+    try:
+        import json
+        req = urllib.request.Request(
+            manifest_url,
+            headers={"User-Agent": "Antigravity-AutoUpdater/2.0"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict) and data.get("version") and data.get("url"):
+                    return data
+    except Exception as e:
+        logger.debug(f"Failed to fetch dynamic agy CLI release manifest: {e}")
+    return None
+
+
+def _extract_agy_from_archive(archive_path: Path, dest_dir: Path) -> Optional[Path]:
+    """Safely extracts the `agy` (or `agy.exe`) binary from a .tar.gz or .zip archive."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    name_lower = archive_path.name.lower()
+    if name_lower.endswith(".zip"):
+        import zipfile
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                bname = Path(info.filename).name
+                if bname.lower() in ("agy", "agy.exe"):
+                    target = dest_dir / bname
+                    tmp_out = dest_dir / f".{bname}.tmp.{os.getpid()}"
+                    with zf.open(info) as src, open(tmp_out, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    os.chmod(tmp_out, 0o755)
+                    os.replace(tmp_out, target)
+                    return target
+        return None
+
+    with tarfile.open(archive_path, "r:*") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            bname = Path(member.name).name
+            if bname.lower() in ("agy", "agy.exe"):
+                src = tf.extractfile(member)
+                if src is None:
+                    continue
+                target = dest_dir / bname
+                tmp_out = dest_dir / f".{bname}.tmp.{os.getpid()}"
+                with src, open(tmp_out, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                os.chmod(tmp_out, 0o755)
+                os.replace(tmp_out, target)
+                return target
+    return None
+
+
+def download_agy_cli(
+    dest_dir: Optional[Path] = None,
+    interactive: bool = True,
+    platform_key: Optional[str] = None,
+) -> Optional[Path]:
+    """
+    Downloads the standalone Antigravity CLI (`agy`) binary from Google's official
+    `antigravity-cli-auto-updater` manifest (without Electron/Chromium overhead),
+    verifies its SHA-512/SHA-256 checksum, and installs it into dest_dir
+    (default: ~/.gemini/bin/ so both agy-proxy and Antigravity IDE v2.9.0 share it).
+    """
+    import hashlib
+
+    dest_dir = Path(dest_dir) if dest_dir else (Path.home() / ".gemini" / "bin")
+    pkey = platform_key or detect_platform_key()
+    if pkey not in _CLI_PLATFORM_MAP:
+        console.print(f"[bold red]❌ Unsupported platform for agy CLI download: {pkey}[/bold red]")
+        return None
+
+    manifest = fetch_latest_cli_release(platform_key=pkey)
+    if not manifest:
+        console.print("[bold red]❌ Could not fetch Antigravity CLI release manifest.[/bold red]")
+        return None
+
+    version = str(manifest["version"])
+    url = str(manifest["url"])
+    expected_sha512 = str(manifest.get("sha512") or "").strip().lower()
+    expected_sha256 = str(manifest.get("sha256") or "").strip().lower()
+    bin_name = "agy.exe" if pkey.startswith("windows-") else "agy"
+
+    if interactive and sys.stdin and sys.stdin.isatty():
+        console.print(f"\n[bold yellow]📦 Antigravity CLI (`agy` v{version}) not found on this system.[/bold yellow]")
+        console.print(f"   Platform detected: [bold cyan]{pkey}[/bold cyan]")
+        console.print(f"   Download URL: [dim]{url}[/dim]")
+        console.print(f"   Install target: [bold cyan]{dest_dir / bin_name}[/bold cyan]")
+        try:
+            answer = input("\nDownload and install automatically? [Y/n]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if answer not in ("", "y", "yes"):
+            console.print("[dim]Download skipped.[/dim]")
+            return None
+
+    suffix = ".zip" if url.lower().endswith(".zip") else ".tar.gz"
+    tmp_path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+
+        console.print(f"[bold green]⬇️  Downloading Antigravity CLI v{version} ({pkey})...[/bold green]")
+        _download_with_progress(url, tmp_path)
+
+        if expected_sha512 or expected_sha256:
+            algo = "sha512" if expected_sha512 else "sha256"
+            expected = expected_sha512 or expected_sha256
+            h = hashlib.new(algo)
+            with open(tmp_path, "rb") as f:
+                for chunk in iter(lambda: f.read(65536), b""):
+                    h.update(chunk)
+            actual = h.hexdigest().lower()
+            if actual != expected:
+                console.print(f"[bold red]❌ Checksum mismatch ({algo}) for agy CLI archive![/bold red]")
+                logger.error("download_agy_cli %s mismatch: expected=%s actual=%s", algo, expected, actual)
+                return None
+
+        console.print("[bold cyan]📦 Extracting agy binary...[/bold cyan]")
+        extracted = _extract_agy_from_archive(tmp_path, dest_dir)
+        if not extracted or not extracted.is_file():
+            console.print("[bold red]❌ Could not locate `agy` binary inside downloaded archive.[/bold red]")
+            return None
+
+        console.print(f"[bold green]✅ Antigravity CLI v{version} installed:[/bold green] [cyan]{extracted}[/cyan]")
+        return extracted
+    except Exception as e:
+        console.print(f"[bold red]❌ agy CLI download failed: {e}[/bold red]")
+        logger.exception("download_agy_cli error")
+        return None
+    finally:
+        if tmp_path and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception:
+                pass
 
 
 def _download_with_progress(url: str, dest: Path) -> None:
@@ -2741,6 +2905,8 @@ def launch_antigravity_web(
     hub_mode = bool(use_hub)
     if hub_mode:
         resolved_ls = find_agy_cli_binary(custom_path=ls_path or editor_path)
+        if (not resolved_ls or not resolved_ls.is_file()) and not (ls_path or editor_path) and sys.stdin and sys.stdin.isatty():
+            resolved_ls = download_agy_cli(interactive=True)
         if not resolved_ls or not resolved_ls.is_file():
             console.print("[bold red]❌ Error: Could not locate `agy` CLI binary for --hub mode.[/bold red]")
             console.print("Expected `~/.gemini/bin/agy` or specify via `AGY_CLI_BIN=/path/to/agy`.")
