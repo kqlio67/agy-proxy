@@ -810,8 +810,18 @@ def _apply_thinking_config(
         if thinking_req.get("type") == "enabled":
             thinking_config["includeThoughts"] = True
 
+        _level_norm_map = {
+            "minimal": "MINIMAL",
+            "low": "LOW",
+            "medium": "MEDIUM",
+            "high": "HIGH",
+            "xhigh": "XHIGH",
+            "extra_high": "XHIGH",
+            "extra-high": "XHIGH",
+        }
         if "thinking_level" in thinking_req or "thinkingLevel" in thinking_req:
-            thinking_config["thinkingLevel"] = str(thinking_req.get("thinking_level") or thinking_req.get("thinkingLevel")).upper()
+            raw_lvl = str(thinking_req.get("thinking_level") or thinking_req.get("thinkingLevel")).strip()
+            thinking_config["thinkingLevel"] = _level_norm_map.get(raw_lvl.lower(), raw_lvl.upper())
 
     effort_val = None
     if reasoning_effort:
@@ -823,6 +833,7 @@ def _apply_thinking_config(
 
     if effort_val:
         effort_map = {
+            "minimal": "MINIMAL",
             "low": "LOW",
             "medium": "MEDIUM",
             "high": "HIGH",

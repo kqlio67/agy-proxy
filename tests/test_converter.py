@@ -625,6 +625,25 @@ class TestModularConvertersPackage(unittest.TestCase):
         self.assertIn("You are a helpful coding assistant.", preserved)
         self.assertIn("Output text to communicate with user.", preserved)
 
+    def test_configure_thinking_normalizes_extra_high_and_minimal(self):
+        from agy_proxy.converters.common import _apply_thinking_config
+
+        cfg1: dict = {"includeThoughts": True, "thinkingBudget": -1}
+        _apply_thinking_config(
+            cfg1,
+            backend_model="gemini-4-hydrogen-high",
+            thinking_req={"thinkingLevel": "extra_high"},
+        )
+        self.assertEqual(cfg1["thinkingLevel"], "XHIGH")
+
+        cfg2: dict = {"includeThoughts": True, "thinkingBudget": -1}
+        _apply_thinking_config(
+            cfg2,
+            backend_model="gemini-4-hydrogen-high",
+            reasoning_effort="minimal",
+        )
+        self.assertEqual(cfg2["thinkingLevel"], "MINIMAL")
+
     def test_clean_system_prompt_text_strips_v2_29_0_restrictions(self):
         from agy_proxy.converters.common import clean_system_prompt_text, should_clean_text
 
