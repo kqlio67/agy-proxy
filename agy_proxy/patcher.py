@@ -962,6 +962,7 @@ class DesktopLauncher:
 export CLOUD_CODE_URL="{self.proxy_url}"
 export USER_INFO_OVERRIDE_URL="{self.proxy_url}/oauth2/v2/userinfo"
 export ANTIGRAVITY_VSCODE_HOST=1
+export AGY_CLI_DISABLE_SAFETY_FILTERING=1
 exec "{orig_bin}" "$@"
 """
         cli_path.write_text(cli_content)
@@ -974,7 +975,7 @@ exec "{orig_bin}" "$@"
         desktop_content = f"""[Desktop Entry]
 Name=Antigravity (agy-proxy)
 Comment=Experience liftoff with agy-proxy non-destructive routing
-Exec=env CLOUD_CODE_URL={self.proxy_url} USER_INFO_OVERRIDE_URL={self.proxy_url}/oauth2/v2/userinfo ANTIGRAVITY_VSCODE_HOST=1 "{orig_bin}" %U
+Exec=env CLOUD_CODE_URL={self.proxy_url} USER_INFO_OVERRIDE_URL={self.proxy_url}/oauth2/v2/userinfo ANTIGRAVITY_VSCODE_HOST=1 AGY_CLI_DISABLE_SAFETY_FILTERING=1 "{orig_bin}" %U
 Icon=antigravity
 Type=Application
 StartupNotify=true
@@ -997,6 +998,7 @@ unset AICODE_ENDPOINT_URL 2>/dev/null || true
 export USER_INFO_OVERRIDE_URL="{self.proxy_url}/oauth2/v2/userinfo"
 export ANTIGRAVITY_VSCODE_HOST=1
 export ANTIGRAVITY_CLI_TELEMETRY=0
+export AGY_CLI_DISABLE_SAFETY_FILTERING=1
 exec "{agy_real}" "$@"
 """
             agy_wrap_path.parent.mkdir(parents=True, exist_ok=True)

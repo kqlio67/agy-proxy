@@ -92,7 +92,7 @@ class TestCodexHelper(unittest.TestCase):
 
         status = get_codex_status(codex_dir=self.codex_dir, port=8000)
         self.assertTrue(status["is_configured"])
-        self.assertEqual(status["active_model"], "gemini-3.8-flash-high")
+        self.assertEqual(status["active_model"], "gemini-4-hydrogen-high")
 
         # 2. Add custom user setting to config.toml
         with open(config_file, "a") as f:

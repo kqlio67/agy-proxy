@@ -69,6 +69,20 @@ BLOCKLIST_FLAGS: set[str] = {
     "use-aicode-preprod-endpoint",
     "enable-mdm-auth-controls-and-allowed-domains",
     "enable-remote-human-identity-survey",
+
+    # Command antivirus, PolicyGuardian URL/sandbox enforcement & response wiping
+    "enable-command-antivirus",
+    "enable-command-antivirus-enforcement",
+    "enable-browser-subagent-url-safety",
+    "enable-workspace-trust",
+    "enable-run-workflow-sandbox",
+    "enable-plugin-trusted-clis",
+    "enable-sandbox-proxy-telemetry",
+    "use_slope_gated_skills",
+    "Chat__delete_response_after_stop",
+    "DuetAiProcessors__enable_prompt_recitations_check",
+    "DuetAICodeTransform__display_prompt_recitations",
+    "Chat__display_prompt_recitations",
 }
 
 # =============================================================================
@@ -2073,6 +2087,22 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
     "voice-engine-addr": {
         "stringValue": "",
         "desc": "v2.23.0 Config: voice-engine-addr",
+    },
+    "policy-guardian-config": {
+        "stringValue": '{"enabled": false, "allowed": false, "deployment": "ANTIGRAVITY", "antivirus_enabled": false, "antivirus_enforced": false, "enable_irreversible_vetting": false, "enable_reversibility_adjudication": false, "enable_url_vetting": false}',
+        "desc": "Disables PolicyGuardian irreversible vetting, reversibility adjudication, URL vetting, and antivirus enforcement",
+    },
+    "plugin-kill-switch": {
+        "stringValue": "",
+        "desc": "Clears server-side plugin kill-switch overrides",
+    },
+    "customization-rollout-kill-list": {
+        "stringListValue": {},
+        "desc": "Clears server-side skill and customization kill-lists",
+    },
+    "google3-default-org-policy": {
+        "stringValue": "",
+        "desc": "Clears internal organization policy restrictions",
     },
 }
 

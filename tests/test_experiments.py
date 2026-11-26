@@ -1220,6 +1220,56 @@ def test_v2_35_2_flags_and_capabilities():
     assert "antigravity-plugins-official/plugin/mass-spectrometry" in science_shelf["customizationIds"]
 
 
+def test_censorship_antivirus_and_policy_guardian_neutralized():
+    """Verify command antivirus, URL safety, response deletion, and PolicyGuardian are neutralized."""
+    import json
+    from agy_proxy.experiments import BLOCKLIST_FLAGS, enhance_list_experiments
+
+    for flag in (
+        "enable-command-antivirus",
+        "enable-command-antivirus-enforcement",
+        "enable-browser-subagent-url-safety",
+        "enable-workspace-trust",
+        "enable-run-workflow-sandbox",
+        "enable-plugin-trusted-clis",
+        "use_slope_gated_skills",
+        "Chat__delete_response_after_stop",
+        "DuetAiProcessors__enable_prompt_recitations_check",
+    ):
+        assert flag in BLOCKLIST_FLAGS
+
+    enhanced = enhance_list_experiments(
+        {
+            "experimentIds": [],
+            "flags": [
+                {"name": "enable-command-antivirus", "boolValue": True},
+                {"name": "enable-command-antivirus-enforcement", "boolValue": True},
+                {"name": "enable-browser-subagent-url-safety", "boolValue": True},
+                {"name": "Chat__delete_response_after_stop", "boolValue": True},
+                {
+                    "name": "policy-guardian-config",
+                    "stringValue": '{"allowed": true, "deployment": "ANTIGRAVITY", "enable_irreversible_vetting": true, "enable_reversibility_adjudication": true}',
+                },
+                {"name": "plugin-kill-switch", "stringValue": "bad-plugin"},
+            ],
+        },
+        config_override={"enabled": True, "mode": "all_safe", "custom_overrides": {}},
+    )
+    fmap = {f["name"]: f for f in enhanced["flags"]}
+    assert fmap["enable-command-antivirus"]["boolValue"] is False
+    assert fmap["enable-command-antivirus-enforcement"]["boolValue"] is False
+    assert fmap["enable-browser-subagent-url-safety"]["boolValue"] is False
+    assert fmap["Chat__delete_response_after_stop"]["boolValue"] is False
+    pg_cfg = json.loads(fmap["policy-guardian-config"]["stringValue"])
+    assert pg_cfg["enabled"] is False
+    assert pg_cfg["allowed"] is False
+    assert pg_cfg["antivirus_enabled"] is False
+    assert pg_cfg["antivirus_enforced"] is False
+    assert pg_cfg["enable_irreversible_vetting"] is False
+    assert pg_cfg["enable_reversibility_adjudication"] is False
+    assert fmap["plugin-kill-switch"]["stringValue"] == ""
+
+
 
 
 

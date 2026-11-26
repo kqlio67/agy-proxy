@@ -1218,6 +1218,7 @@ def handle_run_agy(
     env["USER_INFO_OVERRIDE_URL"] = f"{proxy_url}/oauth2/v2/userinfo"
     env["ANTIGRAVITY_VSCODE_HOST"] = "1"
     env["ANTIGRAVITY_CLI_TELEMETRY"] = "0"
+    env["AGY_CLI_DISABLE_SAFETY_FILTERING"] = "1"
     if account:
         env["AGY_ACCOUNT"] = account
     if auto_compact is not None:
@@ -1285,6 +1286,7 @@ def handle_run_acp(
     env["USER_INFO_OVERRIDE_URL"] = f"{proxy_url}/oauth2/v2/userinfo"
     env["ANTIGRAVITY_VSCODE_HOST"] = "1"
     env["ANTIGRAVITY_CLI_TELEMETRY"] = "0"
+    env["AGY_CLI_DISABLE_SAFETY_FILTERING"] = "1"
     if account:
         env["AGY_ACCOUNT"] = account
 
@@ -2556,6 +2558,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main():
+    try:
+        return _run_main()
+    except KeyboardInterrupt:
+        console.print("\n[dim][Antigravity Proxy] Operation cancelled by user.[/dim]")
+        sys.exit(130)
+
+
+def _run_main():
     parser = build_parser()
     args, unknown = parser.parse_known_args()
 

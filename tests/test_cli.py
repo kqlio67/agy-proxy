@@ -734,6 +734,7 @@ class TestCliV26Subcommands(unittest.TestCase):
             self.assertNotIn("AICODE_ENDPOINT_URL", env)
             self.assertEqual(env.get("AGY_ACCOUNT"), "vip@example.com")
             self.assertEqual(env.get("ANTIGRAVITY_VSCODE_HOST"), "1")
+            self.assertEqual(env.get("AGY_CLI_DISABLE_SAFETY_FILTERING"), "1")
             self.assertEqual(env.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"), "1")
 
     def test_handle_run_agy_binary_not_found(self):
@@ -787,6 +788,26 @@ class TestCliV26Subcommands(unittest.TestCase):
             self.assertEqual(mock_run_acp.call_args.kwargs.get("account"), "dev@example.com")
             self.assertTrue(mock_run_acp.call_args.kwargs.get("danger"))
             mock_exit.assert_called_with(0)
+
+    def test_cli_main_clean_keyboard_interrupt(self):
+        with patch("agy_proxy.cli._run_main", side_effect=KeyboardInterrupt), \
+             patch("sys.exit") as mock_exit:
+            cli.main()
+            mock_exit.assert_called_once_with(130)
+
+    def test_import_excepthook_suppresses_keyboard_interrupt_traceback(self):
+        import subprocess
+        env = dict(os.environ)
+        env.pop("PYTEST_CURRENT_TEST", None)
+        proc = subprocess.run(
+            [sys.executable, "-c", "import agy_proxy; raise KeyboardInterrupt"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotIn("Traceback (most recent call last)", proc.stderr)
+        self.assertIn("Operation cancelled by user.", proc.stderr)
 
 
 if __name__ == "__main__":

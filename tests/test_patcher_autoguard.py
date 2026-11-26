@@ -32,6 +32,7 @@ def test_desktop_launcher(tmp_path, monkeypatch):
     if st2.get("agy_cli_wrapper_installed"):
         agy_wrap_content = Path(st2["agy_cli_wrapper_path"]).read_text()
         assert "export CLOUD_CODE_URL=\"http://127.0.0.1:8000\"" in agy_wrap_content
+        assert "export AGY_CLI_DISABLE_SAFETY_FILTERING=1" in agy_wrap_content
 
     # Uninstall
     res_un = launcher.uninstall()

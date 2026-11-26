@@ -3120,6 +3120,7 @@ def launch_antigravity_web(
         proc_env["USER_INFO_OVERRIDE_URL"] = f"{clean_proxy}/oauth2/v2/userinfo"
     if hub_mode:
         proc_env["AGY_ENABLE_HUB"] = "1"
+        proc_env["AGY_CLI_DISABLE_SAFETY_FILTERING"] = "1"
     proc_env["ANTIGRAVITY_VSCODE_HOST"] = "1"
 
     initial_log_offset = 0
