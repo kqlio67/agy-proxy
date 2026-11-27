@@ -1245,6 +1245,43 @@ def test_patch_web_bundle_already_exists_recovery(tmp_path):
     assert res.returncode == 0, res.stderr
 
 
+def test_patch_web_bundle_disables_magic_workspace(tmp_path):
+    """patch_web_bundle disables Google-internal Magic Workspace (CreateMagicProject is unimplemented in external builds)."""
+    from agy_proxy.web_launcher import patch_web_bundle
+
+    bundle = tmp_path / "web_ui"
+    bundle.mkdir()
+    (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    (bundle / "main.js").write_text(
+        'const n4d={openNewConversation:({goToNewConversation:a,turnOnMagicWorkspace:b,projectId:c})=>{a(c);b()},'
+        'magicWorkspaceEnabled:!0};'
+        'const cfg={projectsCustomizations:{feature:{openNewConversation:({goToNewConversation:B,projectId:C})=>{B(C)},'
+        'magicWorkspaceEnabled:!1,sidebarDropdownEntrypoints:W$c,enableGoogleSettingsTab:!1},'
+        'applyFirst:[{runtimeGating:{userCohort:["google"],host:[Zi.Extension]},feature:o4d},'
+        '{runtimeGating:{userCohort:["google"]},feature:n4d},'
+        '{runtimeGating:{host:[Zi.Extension]},\nfeature:{sidebarDropdownEntrypoints:X$c,openNewConversation:M2d}}]}};'
+        'const r={setMagicWorkspaceSelected:(a,b)=>{if(a.isMagicWorkspaceSelected=b.payload)a.isPseudoProjectSelected=\n!1,a.lastSelectedProjectId=void 0}};'
+        'function restore(k,h,sr,vr){k.get("new-convo-magic-workspace-selected")==="true"?h(sr(!0)):(k=k.get("new-convo-last-selected-project"))&&h(vr(k))}',
+        encoding="utf-8",
+    )
+
+    assert patch_web_bundle(bundle) is True
+    patched_js = (bundle / "main.js").read_text(encoding="utf-8")
+    patched_html = (bundle / "index.html").read_text(encoding="utf-8")
+
+    assert "magicWorkspaceEnabled:!0" not in patched_js
+    assert '{runtimeGating:{userCohort:["google"]},feature:n4d}' not in patched_js
+    assert '{runtimeGating:{host:[Zi.Extension]}' in patched_js
+    assert "setMagicWorkspaceSelected:(a,b)=>{a.isMagicWorkspaceSelected=!1}" in patched_js
+    assert '!1?h(sr(!0)):(k=k.get("new-convo-last-selected-project"))&&h(vr(k))' in patched_js
+    assert 'localStorage.removeItem("new-convo-magic-workspace-selected")' in patched_html
+
+    import subprocess
+    res = subprocess.run(["node", "--check", str(bundle / "main.js")], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+
+
 
 
 

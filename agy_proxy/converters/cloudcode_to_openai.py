@@ -278,7 +278,6 @@ class CloudCodeSSETranslator:
                                 "role": "model",
                                 "parts": [{"thought": True, "text": str(reasoning)}],
                             },
-                            "finishReason": None,
                             "index": 0,
                         }
                     ]
@@ -300,7 +299,6 @@ class CloudCodeSSETranslator:
                                 "response": {
                                     "candidates": [{
                                         "content": {"role": "model", "parts": [{"thought": True, "text": th_text}]},
-                                        "finishReason": None,
                                         "index": 0,
                                     }]
                                 }
@@ -310,7 +308,6 @@ class CloudCodeSSETranslator:
                             "response": {
                                 "candidates": [{
                                     "content": {"role": "model", "parts": [{"text": pm}]},
-                                    "finishReason": None,
                                     "index": 0,
                                 }]
                             }
@@ -322,7 +319,6 @@ class CloudCodeSSETranslator:
                         "response": {
                             "candidates": [{
                                 "content": {"role": "model", "parts": [{"text": before}]},
-                                "finishReason": None,
                                 "index": 0,
                             }]
                         }
@@ -333,7 +329,6 @@ class CloudCodeSSETranslator:
                         "response": {
                             "candidates": [{
                                 "content": {"role": "model", "parts": [{"thought": True, "text": after}]},
-                                "finishReason": None,
                                 "index": 0,
                             }]
                         }
@@ -348,7 +343,6 @@ class CloudCodeSSETranslator:
                         "response": {
                             "candidates": [{
                                 "content": {"role": "model", "parts": [{"thought": True, "text": thought_part}]},
-                                "finishReason": None,
                                 "index": 0,
                             }]
                         }
@@ -358,7 +352,6 @@ class CloudCodeSSETranslator:
                         "response": {
                             "candidates": [{
                                 "content": {"role": "model", "parts": [{"text": normal_part}]},
-                                "finishReason": None,
                                 "index": 0,
                             }]
                         }
@@ -368,7 +361,6 @@ class CloudCodeSSETranslator:
                     "response": {
                         "candidates": [{
                             "content": {"role": "model", "parts": [{"thought": True, "text": content_str}]},
-                            "finishReason": None,
                             "index": 0,
                         }]
                     }
@@ -382,7 +374,6 @@ class CloudCodeSSETranslator:
                                     "role": "model",
                                     "parts": [{"text": content_str}],
                                 },
-                                "finishReason": None,
                                 "index": 0,
                             }
                         ]

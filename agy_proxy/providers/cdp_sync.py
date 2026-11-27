@@ -257,8 +257,29 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
                 "    }"
                 "  }"
                 "  let u = null;"
-                "  try { u = JSON.parse(localStorage.getItem('user') || localStorage.getItem('userInfo')); } catch(e) {}"
-                "  return JSON.stringify({ userToken: tok, user: u });"
+                "  try { u = JSON.parse(localStorage.getItem('user') || localStorage.getItem('userInfo') || localStorage.getItem('__appKit_userInfo')); } catch(e) {}"
+                "  if (u && u.value && typeof u.value === 'object') u = u.value;"
+                "  let did = localStorage.getItem('deepseek-device-id:chat') || localStorage.getItem('device_id') || localStorage.getItem('did') || null;"
+                "  if (did) did = did.replace(/^\"|\"$/g, '');"
+                "  if (!did) {"
+                "    for (let i = 0; i < localStorage.length; i++) {"
+                "      const k = localStorage.key(i);"
+                "      if (k && (k.includes('device_id') || k.endsWith('_did'))) {"
+                "        const v = localStorage.getItem(k);"
+                "        if (v && v.length >= 16 && v.length <= 128) { did = v.replace(/^\"|\"$/g, ''); break; }"
+                "      }"
+                "    }"
+                "  }"
+                "  const smid = localStorage.getItem('shumei_device_id') || localStorage.getItem('smidV2') || null;"
+                "  return JSON.stringify({"
+                "    userToken: tok,"
+                "    user: u,"
+                "    userAgent: navigator.userAgent || null,"
+                "    locale: (navigator.language || '').replace('-', '_') || null,"
+                "    timezoneOffset: -(new Date().getTimezoneOffset() * 60),"
+                "    deviceId: did,"
+                "    shumeiDeviceId: smid"
+                "  });"
                 "})()"
             )
             msg = json.dumps({
@@ -316,13 +337,24 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
     username = user_info.get("name")
 
     disp_name = email or username
-    return {
+    result: dict[str, Any] = {
         "ok": True,
         "token": clean_token,
         "email": email,
         "username": username,
         "name": f"DeepSeek Web ({disp_name})" if disp_name else "DeepSeek Web (Auth)",
     }
+    if parsed.get("userAgent"):
+        result["user_agent"] = str(parsed["userAgent"])
+    if parsed.get("locale"):
+        result["locale"] = str(parsed["locale"])
+    if parsed.get("timezoneOffset") is not None:
+        result["timezone_offset"] = str(parsed["timezoneOffset"])
+    if parsed.get("deviceId"):
+        result["device_id"] = str(parsed["deviceId"])
+    if parsed.get("shumeiDeviceId"):
+        result["shumei_device_id"] = str(parsed["shumeiDeviceId"])
+    return result
 
 
 async def extract_claude_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str, Any]:

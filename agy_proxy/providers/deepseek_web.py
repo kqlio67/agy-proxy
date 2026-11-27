@@ -1,7 +1,8 @@
 """
 DeepSeek Web (chat.deepseek.com) provider adapter.
-Reverse-engineered from chat.deepseek.com HAR capture and API endpoints:
-- Auth: Bearer userToken (extracted from HAR or browser localStorage)
+Reverse-engineered from chat.deepseek.com HAR capture (v2.10.0) and API endpoints:
+- Auth: Bearer userToken (extracted from HAR or Chrome CDP localStorage)
+- Client identity: Synchronized v2.10.0 headers, device ID, hif-leim token, and Shumei device profile
 - PoW: DeepSeekHashV1 challenge solver via WASM / deepseek_pow
 - Models: deepseek-chat (V3) and deepseek-reasoner (R1 with thinking tokens)
 - Streaming: Server-Sent Events (SSE) with fragment tracking for thoughts and content.
@@ -11,10 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from datetime import datetime
 import hashlib
 import json
 import logging
-import os
 import re
 import time
 import uuid
@@ -37,6 +38,199 @@ from agy_proxy.providers.web_prompt_utils import (
 
 logger = logging.getLogger("agy_proxy.providers.deepseek_web")
 
+_MAX_SESSION_TOKENS = 56000
+_MAX_CACHED_SESSIONS = 200
+
+DEFAULT_CLIENT_VERSION = "2.10.0"
+DEFAULT_CLIENT_BUNDLE_ID = "com.deepseek.chat"
+DEFAULT_CLIENT_LOCALE = "en_US"
+HIF_LEIM_URL = "https://hif-leim.deepseek.com/query"
+
+_CLIENT_PROFILES: dict[str, dict[str, Any]] = {
+    "web": {
+        "user_agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+        ),
+        "sec_ch_ua": '"Google Chrome";v="137", "Chromium";v="137", "Not/A)Brand";v="24"',
+        "sec_ch_ua_mobile": "?0",
+        "sec_ch_ua_platform": '"Linux"',
+        "x_client_platform": "web",
+        "x_device_model": "",
+        "include_origin": True,
+    },
+    "mobile_web": {
+        "user_agent": (
+            "Mozilla/5.0 (Linux; Android 14; SM-A556B) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36"
+        ),
+        "sec_ch_ua": '"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"',
+        "sec_ch_ua_mobile": "?1",
+        "sec_ch_ua_platform": '"Android"',
+        "x_client_platform": "web",
+        "x_device_model": "",
+        "include_origin": True,
+    },
+    "android": {
+        "user_agent": f"DeepSeek/{DEFAULT_CLIENT_VERSION} Android/34",
+        "sec_ch_ua": None,
+        "sec_ch_ua_mobile": None,
+        "sec_ch_ua_platform": None,
+        "x_client_platform": "android",
+        "x_device_model": "SM-A556B",
+        "include_origin": False,
+    },
+}
+
+_HAR_HEADER_TO_FIELD = {
+    "user-agent": "user_agent",
+    "sec-ch-ua": "sec_ch_ua",
+    "sec-ch-ua-mobile": "sec_ch_ua_mobile",
+    "sec-ch-ua-platform": "sec_ch_ua_platform",
+    "x-client-platform": "client_platform",
+    "x-client-version": "client_version",
+    "x-client-locale": "client_locale",
+    "x-client-bundle-id": "client_bundle_id",
+    "x-client-timezone-offset": "timezone_offset",
+    "x-device-id": "device_id",
+    "x-device-model": "device_model",
+    "x-hif-leim": "hif_leim",
+}
+
+
+def _get_local_timezone_offset() -> str:
+    """Returns the local UTC offset in seconds as a string (e.g. '7200')."""
+    offset = datetime.now().astimezone().utcoffset()
+    return str(int(offset.total_seconds())) if offset is not None else "0"
+
+
+def _decode_har_response_text(content: dict[str, Any]) -> str:
+    """Decodes HAR response content text, handling optional base64 encoding."""
+    text = content.get("text", "")
+    if not text:
+        return ""
+    if content.get("encoding") == "base64":
+        try:
+            return base64.b64decode(text).decode("utf-8", errors="replace")
+        except Exception:
+            return ""
+    return text
+
+
+def _load_har_payload(raw_or_path: str | dict[str, Any]) -> tuple[Any, str | None]:
+    """Parses raw HAR path, JSON text, dict, or raw bearer token string."""
+    if not raw_or_path:
+        return None, None
+    if isinstance(raw_or_path, dict):
+        return raw_or_path, None
+
+    trimmed = raw_or_path.strip()
+    if (trimmed.startswith("/") or trimmed.endswith(".har")) and Path(trimmed).is_file():
+        try:
+            with open(trimmed, "r", encoding="utf-8") as f:
+                return json.load(f), None
+        except Exception as e:
+            logger.warning("Failed to parse HAR file %s: %s", trimmed, e)
+            return trimmed, None
+    if trimmed.startswith("{") and trimmed.endswith("}"):
+        try:
+            return json.loads(trimmed), None
+        except Exception:
+            return trimmed, None
+
+    cleaned = trimmed.removeprefix("Bearer ").strip()
+    if len(cleaned) > 20 and not cleaned.startswith("{"):
+        return None, cleaned
+    return trimmed, None
+
+
+def extract_deepseek_session_from_har(raw_or_path: str | dict[str, Any]) -> dict[str, Any]:
+    """
+    Extracts token, user identity, client headers, device ID, hif-leim, and Shumei device ID
+    from a HAR file, raw HAR JSON text/dict, or plain bearer token string.
+    """
+    session: dict[str, Any] = {
+        "token": None,
+        "email": None,
+        "user_id": None,
+        "user_agent": None,
+        "sec_ch_ua": None,
+        "sec_ch_ua_mobile": None,
+        "sec_ch_ua_platform": None,
+        "client_platform": None,
+        "client_version": None,
+        "client_locale": None,
+        "client_bundle_id": None,
+        "timezone_offset": None,
+        "device_id": None,
+        "device_model": None,
+        "shumei_device_id": None,
+        "hif_leim": None,
+    }
+
+    data, raw_token = _load_har_payload(raw_or_path)
+    if raw_token:
+        session["token"] = raw_token
+        return session
+    if not isinstance(data, dict):
+        return session
+
+    entries = data.get("log", {}).get("entries", [])
+    for e in reversed(entries):
+        req = e.get("request", {})
+        resp = e.get("response", {})
+        url = req.get("url", "")
+        text = _decode_har_response_text(resp.get("content", {}))
+
+        # 1. Extract user token and profile from /users/current or biz_data responses
+        if not session["token"] and text and ('"token"' in text or "token" in text) and ('"user"' in text or "biz_data" in text):
+            try:
+                payload = json.loads(text)
+                b_data = payload.get("data", {}).get("biz_data", {})
+                if b_data and isinstance(b_data, dict):
+                    u = b_data.get("user") or b_data
+                    if isinstance(u, dict) and u.get("token"):
+                        session["token"] = u.get("token")
+                        session["email"] = u.get("email")
+                        session["user_id"] = u.get("id")
+            except Exception:
+                pass
+
+        # 2. Extract hif-leim value from hif-leim.deepseek.com/query response if not captured in request headers
+        if not session["hif_leim"] and "hif-leim.deepseek.com/query" in url and text:
+            try:
+                hif_val = json.loads(text).get("data", {}).get("biz_data", {}).get("value")
+                if hif_val:
+                    session["hif_leim"] = str(hif_val)
+            except Exception:
+                pass
+
+        # 3. Extract client headers & Authorization from DeepSeek requests
+        if "deepseek.com" in url or not url:
+            for h in req.get("headers", []):
+                h_name = str(h.get("name", "")).lower()
+                h_val = str(h.get("value", ""))
+                if h_name == "authorization" and not session["token"] and "Bearer " in h_val:
+                    session["token"] = h_val.replace("Bearer ", "").strip()
+                elif h_name in _HAR_HEADER_TO_FIELD:
+                    field = _HAR_HEADER_TO_FIELD[h_name]
+                    if session[field] is None:
+                        session[field] = h_val
+
+        # 4. Extract shumei_device_id from /chat/completion POST payload
+        if not session["shumei_device_id"] and "/api/v0/chat/completion" in url:
+            post_text = req.get("postData", {}).get("text", "")
+            if post_text and "shumei_device_id" in post_text:
+                try:
+                    body = json.loads(post_text)
+                    smid = body.get("shumei_device_id")
+                    if isinstance(smid, str) and smid:
+                        session["shumei_device_id"] = smid
+                except Exception:
+                    pass
+
+    return session
+
 
 def extract_deepseek_token_from_har(raw_or_path: str | dict[str, Any]) -> tuple[str | None, str | None, str | None]:
     """
@@ -45,73 +239,8 @@ def extract_deepseek_token_from_har(raw_or_path: str | dict[str, Any]) -> tuple[
     - Raw HAR JSON text or dict
     - Plain token string (starts with BDW/ or dsu... or raw bearer)
     """
-    if not raw_or_path:
-        return None, None, None
-
-    token: str | None = None
-    email: str | None = None
-    user_id: str | None = None
-
-    data: Any = raw_or_path
-
-    # Check if string is a file path
-    if isinstance(raw_or_path, str):
-        trimmed = raw_or_path.strip()
-        if (trimmed.startswith("/") or trimmed.endswith(".har")) and Path(trimmed).is_file():
-            try:
-                with open(trimmed, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception as e:
-                logger.warning("Failed to parse HAR file %s: %s", trimmed, e)
-                data = trimmed
-        elif trimmed.startswith("{") and trimmed.endswith("}"):
-            try:
-                data = json.loads(trimmed)
-            except Exception:
-                data = trimmed
-        else:
-            # Maybe a raw token string or Bearer prefix
-            cleaned = trimmed.removeprefix("Bearer ").strip()
-            if len(cleaned) > 20 and not cleaned.startswith("{"):
-                return cleaned, None, None
-
-    if isinstance(data, dict):
-        # Scan HAR entries in reverse to get the most recent session/login token
-        entries = data.get("log", {}).get("entries", [])
-        for e in reversed(entries):
-            # Check response content for user profile / token
-            text = e.get("response", {}).get("content", {}).get("text", "")
-            if text and ("\"token\"" in text or "token" in text) and ("\"user\"" in text or "biz_data" in text):
-                try:
-                    payload = json.loads(text)
-                    b_data = payload.get("data", {}).get("biz_data", {})
-                    if b_data and isinstance(b_data, dict):
-                        u = b_data.get("user") or b_data
-                        if isinstance(u, dict) and u.get("token"):
-                            token = u.get("token")
-                            email = u.get("email")
-                            user_id = u.get("id")
-                            break
-                except Exception:
-                    pass
-
-        # Also check request headers for Authorization if not stripped
-        if not token:
-            for e in reversed(entries):
-                for h in e.get("request", {}).get("headers", []):
-                    if h.get("name", "").lower() == "authorization":
-                        v = h.get("value", "")
-                        if "Bearer " in v:
-                            token = v.replace("Bearer ", "").strip()
-                            break
-                if token:
-                    break
-
-    return token, email, user_id
-
-
-_MAX_SESSION_TOKENS = 56000
-_MAX_CACHED_SESSIONS = 200
+    session = extract_deepseek_session_from_har(raw_or_path)
+    return session["token"], session["email"], session["user_id"]
 
 
 def _normalize_tool_calls_for_hash(tool_calls: Any) -> list[tuple[str, str]]:
@@ -147,8 +276,9 @@ def _hash_turn_prefix(prefix_msgs: list[dict[str, Any]]) -> str:
 
 class DeepSeekWebProvider(BaseExternalProvider):
     """
-    Direct web adapter for chat.deepseek.com web sessions.
-    Bypasses official paid API requirements by leveraging the web session token and PoW solver.
+    Direct web adapter for chat.deepseek.com (v2.10.0) sessions.
+    Supports synchronized browser/mobile-web fingerprints, hif-leim header fetching,
+    Shumei device profile attachment, PoW solving, and multi-turn session reuse.
     """
 
     DEFAULT_BASE_URL = "https://chat.deepseek.com/api/v0"
@@ -171,24 +301,86 @@ class DeepSeekWebProvider(BaseExternalProvider):
         self._cdp_cooldown_sec: float = 30.0
         self._cdp_lock = asyncio.Lock()
 
+        # Synchronized client fingerprint / session metadata (hydrated from HAR or CDP when available)
+        self._client_ua: str | None = None
+        self._sec_ch_ua: str | None = None
+        self._sec_ch_ua_mobile: str | None = None
+        self._sec_ch_ua_platform: str | None = None
+        self._client_platform: str | None = None
+        self._client_version: str | None = None
+        self._client_locale: str | None = None
+        self._client_bundle_id: str | None = None
+        self._timezone_offset: str | None = None
+        self._device_id: str | None = None
+        self._device_model: str | None = None
+        self._shumei_device_id: str | None = None
+        self._hif_leim: str | None = None
+        self._hif_leim_expires_at: float = 0.0
+        self._har_metadata_checked: bool = False
+
+    def _apply_session_metadata(self, meta: dict[str, Any]) -> None:
+        """Applies extracted HAR or CDP client metadata onto this provider instance."""
+        if meta.get("email"):
+            self.cached_user_email = str(meta["email"])
+        if meta.get("user_id"):
+            self.cached_user_id = str(meta["user_id"])
+
+        for meta_key, attr in (
+            ("user_agent", "_client_ua"),
+            ("sec_ch_ua", "_sec_ch_ua"),
+            ("sec_ch_ua_mobile", "_sec_ch_ua_mobile"),
+            ("sec_ch_ua_platform", "_sec_ch_ua_platform"),
+            ("client_platform", "_client_platform"),
+            ("client_version", "_client_version"),
+            ("client_locale", "_client_locale"),
+            ("locale", "_client_locale"),
+            ("client_bundle_id", "_client_bundle_id"),
+            ("timezone_offset", "_timezone_offset"),
+            ("device_id", "_device_id"),
+            ("shumei_device_id", "_shumei_device_id"),
+        ):
+            val = meta.get(meta_key)
+            if val:
+                setattr(self, attr, str(val))
+
+        if meta.get("device_model") is not None:
+            self._device_model = str(meta["device_model"])
+        if meta.get("hif_leim"):
+            self._hif_leim = str(meta["hif_leim"])
+            # HAR hif-leim may be stale; keep a short grace window only if none fetched live
+            if self._hif_leim_expires_at == 0.0:
+                self._hif_leim_expires_at = time.time() + 120.0
+
+    def _hydrate_from_har(self, require_token_match: str | None = None) -> str | None:
+        """Scans portable HAR search paths and hydrates token and/or matching session metadata."""
+        from agy_proxy.config import get_har_search_paths
+
+        for candidate_har in get_har_search_paths(["chat.deepseek.com.har"], ["*deepseek*.har"]):
+            if not candidate_har.is_file():
+                continue
+            session = extract_deepseek_session_from_har(str(candidate_har))
+            tok = session.get("token")
+            if not tok:
+                continue
+            if require_token_match and tok != require_token_match:
+                continue
+            self._apply_session_metadata(session)
+            return str(tok)
+        return None
+
     @property
     def token(self) -> str:
-        """Returns the active userToken."""
+        """Returns the active userToken, hydrating from local HAR if configured key is empty."""
         t = (self.config.api_key or "").strip()
         if not t:
-            # Check standard portable HAR search paths (~/.config/agy-proxy/har, ~/Downloads, ~, cwd)
-            from agy_proxy.config import get_har_search_paths
-            for candidate_har in get_har_search_paths(["chat.deepseek.com.har"], ["*deepseek*.har"]):
-                if candidate_har.is_file():
-                    tok, email, uid = extract_deepseek_token_from_har(str(candidate_har))
-                    if tok:
-                        t = tok
-                        self.config.api_key = t
-                        if email:
-                            self.cached_user_email = email
-                        if uid:
-                            self.cached_user_id = uid
-                        break
+            found = self._hydrate_from_har(require_token_match=None)
+            if found:
+                t = found
+                self.config.api_key = t
+                self._har_metadata_checked = True
+        elif not self._har_metadata_checked:
+            self._har_metadata_checked = True
+            self._hydrate_from_har(require_token_match=t)
         return t
 
     @token.setter
@@ -199,11 +391,47 @@ class DeepSeekWebProvider(BaseExternalProvider):
         if hasattr(self, "_api_key"):
             self._api_key = clean
 
+    def _ensure_device_id(self) -> str:
+        """Returns hydrated device ID or a stable UUIDv5 derived from the active token."""
+        if self._device_id:
+            return self._device_id
+        seed = (self.config.api_key or self.id or "deepseek-web").strip()
+        self._device_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"deepseek-device:{seed}"))
+        return self._device_id
+
+    def _resolve_profile_name(self) -> str:
+        """Determines active header profile ('web', 'mobile_web', or 'android')."""
+        cfg_headers = self.config.headers or {}
+        explicit = str(cfg_headers.get("x-client-profile") or "").strip().lower()
+        if explicit in _CLIENT_PROFILES:
+            return explicit
+        if self._client_ua and "Mobile" in self._client_ua and "Android" in self._client_ua:
+            return "mobile_web"
+        return "web"
+
+    def _persist_refreshed_config(self, new_token: str, new_name: str | None) -> None:
+        """Persists refreshed token and display name to external_provider_manager if active."""
+        try:
+            from agy_proxy.providers import external_provider_manager
+            if not external_provider_manager:
+                return
+            existing = external_provider_manager.providers.get(self.id)
+            if not existing:
+                return
+            existing.api_key = new_token
+            if new_name:
+                existing.name = new_name
+            if not existing.models and self.config.models:
+                existing.models = list(self.config.models)
+            external_provider_manager.save()
+        except Exception as save_err:
+            logger.debug("[DeepSeek Web] Failed to persist refreshed config: %s", save_err)
+
     async def _attempt_cdp_token_refresh(self) -> bool:
         """
-        Attempts transparently to extract and update userToken via Chrome CDP.
-        Enforces cooldown and anti-hammering guards to prevent repeated knocks
-        and protect user account from security blocks.
+        Attempts transparently to extract and update userToken (and browser fingerprint)
+        via Chrome CDP. Enforces cooldown and anti-hammering guards to prevent repeated
+        knocks and protect user account from security blocks.
         """
         async with self._cdp_lock:
             now = time.time()
@@ -236,86 +464,183 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 if new_token == self.token and self._last_rejected_token:
                     return False
 
-                # Fresh token acquired
                 self.token = new_token
                 self.config.api_key = new_token
                 self._last_rejected_token = None
+                self._apply_session_metadata(refreshed)
 
-                if refreshed.get("email"):
-                    self.cached_user_email = refreshed["email"]
-                if refreshed.get("username"):
-                    self.cached_user_id = refreshed["username"]
+                if refreshed.get("username") and not self.cached_user_id:
+                    self.cached_user_id = str(refreshed["username"])
                 if refreshed.get("name"):
-                    self.config.name = refreshed["name"]
-                try:
-                    from agy_proxy.providers import external_provider_manager
-                    if external_provider_manager:
-                        existing = external_provider_manager.providers.get(self.id)
-                        if existing:
-                            existing.api_key = new_token
-                            if refreshed.get("name"):
-                                existing.name = refreshed["name"]
-                            if not existing.models and self.config.models:
-                                existing.models = list(self.config.models)
-                        else:
-                            external_provider_manager.providers[self.id] = self.config
-                        external_provider_manager.save()
-                except Exception as save_err:
-                    logger.debug("[DeepSeek Web] Failed to persist refreshed config: %s", save_err)
+                    self.config.name = str(refreshed["name"])
+
+                self._persist_refreshed_config(new_token, refreshed.get("name"))
                 logger.info("[DeepSeek Web] Successfully refreshed userToken via CDP with fresh credentials")
                 return True
             except Exception as ref_err:
                 logger.debug("[DeepSeek Web] Inline CDP token refresh attempt failed: %s", ref_err)
             return False
 
-    def get_auth_headers(self) -> dict[str, str]:
-        """Constructs headers required by DeepSeek Web endpoints."""
+    def get_auth_headers(self, referer: str | None = None, include_origin: bool | None = None) -> dict[str, str]:
+        """Constructs v2.10.0 headers synchronized with the active browser/HAR session."""
         tok = self.token
-        headers = {
+        profile_name = self._resolve_profile_name()
+        profile = _CLIENT_PROFILES[profile_name]
+        use_origin = profile["include_origin"] if include_origin is None else include_origin
+
+        headers: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "*/*",
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
-            "x-client-platform": "web",
-            "x-client-version": "2.7.1",
-            "x-client-locale": "en_US",
-            "Origin": "https://chat.deepseek.com",
-            "Referer": "https://chat.deepseek.com/",
+            "User-Agent": self._client_ua or profile["user_agent"],
+            "x-client-platform": self._client_platform or profile["x_client_platform"],
+            "x-client-version": self._client_version or DEFAULT_CLIENT_VERSION,
+            "x-client-locale": self._client_locale or DEFAULT_CLIENT_LOCALE,
+            "x-client-bundle-id": self._client_bundle_id or DEFAULT_CLIENT_BUNDLE_ID,
+            "x-client-timezone-offset": self._timezone_offset or _get_local_timezone_offset(),
+            "x-device-id": self._ensure_device_id(),
+            "x-device-model": self._device_model if self._device_model is not None else profile["x_device_model"],
+            "Referer": referer or "https://chat.deepseek.com/",
         }
+
+        if profile_name != "android":
+            effective_ua = headers["User-Agent"]
+            sec_ch_ua = self._sec_ch_ua
+            if not sec_ch_ua:
+                m = re.search(r"Chrome/(\d+)", effective_ua)
+                sec_ch_ua = (
+                    f'"Not-A.Brand";v="99", "Google Chrome";v="{m.group(1)}", "Chromium";v="{m.group(1)}"'
+                    if m
+                    else profile["sec_ch_ua"]
+                )
+            sec_ch_mobile = self._sec_ch_ua_mobile or profile["sec_ch_ua_mobile"]
+            sec_ch_platform = self._sec_ch_ua_platform or profile["sec_ch_ua_platform"]
+            if sec_ch_ua:
+                headers["sec-ch-ua"] = sec_ch_ua
+            if sec_ch_mobile:
+                headers["sec-ch-ua-mobile"] = sec_ch_mobile
+            if sec_ch_platform:
+                headers["sec-ch-ua-platform"] = sec_ch_platform
+
+        if use_origin and profile_name != "android":
+            headers["Origin"] = "https://chat.deepseek.com"
         if tok:
             headers["Authorization"] = f"Bearer {tok}"
+
         if self.config.headers:
-            headers.update(self.config.headers)
+            for k, v in self.config.headers.items():
+                if k.lower() in ("x-client-profile", "x-shumei-device-id"):
+                    continue
+                headers[k] = v
         return headers
+
+    async def _ensure_hif_leim(self, client: httpx.AsyncClient) -> str | None:
+        """
+        Fetches and caches the short-lived routing/integrity token from hif-leim.deepseek.com/query.
+        Fails softly so chat requests still proceed in offline/mocked environments.
+        """
+        now = time.time()
+        if self._hif_leim and now < self._hif_leim_expires_at:
+            return self._hif_leim
+
+        if not hasattr(client, "get"):
+            return self._hif_leim
+
+        try:
+            headers = self.get_auth_headers(referer="https://chat.deepseek.com/", include_origin=True)
+            headers.pop("Authorization", None)
+            headers.pop("Content-Type", None)
+            headers.pop("x-device-id", None)
+            headers.pop("x-device-model", None)
+            resp = await client.get(HIF_LEIM_URL, headers=headers, timeout=4.0)
+            if getattr(resp, "status_code", None) == 200:
+                payload = resp.json()
+                val = payload.get("data", {}).get("biz_data", {}).get("value")
+                if val:
+                    ttl = 600.0
+                    raw_ttl = getattr(resp, "headers", {}).get("x-hif-ttl")
+                    if raw_ttl:
+                        try:
+                            ttl = max(30.0, float(raw_ttl))
+                        except Exception:
+                            pass
+                    self._hif_leim = str(val)
+                    self._hif_leim_expires_at = time.time() + ttl
+                    return self._hif_leim
+        except Exception as e:
+            logger.debug("[DeepSeek Web] Optional hif-leim fetch skipped: %s", e)
+        return self._hif_leim
+
+    async def check_device(self, client: httpx.AsyncClient | None = None) -> str | None:
+        """
+        Calls /api/v0/users/auth_token/check_device and applies any server-issued token rotation.
+        Returns rotated token string if rotated, else None.
+        """
+        if not self.token:
+            return None
+        http_client = client or await self.get_http_client()
+        if not hasattr(http_client, "post"):
+            return None
+        try:
+            headers = self.get_auth_headers()
+            body = {
+                "device_id": self._ensure_device_id(),
+                "device_model": self._device_model or "",
+            }
+            resp = await http_client.post(
+                f"{self.base_url}/users/auth_token/check_device",
+                headers=headers,
+                json=body,
+                timeout=8.0,
+            )
+            if getattr(resp, "status_code", None) == 200:
+                data = resp.json()
+                if data.get("code") == 0:
+                    rotated = data.get("data", {}).get("biz_data", {}).get("rotate")
+                    if isinstance(rotated, str) and rotated.strip():
+                        new_tok = rotated.strip()
+                        self.token = new_tok
+                        self._persist_refreshed_config(new_tok, None)
+                        logger.info("[DeepSeek Web] Applied rotated userToken from check_device")
+                        return new_tok
+        except Exception as e:
+            logger.debug("[DeepSeek Web] check_device check skipped: %s", e)
+        return None
+
+    async def _post_with_cdp_refresh(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        json_body: dict[str, Any],
+        error_prefix: str,
+    ) -> dict[str, Any]:
+        """Posts JSON to DeepSeek API, refreshing via CDP once if INVALID_TOKEN is returned."""
+        headers = self.get_auth_headers()
+        resp = await client.post(url, headers=headers, json=json_body, timeout=10.0)
+        if resp.status_code != 200:
+            raise RuntimeError(f"{error_prefix} ({resp.status_code}): {resp.text}")
+        data = resp.json()
+
+        if data.get("code") != 0 and data.get("msg") == "INVALID_TOKEN":
+            self._last_rejected_token = self.token
+            if await self._attempt_cdp_token_refresh():
+                headers = self.get_auth_headers()
+                retry_resp = await client.post(url, headers=headers, json=json_body, timeout=10.0)
+                if retry_resp.status_code == 200:
+                    data = retry_resp.json()
+
+        return data
 
     async def _solve_pow_challenge(self, client: httpx.AsyncClient, target_path: str = "/api/v0/chat/completion") -> str:
         """
         Requests and solves a Proof-of-Work challenge using DeepSeekHashV1 via deepseek_pow WASM.
         Returns base64-encoded x-ds-pow-response header.
         """
-        headers = self.get_auth_headers()
-        ch_resp = await client.post(
+        ch_data = await self._post_with_cdp_refresh(
+            client,
             f"{self.base_url}/chat/create_pow_challenge",
-            headers=headers,
-            json={"target_path": target_path},
-            timeout=10.0,
+            {"target_path": target_path},
+            "DeepSeek PoW creation failed with status",
         )
-        if ch_resp.status_code != 200:
-            raise RuntimeError(f"DeepSeek PoW creation failed with status {ch_resp.status_code}: {ch_resp.text}")
-
-        ch_data = ch_resp.json()
-        if ch_data.get("code") != 0 and ch_data.get("msg") == "INVALID_TOKEN":
-            self._last_rejected_token = self.token
-            if await self._attempt_cdp_token_refresh():
-                headers = self.get_auth_headers()
-                ch_resp = await client.post(
-                    f"{self.base_url}/chat/create_pow_challenge",
-                    headers=headers,
-                    json={"target_path": target_path},
-                    timeout=10.0,
-                )
-                if ch_resp.status_code == 200:
-                    ch_data = ch_resp.json()
-
         if ch_data.get("code") != 0:
             raise RuntimeError(f"DeepSeek PoW error: {ch_data.get('msg')}")
 
@@ -356,30 +681,12 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
     async def _create_chat_session(self, client: httpx.AsyncClient) -> str:
         """Creates a new ephemeral chat session ID on DeepSeek Web."""
-        headers = self.get_auth_headers()
-        resp = await client.post(
+        data = await self._post_with_cdp_refresh(
+            client,
             f"{self.base_url}/chat_session/create",
-            headers=headers,
-            json={},
-            timeout=10.0,
+            {},
+            "Failed to create DeepSeek chat session",
         )
-        if resp.status_code != 200:
-            raise RuntimeError(f"Failed to create DeepSeek chat session ({resp.status_code}): {resp.text}")
-        data = resp.json()
-
-        # If token is invalid, attempt transparent refresh via Chrome CDP if available
-        if data.get("code") != 0 and data.get("msg") == "INVALID_TOKEN":
-            self._last_rejected_token = self.token
-            if await self._attempt_cdp_token_refresh():
-                headers = self.get_auth_headers()
-                retry_resp = await client.post(
-                    f"{self.base_url}/chat_session/create",
-                    headers=headers,
-                    json={},
-                    timeout=10.0,
-                )
-                if retry_resp.status_code == 200:
-                    data = retry_resp.json()
 
         if data.get("code") != 0:
             msg = data.get("msg")
@@ -400,7 +707,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
         """Tests user token validity against /api/v0/users/current."""
         t0 = time.time()
         client = await self.get_http_client()
-        headers = self.get_auth_headers()
+        headers = self.get_auth_headers(include_origin=False)
 
         if not self.token:
             return {
@@ -433,6 +740,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 user_id = biz.get("id") or "unknown"
                 self.cached_user_email = email
                 self.cached_user_id = user_id
+                await self.check_device(client)
                 return {
                     "ok": True,
                     "success": True,
@@ -536,9 +844,8 @@ class DeepSeekWebProvider(BaseExternalProvider):
     async def stream_chat(self, payload: dict[str, Any]) -> AsyncGenerator[dict[str, Any], None]:
         """
         Streams completion from DeepSeek Web with multi-turn session reuse,
-        automatic overflow rotation, PoW solving, and DSML tool-call parsing.
+        automatic overflow rotation, PoW solving, hif-leim/Shumei metadata, and DSML tool-call parsing.
         """
-        # Proactively attempt CDP sync if token is completely empty
         if not self.token:
             await self._attempt_cdp_token_refresh()
 
@@ -570,11 +877,13 @@ class DeepSeekWebProvider(BaseExternalProvider):
         role_chunk_yielded = False
         dsml_parser = _DSMLStreamParser(req_id, model, schema_map)
         emitted_content: list[str] = []
+        emitted_reasoning: list[str] = []
         emitted_tool_calls: list[dict[str, Any]] = []
         response_message_id: int | None = None
         accumulated_tokens = 0
         sess_id: str | None = None
         yielded_any_output = False
+        last_prompt_chars = 0
 
         def _collect_and_emit(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             nonlocal yielded_any_output
@@ -584,6 +893,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                     emitted_content.append(delta["content"])
                     yielded_any_output = True
                 if delta.get("reasoning_content"):
+                    emitted_reasoning.append(delta["reasoning_content"])
                     yielded_any_output = True
                 if delta.get("tool_calls"):
                     emitted_tool_calls.extend(delta["tool_calls"])
@@ -591,7 +901,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
             return chunks
 
         def _emit_fragment_text(frag_type: str, text: str) -> list[dict[str, Any]]:
-            if not text:
+            if not text or frag_type == "SEARCH":
                 return []
             if frag_type == "THINK":
                 return _collect_and_emit([{
@@ -603,9 +913,13 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 }])
             return _collect_and_emit(dsml_parser.feed(text))
 
-        # Up to 3 attempts:
-        # 1) Try continuing existing chat session (if cached)
-        # 2) Rotate to fresh session (or compact more aggressively if DeepSeek returns input_exceeds_limit)
+        # Best-effort fetch of hif-leim token before starting completion attempts
+        hif_leim = await self._ensure_hif_leim(client)
+        shumei_id = (
+            self._shumei_device_id
+            or (self.config.headers or {}).get("x-shumei-device-id")
+        )
+
         prompt_char_budget = 100_000
         last_stream_error: str | None = None
         for attempt in range(3):
@@ -622,12 +936,15 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 accumulated_tokens = 0
                 model_type = "deepseek-reasoner" if is_reasoning else "default"
                 prompt_text = self._format_prompt(messages, tools=tools or None, max_prompt_chars=prompt_char_budget)
+            last_prompt_chars = len(prompt_text)
 
             pow_header = await self._solve_pow_challenge(client, target_path="/api/v0/chat/completion")
-            headers = self.get_auth_headers()
+            headers = self.get_auth_headers(referer=f"https://chat.deepseek.com/a/chat/s/{sess_id}")
             headers["x-ds-pow-response"] = pow_header
+            if hif_leim:
+                headers.setdefault("x-hif-leim", hif_leim)
 
-            req_body = {
+            req_body: dict[str, Any] = {
                 "chat_session_id": sess_id,
                 "parent_message_id": parent_msg_id,
                 "model_type": model_type,
@@ -638,6 +955,8 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 "action": None,
                 "preempt": False,
             }
+            if shumei_id:
+                req_body["shumei_device_id"] = shumei_id
 
             should_retry_fresh = False
             should_retry_compact = False
@@ -698,9 +1017,14 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
                 current_fragment_type = "THINK" if is_reasoning else "RESPONSE"
                 seen_fragment_ids: set[Any] = set()
+                last_event_name: str | None = None
 
                 async for line in resp.aiter_lines():
                     if not line:
+                        last_event_name = None
+                        continue
+                    if line.startswith("event:"):
+                        last_event_name = line[6:].strip()
                         continue
                     if not line.startswith("data: "):
                         if line.startswith("{") and not yielded_any_output:
@@ -740,9 +1064,16 @@ class DeepSeekWebProvider(BaseExternalProvider):
                     if not isinstance(ev, dict):
                         continue
 
-                    # Track session message IDs and token usage
+                    cur_event = last_event_name
+                    last_event_name = None
+
                     if ev.get("response_message_id") is not None:
                         response_message_id = ev["response_message_id"]
+
+                    if cur_event in ("ready", "update_session", "update_chat_status", "update_file", "title"):
+                        continue
+                    if cur_event == "close":
+                        break
 
                     # Handle DeepSeek SSE error/hint events (e.g. event: hint -> input_exceeds_limit)
                     if ev.get("type") == "error" or ev.get("finish_reason") == "input_exceeds_limit" or ev.get("code") not in (None, 0):
@@ -774,7 +1105,6 @@ class DeepSeekWebProvider(BaseExternalProvider):
                             if isinstance(patch, dict) and patch.get("p") == "accumulated_token_usage" and isinstance(patch.get("v"), (int, float)):
                                 accumulated_tokens = int(patch["v"])
 
-                    # 1. Full response object or fragment list update
                     frags_to_process: list[dict[str, Any]] = []
                     finished = False
                     if "v" in ev and isinstance(ev["v"], dict) and "response" in ev["v"]:
@@ -802,7 +1132,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                     if finished:
                         break
 
-                    # 2. Streamed content delta (append to current fragment)
+                    # Streamed content delta (append to current fragment)
                     token_delta: str | None = None
                     if ev.get("p") == "response/fragments/-1/content" and ev.get("o") == "APPEND" and isinstance(ev.get("v"), str):
                         token_delta = ev["v"]
@@ -827,7 +1157,6 @@ class DeepSeekWebProvider(BaseExternalProvider):
         for chunk in _collect_and_emit(dsml_parser.flush()):
             yield chunk
 
-        # Surface any unrecoverable DeepSeek Web error instead of returning a silent empty turn
         if last_stream_error and not yielded_any_output:
             yield {
                 "id": req_id,
@@ -842,7 +1171,21 @@ class DeepSeekWebProvider(BaseExternalProvider):
             }
             return
 
-        # Persist session state so the next turn reuses this exact chat session
+        if not yielded_any_output:
+            logger.warning("[DeepSeek Web] Stream finished with no output fragments (session=%s)", sess_id)
+            yield {
+                "id": req_id,
+                "object": "chat.completion.chunk",
+                "created": int(time.time()),
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "delta": {"content": "[DeepSeek Web Error: Upstream returned an empty response]"},
+                    "finish_reason": "stop",
+                }],
+            }
+            return
+
         if sess_id and response_message_id is not None and (emitted_content or emitted_tool_calls):
             next_turns = prefix_msgs + latest_msgs + [{
                 "role": "assistant",
@@ -852,7 +1195,12 @@ class DeepSeekWebProvider(BaseExternalProvider):
             next_hash = _hash_turn_prefix(next_turns)
             self._save_session_state(is_reasoning, next_hash, sess_id, response_message_id, accumulated_tokens)
 
-        # Final stop chunk
+        prompt_tok = max(1, last_prompt_chars // 4) if last_prompt_chars else 0
+        reasoning_tok = len("".join(emitted_reasoning)) // 4
+        content_tok = len("".join(emitted_content)) // 4
+        completion_tok = max(1, content_tok + reasoning_tok)
+        total_tok = accumulated_tokens or (prompt_tok + completion_tok)
+
         yield {
             "id": req_id,
             "object": "chat.completion.chunk",
@@ -863,6 +1211,12 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 "delta": {},
                 "finish_reason": "tool_calls" if dsml_parser.emitted_tool_calls else "stop",
             }],
+            "usage": {
+                "prompt_tokens": prompt_tok,
+                "completion_tokens": completion_tok,
+                "total_tokens": total_tok,
+                "completion_tokens_details": {"reasoning_tokens": reasoning_tok},
+            },
         }
 
     async def stream_chat_completion(self, payload: dict[str, Any]) -> AsyncGenerator[str, None]:

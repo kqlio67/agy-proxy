@@ -1985,6 +1985,49 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         js = js[:m_elc_catch.start()] + new_catch + js[m_elc_catch.end():]
         logger.info(f"Patched {fn_name}: Auto-retries with fresh cascadeId on already-exists collision")
 
+    # 1.21 Disable Google-internal Magic Workspace (CreateMagicProject RPC is unimplemented in external builds).
+    # Setting userCohort="google" activates projectsCustomizations' Google-internal override (magicWorkspaceEnabled:!0),
+    # which automatically turns on Magic Workspace on new conversations and fails with:
+    #   ConnectError: [unimplemented] unimplemented: CreateMagicProject is not available in external builds
+    magic_proj_pat = re.compile(
+        r'(magicWorkspaceEnabled:!1,[^{}]+\},applyFirst:\[)'
+        r'\{runtimeGating:\{userCohort:\["google"\],host:\[[A-Za-z0-9_$]+\.Extension\]\},feature:[A-Za-z0-9_$]+\},'
+        r'\{runtimeGating:\{userCohort:\["google"\]\},feature:[A-Za-z0-9_$]+\},'
+    )
+    js, magic_proj_count = magic_proj_pat.subn(r"\1", js)
+    if magic_proj_count:
+        logger.info("Patched projectsCustomizations: Removed Google-internal Magic Workspace cohort override")
+
+    if "magicWorkspaceEnabled:!0" in js:
+        js = js.replace("magicWorkspaceEnabled:!0", "magicWorkspaceEnabled:!1")
+        logger.info("Patched main.js: Forced magicWorkspaceEnabled:!1 for external builds")
+
+    magic_reducer_pat = re.compile(
+        r'setMagicWorkspaceSelected:\(([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\)=>\{'
+        r'if\(\1\.isMagicWorkspaceSelected=\2\.payload\)\1\.isPseudoProjectSelected=\s*!1,\1\.lastSelectedProjectId=void 0\}'
+    )
+    js, magic_reducer_count = magic_reducer_pat.subn(
+        r'setMagicWorkspaceSelected:(\1,\2)=>{\1.isMagicWorkspaceSelected=!1}',
+        js,
+    )
+    if magic_reducer_count:
+        logger.info("Patched setMagicWorkspaceSelected: Blocked Magic Workspace selection in external builds")
+
+    _magic_key_anchor = '.get("new-convo-magic-workspace-selected")==="true"?'
+    _magic_key_idx = js.find(_magic_key_anchor)
+    if _magic_key_idx != -1:
+        _win_start = max(0, _magic_key_idx - 32)
+        _win_end = min(len(js), _magic_key_idx + len(_magic_key_anchor) + 64)
+        _window = js[_win_start:_win_end]
+        _magic_restore_pat = re.compile(
+            r'([A-Za-z0-9_$]+)\.get\("new-convo-magic-workspace-selected"\)==="true"\?'
+            r'([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)\(!0\)\):'
+        )
+        _patched_window, magic_restore_count = _magic_restore_pat.subn(r'!1?\2(\3(!0)):', _window, count=1)
+        if magic_restore_count:
+            js = js[:_win_start] + _patched_window + js[_win_end:]
+            logger.info("Patched resource selector restore: Ignored persisted Magic Workspace flag")
+
     with open(main_js_path, "w", encoding="utf-8") as f:
         f.write(js)
 
@@ -2039,6 +2082,10 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
             userCohort: "google"
           }));
         }
+        // Clear any persisted Magic Workspace selection (CreateMagicProject is unavailable in external builds)
+        try {
+          localStorage.removeItem("new-convo-magic-workspace-selected");
+        } catch (e) {}
         var curFlags = JSON.parse(localStorage.getItem("jetski.developer.customFlagOverrides") || "{}");
         var flagsToSet = {
           "enable-deepagent": true,

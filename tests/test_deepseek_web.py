@@ -699,3 +699,278 @@ async def test_deepseek_web_anti_hammering_safeguard(monkeypatch):
     await prov.close()
 
 
+def test_extract_deepseek_session_from_har_v210(tmp_path):
+    import base64
+    import json
+    from agy_proxy.providers.deepseek_web import extract_deepseek_session_from_har
+
+    user_resp = base64.b64encode(json.dumps({
+        "code": 0,
+        "data": {"biz_data": {"id": "uid-210", "token": "tok_v210_abcdef1234567890", "email": "mob@example.com"}},
+    }).encode()).decode()
+
+    mock_har = {
+        "log": {
+            "entries": [
+                {
+                    "request": {
+                        "url": "https://chat.deepseek.com/api/v0/users/current",
+                        "headers": [
+                            {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; SM-A556B) Chrome/157.0.0.0 Mobile Safari/537.36"},
+                            {"name": "sec-ch-ua-mobile", "value": "?1"},
+                            {"name": "sec-ch-ua-platform", "value": '"Android"'},
+                            {"name": "x-client-platform", "value": "web"},
+                            {"name": "x-client-version", "value": "2.10.0"},
+                            {"name": "x-client-bundle-id", "value": "com.deepseek.chat"},
+                            {"name": "x-client-timezone-offset", "value": "7200"},
+                            {"name": "x-device-id", "value": "dev-uuid-4c17"},
+                        ],
+                    },
+                    "response": {"content": {"encoding": "base64", "text": user_resp}},
+                },
+                {
+                    "request": {"url": "https://hif-leim.deepseek.com/query", "headers": []},
+                    "response": {"content": {"text": json.dumps({"code": 0, "data": {"biz_data": {"value": "hif-val-xyz"}}})}},
+                },
+                {
+                    "request": {
+                        "url": "https://chat.deepseek.com/api/v0/chat/completion",
+                        "headers": [],
+                        "postData": {"text": json.dumps({"prompt": "hi", "shumei_device_id": "DeyJhcHBJZCI6ImRlZmF1bHQifQ=="})},
+                    },
+                    "response": {"content": {"text": ""}},
+                },
+            ]
+        }
+    }
+    har_path = tmp_path / "mobile.har"
+    har_path.write_text(json.dumps(mock_har), encoding="utf-8")
+
+    sess = extract_deepseek_session_from_har(str(har_path))
+    assert sess["token"] == "tok_v210_abcdef1234567890"
+    assert sess["email"] == "mob@example.com"
+    assert sess["user_id"] == "uid-210"
+    assert "SM-A556B" in sess["user_agent"]
+    assert sess["client_version"] == "2.10.0"
+    assert sess["client_bundle_id"] == "com.deepseek.chat"
+    assert sess["device_id"] == "dev-uuid-4c17"
+    assert sess["hif_leim"] == "hif-val-xyz"
+    assert sess["shumei_device_id"] == "DeyJhcHBJZCI6ImRlZmF1bHQifQ=="
+
+
+def test_deepseek_web_client_profiles():
+    # Default web v2.10.0 profile
+    cfg_web = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_123456",
+        enabled=True,
+    )
+    prov_web = DeepSeekWebProvider(cfg_web)
+    h_web = prov_web.get_auth_headers()
+    assert h_web["x-client-platform"] == "web"
+    assert h_web["x-client-version"] == "2.10.0"
+    assert h_web["x-client-bundle-id"] == "com.deepseek.chat"
+    assert h_web["Origin"] == "https://chat.deepseek.com"
+    assert h_web["x-device-id"]
+
+    # Mobile web profile
+    cfg_mob = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Mobile Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_123456",
+        headers={"x-client-profile": "mobile_web"},
+        enabled=True,
+    )
+    prov_mob = DeepSeekWebProvider(cfg_mob)
+    h_mob = prov_mob.get_auth_headers()
+    assert "x-client-profile" not in h_mob
+    assert h_mob["x-client-platform"] == "web"
+    assert h_mob["sec-ch-ua-mobile"] == "?1"
+    assert "SM-A556B" in h_mob["User-Agent"]
+
+    # Experimental Android native profile
+    cfg_and = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Android",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_123456",
+        headers={"x-client-profile": "android"},
+        enabled=True,
+    )
+    prov_and = DeepSeekWebProvider(cfg_and)
+    h_and = prov_and.get_auth_headers()
+    assert h_and["x-client-platform"] == "android"
+    assert h_and["User-Agent"] == "DeepSeek/2.10.0 Android/34"
+    assert "Origin" not in h_and
+    assert "sec-ch-ua" not in h_and
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_hif_shumei_check_device_and_think_stream():
+    from unittest.mock import AsyncMock
+
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_init_123",
+        headers={"x-shumei-device-id": "D_shumei_test_blob"},
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+    captured_stream = {}
+    get_calls = []
+
+    class FakeResp:
+        def __init__(self, status_code, data, headers=None):
+            self.status_code = status_code
+            self._data = data
+            self.headers = headers or {}
+            self.text = str(data)
+
+        def json(self):
+            return self._data
+
+    class FakeStreamCtx:
+        def __init__(self, lines):
+            self.status_code = 200
+            self._lines = lines
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_lines(self):
+            for l in self._lines:
+                yield l
+
+    class FakeClient:
+        async def get(self, url, headers=None, timeout=None):
+            get_calls.append(url)
+            return FakeResp(200, {"code": 0, "data": {"biz_data": {"value": "hif-live-token"}}}, {"x-hif-ttl": "600"})
+
+        async def post(self, url, headers=None, json=None, timeout=None):
+            if url.endswith("/users/auth_token/check_device"):
+                return FakeResp(200, {"code": 0, "data": {"biz_data": {"rotate": "tok_rotated_456"}}})
+            raise AssertionError(f"Unexpected post {url}")
+
+        def stream(self, method, url, headers=None, json=None, timeout=None):
+            captured_stream["headers"] = headers
+            captured_stream["json"] = json
+            return FakeStreamCtx([
+                "event: ready",
+                'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}',
+                "event: update_session",
+                'data: {"updated_at":1795755748.3751}',
+                'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","fragments":[{"id":2,"type":"THINK","content":"We"}]}}}',
+                'data: {"p":"response/fragments/-1/content","o":"APPEND","v":" think"}',
+                'data: {"p":"response/fragments","v":[{"id":2,"type":"THINK","content":"We think"},{"id":3,"type":"RESPONSE","content":"Hi"}]}',
+                'data: {"p":"response/fragments/-1/content","o":"APPEND","v":"!"}',
+                "event: update_chat_status",
+                'data: {"generated_at":1795755748.76,"mute":null,"quotas":[]}',
+                'data: {"p":"response/status","o":"SET","v":"FINISHED"}',
+                "event: close",
+                'data: {"click_behavior":"none","auto_resume":false}',
+            ])
+
+    prov.get_http_client = AsyncMock(return_value=FakeClient())
+    prov._create_chat_session = AsyncMock(return_value="sess-v210")
+    prov._solve_pow_challenge = AsyncMock(return_value="pow-v210")
+
+    res = await prov.chat_completion({
+        "model": "deepseek-reasoner",
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+
+    assert res["choices"][0]["message"]["reasoning_content"] == "We think"
+    assert res["choices"][0]["message"]["content"] == "Hi!"
+    assert len(get_calls) == 1
+    assert captured_stream["headers"]["x-hif-leim"] == "hif-live-token"
+    assert captured_stream["headers"]["Referer"] == "https://chat.deepseek.com/a/chat/s/sess-v210"
+    assert captured_stream["json"]["shumei_device_id"] == "D_shumei_test_blob"
+
+    # check_device rotation updates active token
+    rotated = await prov.check_device()
+    assert rotated == "tok_rotated_456"
+    assert prov.token == "tok_rotated_456"
+    await prov.close()
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_stream_emits_usage_and_empty_guard():
+    from unittest.mock import AsyncMock
+    from agy_proxy.converters.cloudcode_to_openai import CloudCodeSSETranslator
+
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_usage_123",
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+
+    class FakeStreamCtx:
+        def __init__(self, lines):
+            self.status_code = 200
+            self._lines = lines
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_lines(self):
+            for l in self._lines:
+                yield l
+
+    streams = [
+        FakeStreamCtx([
+            'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","fragments":[{"id":2,"type":"RESPONSE","content":"3"}]}}}',
+            'data: {"p":"response","o":"BATCH","v":[{"p":"accumulated_token_usage","v":42}]}',
+            'data: {"p":"response/status","o":"SET","v":"FINISHED"}',
+        ]),
+        FakeStreamCtx([
+            'event: ready',
+            'data: {"request_message_id":1,"response_message_id":2}',
+            'event: close',
+            'data: {"click_behavior":"none","auto_resume":false}',
+        ]),
+    ]
+
+    class FakeClient:
+        def stream(self, method, url, headers=None, json=None, timeout=None):
+            return streams.pop(0)
+
+    prov.get_http_client = AsyncMock(return_value=FakeClient())
+    prov._create_chat_session = AsyncMock(return_value="sess-u1")
+    prov._solve_pow_challenge = AsyncMock(return_value="pow-u1")
+
+    translator = CloudCodeSSETranslator()
+    cc_events = []
+    async for ch in prov.stream_chat({"model": "deepseek-chat", "messages": [{"role": "user", "content": "1+2"}]}):
+        cc_events.extend(translator.process_chunk(ch))
+    cc_events.extend(translator.finalize())
+
+    assert "finishReason" not in cc_events[0]["response"]["candidates"][0]
+    assert cc_events[-1]["response"]["candidates"][0]["finishReason"] == "STOP"
+    assert cc_events[-1]["response"]["usageMetadata"]["totalTokenCount"] == 42
+
+    # Second stream is completely empty -> guard emits explicit error instead of silent STOP
+    res_empty = await prov.chat_completion({"model": "deepseek-chat", "messages": [{"role": "user", "content": "1+2"}]})
+    assert "empty response" in res_empty["choices"][0]["message"]["content"]
+    await prov.close()
+
+
+
