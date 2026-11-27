@@ -968,11 +968,12 @@ class CloudCodeClient:
                             if response.status_code == 429:
                                 error_text = await response.aread()
                                 err_str = error_text.decode("utf-8", "ignore")
-                                from agy_proxy.auth.token_utils import calculate_cooldown_duration
-                                cd_dur = calculate_cooldown_duration(
-                                    response, err_message=err_str, account=acc, model=model_name, default_cooldown=15.0
+                                from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
+                                cd_dur = get_rate_limit_cooldown_seconds(
+                                    response, err_message=err_str, account=acc, model=model_name
                                 )
-                                acc.mark_rate_limited(model_name, duration=cd_dur)
+                                if cd_dur > 0:
+                                    acc.mark_rate_limited(model_name, duration=cd_dur)
                                 if session_key:
                                     session_affinity.unpin_session(session_key)
                                 logger.warning(

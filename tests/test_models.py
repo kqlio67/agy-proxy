@@ -214,6 +214,7 @@ class TestModelNormalization(unittest.TestCase):
         self.assertTrue(is_argon_model("argon"))
         self.assertFalse(is_argon_model("gemini-3.8-flash-high"))
         self.assertFalse(is_argon_model("claude-sonnet-4-6"))
+        self.assertFalse(is_argon_model("default"))
         self.assertFalse(is_argon_model(None))
         self.assertFalse(is_argon_model(""))
 

@@ -1202,6 +1202,8 @@ class AccountPool:
                 acc.last_used_model = None
                 acc.last_used_timestamp = 0.0
                 acc.last_client_type = None
+                if hasattr(acc, "rate_limited_models") and isinstance(acc.rate_limited_models, dict):
+                    acc.rate_limited_models.clear()
                 return True
             return False
         for acc in self.accounts.values():
@@ -1209,6 +1211,8 @@ class AccountPool:
             acc.last_used_model = None
             acc.last_used_timestamp = 0.0
             acc.last_client_type = None
+            if hasattr(acc, "rate_limited_models") and isinstance(acc.rate_limited_models, dict):
+                acc.rate_limited_models.clear()
         return True
 
     def get_candidate_accounts(

@@ -1215,6 +1215,36 @@ def test_download_agy_cli_extracts_and_verifies_sha512(tmp_path, monkeypatch):
     assert not (bad_dir / "agy").exists()
 
 
+def test_patch_web_bundle_already_exists_recovery(tmp_path):
+    """patch_web_bundle patches eLc and SKc to recover from stale draft cascadeId collisions."""
+    from agy_proxy.web_launcher import patch_web_bundle
+
+    bundle = tmp_path / "web_ui"
+    bundle.mkdir()
+    (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    (bundle / "main.js").write_text(
+        'var SKc=()=>{return{cascadeId:u,markStarted:()=>{H=!0;I();Oq(a,L);f({conversationId:u})},'
+        'markInitialMessageSent:()=>{H=!0;I();h({conversationId:u})},'
+        'rollback:M=>{H=!0;I();c({type:"delete",cascadeId:u})}}};'
+        'async function eLc(a,b){var c=e,d=e;try{let f=(a.source??"composer")==="composer";'
+        'try{b.startConversation({cascadeId:a.cascadeId})}catch(v){d();let w=n.aborted;'
+        'if(w)r.cancelled(),q.rollback();else{r.errored();let x=Jo(v);'
+        'b.recordError?.(Qg.CONVERSATION_START_FAILED,v);'
+        'let y=f&&b.showRemoteCapacityError?.(void 0,v)!==void 0;q.rollback(y?void 0:x)}}}finally{c()}}',
+        encoding="utf-8",
+    )
+
+    assert patch_web_bundle(bundle) is True
+    patched_js = (bundle / "main.js").read_text(encoding="utf-8")
+    assert "_agyRetriedDupId" in patched_js
+    assert 'String(v).includes("already exists")' in patched_js
+    assert 'if(_dr?.kind==="draft")Oq(a,_dr)' in patched_js
+
+    import subprocess
+    res = subprocess.run(["node", "--check", str(bundle / "main.js")], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+
 
 
 

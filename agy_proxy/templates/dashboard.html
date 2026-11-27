@@ -6287,7 +6287,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                   ${gcpTosBadgeHtml}
                   ${aiCreditsBadgeHtml}
                   ${agyActiveCardBadge}
-                  ${maxAccountCooldown > 0 ? `<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-semibold border border-amber-500/30 flex items-center space-x-1 shrink-0 shadow-sm" title="Rate limit cooldown active: resets in ${formatCooldown(maxAccountCooldown)}"><i class="fa-solid fa-clock-rotate-left text-amber-400 text-[9px]"></i><span>Cooldown (${formatCooldown(maxAccountCooldown)})</span></span>` : ((!isApiKey && !isWeb && geminiIsExhausted && claudeIsExhausted) ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 font-semibold border border-red-500/30 shrink-0">Exhausted</span>' : '')}
+                  ${(!isApiKey && !isWeb && geminiIsExhausted && claudeIsExhausted) ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 font-semibold border border-red-500/30 shrink-0">Exhausted</span>' : ''}
                   ${!isEnabled ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full glass-pill text-slate-400 font-medium font-mono shrink-0">Paused</span>' : ''}
                 </div>
                 <div class="text-[11px] sm:text-xs text-slate-400 font-mono truncate flex items-center space-x-1.5 mt-0.5 cursor-pointer hover:text-slate-200" onclick="copySnippetText('${escJs(acc.email)}', 'Email copied!')" title="Click to copy email">

@@ -456,3 +456,29 @@ def calculate_cooldown_duration(
 
     return default_cooldown
 
+
+def get_rate_limit_cooldown_seconds(
+    resp: Any = None,
+    err_message: str | None = None,
+    account: Any | None = None,
+    model: str | None = None,
+) -> float:
+    """
+    Returns effective 429 cooldown in seconds governed by AGY_RATE_LIMIT_COOLDOWN.
+    Defaults to 0.0 (disabled / instant retry & failover without multi-hour lockouts).
+    """
+    try:
+        configured = float(os.environ.get("AGY_RATE_LIMIT_COOLDOWN", "0").strip() or "0")
+    except ValueError:
+        configured = 0.0
+    if configured <= 0:
+        return 0.0
+    parsed = calculate_cooldown_duration(
+        resp,
+        err_message=err_message,
+        account=account,
+        model=model,
+        default_cooldown=configured,
+    )
+    return min(parsed, configured) if parsed > 0 else configured
+

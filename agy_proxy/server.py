@@ -2405,6 +2405,22 @@ def create_app(
         pool.reset_account_stats()
         return {"status": "ok", "total_requests": 0}
 
+    @app.post("/api/accounts/{account_id}/clear-cooldown")
+    async def clear_account_cooldown_endpoint(account_id: str):
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        if hasattr(acc, "rate_limited_models") and isinstance(acc.rate_limited_models, dict):
+            acc.rate_limited_models.clear()
+        return {"status": "ok", "account_id": acc.account_id, "rate_limited": False}
+
+    @app.post("/api/accounts/clear-cooldowns")
+    async def clear_all_cooldowns_endpoint():
+        for acc in pool.accounts.values():
+            if hasattr(acc, "rate_limited_models") and isinstance(acc.rate_limited_models, dict):
+                acc.rate_limited_models.clear()
+        return {"status": "ok", "cleared": len(pool.accounts)}
+
     @app.delete("/api/accounts/{account_id}")
     async def delete_account(account_id: str):
         acc = pool.get_account(account_id)
@@ -6132,21 +6148,21 @@ def create_app(
                     continue
 
                 if resp.status_code == 429 and not is_last:
-                    from agy_proxy.auth.token_utils import calculate_cooldown_duration
+                    from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
                     err_hint = _extract_error_message(resp)
-                    cd_dur = calculate_cooldown_duration(
+                    cd_dur = get_rate_limit_cooldown_seconds(
                         resp,
                         err_message=err_hint,
                         account=acc,
                         model=req_model if is_generation else "default",
-                        default_cooldown=15.0,
                     )
                     logger.warning(
                         "[%s] Hit 429 quota limit (%s). Failing over to next account in pool...",
                         acc_label,
                         err_hint,
                     )
-                    acc.mark_rate_limited(req_model if is_generation else "default", duration=cd_dur)
+                    if cd_dur > 0:
+                        acc.mark_rate_limited(req_model if is_generation else "default", duration=cd_dur)
                     if session_key:
                         from agy_proxy.cache import session_affinity
                         session_affinity.unpin_session(session_key)
@@ -6258,8 +6274,10 @@ def create_app(
 
                 if resp.status_code in (400, 403, 404, 500, 502, 503, 504) and is_generation and not is_last:
                     if resp.status_code == 503 and any(kw in err_lower for kw in ("capacity", "exhausted", "overloaded", "unavailable")):
-                        cd_dur = 45.0
-                        acc.mark_rate_limited(req_model, duration=cd_dur)
+                        from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
+                        cd_dur = get_rate_limit_cooldown_seconds()
+                        if cd_dur > 0:
+                            acc.mark_rate_limited(req_model, duration=cd_dur)
                         if session_key:
                             from agy_proxy.cache import session_affinity
                             session_affinity.unpin_session(session_key)
@@ -6349,17 +6367,17 @@ def create_app(
 
                 # Last candidate got 404 or 429: If Claude 5.5 reached quota or is not enabled, auto-fallback to Claude 4.6 on another account
                 if resp.status_code in (404, 429) and is_generation and is_last:
-                    from agy_proxy.auth.token_utils import calculate_cooldown_duration
+                    from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
                     err_hint = _extract_error_message(resp)
                     if resp.status_code == 429:
-                        cd_dur = calculate_cooldown_duration(
+                        cd_dur = get_rate_limit_cooldown_seconds(
                             resp,
                             err_message=err_hint,
                             account=acc,
                             model=req_model,
-                            default_cooldown=15.0,
                         )
-                        acc.mark_rate_limited(req_model, duration=cd_dur)
+                        if cd_dur > 0:
+                            acc.mark_rate_limited(req_model, duration=cd_dur)
                         if session_key:
                             from agy_proxy.cache import session_affinity
                             session_affinity.unpin_session(session_key)

@@ -1933,6 +1933,58 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         js = js.replace("microphone; fullscreen; bluetooth; autoplay;", "microphone; fullscreen; autoplay;")
         logger.info("Patched fMc: Removed deprecated 'bluetooth' from iframe allow attribute")
 
+    # 1.20 Auto-recover from stale draft cascadeId ("conversation with ID ... already exists")
+    # Also rotate the stored draft cascadeId during rollback when an ID collision occurs.
+    skc_rollback_pat = re.compile(
+        r'return\{cascadeId:([A-Za-z0-9_$]+),markStarted:\(\)=>\{H=!0;I\(\);([A-Za-z0-9_$]+)\(a,([A-Za-z0-9_$]+)\);'
+        r'f\(\{conversationId:\1\}\)\},markInitialMessageSent:\(\)=>\s*\{H=!0;I\(\);h\(\{conversationId:\1\}\)\},'
+        r'rollback:([A-Za-z0-9_$]+)=>\s*\{'
+    )
+    if skc_rollback_pat.search(js):
+        js = skc_rollback_pat.sub(
+            r'return{cascadeId:\1,markStarted:()=>{H=!0;I();\2(a,\3);f({conversationId:\1})},'
+            r'markInitialMessageSent:()=>{H=!0;I();h({conversationId:\1})},'
+            r'rollback:\4=>{try{if(\4!==void 0&&String(\4).includes("already exists")){let _dr=typeof p==="function"?p():\3;if(_dr?.kind==="draft")\2(a,_dr)}}catch(_e){}',
+            js,
+            count=1,
+        )
+        logger.info("Patched SKc: Rotates draft cascadeId on already-exists rollback")
+
+    elc_start_pat = re.compile(
+        r'async function ([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\)\{'
+        r'var ([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)=\5;try\{let ([A-Za-z0-9_$]+)=\(\2\.source\?\?"composer"\)==="composer"[,;]'
+    )
+    elc_catch_pat = re.compile(
+        r'let ([A-Za-z0-9_$]+)=\s*([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)\);'
+        r'([A-Za-z0-9_$]+)\.recordError\?\.\(([A-Za-z0-9_$]+)\.CONVERSATION_START_FAILED,\3\);'
+        r'let ([A-Za-z0-9_$]+)=\s*([A-Za-z0-9_$]+)&&\4\.showRemoteCapacityError\?\.\(void 0,\3\)!==void 0;'
+        r'([A-Za-z0-9_$]+)\.rollback\(\6\?void 0:\1\)'
+    )
+    m_elc = elc_start_pat.search(js)
+    m_elc_catch = elc_catch_pat.search(js)
+    if m_elc and m_elc_catch and m_elc_catch.start() > m_elc.start():
+        fn_name, arg_a, arg_b = m_elc.group(1), m_elc.group(2), m_elc.group(3)
+        old_catch = m_elc_catch.group(0)
+        err_str_var, err_fn, v_var = m_elc_catch.group(1), m_elc_catch.group(2), m_elc_catch.group(3)
+        b_var, qg_var, y_var, f_var, q_var = (
+            m_elc_catch.group(4),
+            m_elc_catch.group(5),
+            m_elc_catch.group(6),
+            m_elc_catch.group(7),
+            m_elc_catch.group(8),
+        )
+        new_id_expr = '(typeof crypto!=="undefined"&&typeof crypto.randomUUID==="function"?crypto.randomUUID():ML())'
+        new_catch = (
+            f'let {err_str_var}={err_fn}({v_var});'
+            f'if(!{arg_a}._agyRetriedDupId&&(String({v_var}).includes("already exists")||String({err_str_var}).includes("already exists")))'
+            f'{{{q_var}.rollback();return {fn_name}({{...{arg_a},cascadeId:{new_id_expr},_agyRetriedDupId:!0}},{arg_b})}}'
+            f'{b_var}.recordError?.({qg_var}.CONVERSATION_START_FAILED,{v_var});'
+            f'let {y_var}={f_var}&&{b_var}.showRemoteCapacityError?.(void 0,{v_var})!==void 0;'
+            f'{q_var}.rollback({y_var}?void 0:{err_str_var})'
+        )
+        js = js[:m_elc_catch.start()] + new_catch + js[m_elc_catch.end():]
+        logger.info(f"Patched {fn_name}: Auto-retries with fresh cascadeId on already-exists collision")
+
     with open(main_js_path, "w", encoding="utf-8") as f:
         f.write(js)
 

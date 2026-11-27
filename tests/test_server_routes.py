@@ -1945,7 +1945,8 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(resp.json()["candidates"][0]["content"]["parts"][0]["text"], "Hello Gemini Native!")
 
     async def test_cloudcode_passthrough_429_parses_resets_in_duration(self):
-        """Tests that when upstream returns 429 with 'Resets in 107h48m2s', the account is marked rate-limited for ~107h."""
+        """Tests that 429 does NOT lock accounts into multi-hour cooldown by default (AGY_RATE_LIMIT_COOLDOWN=0),
+        and respects an explicit AGY_RATE_LIMIT_COOLDOWN setting when enabled."""
         acc1 = AccountSession(
             account_id="acc_429_dur",
             email="reset429@gmail.com",
@@ -1967,20 +1968,27 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         acc1.get_http_client = unittest.mock.AsyncMock(return_value=Reset429Client())
         acc1.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer tok"})
 
-        resp = await self.client.post(
-            "/v1internal:streamGenerateContent",
-            json={
+        import os
+        payload = {
+            "model": "claude-sonnet-4-6",
+            "request": {
                 "model": "claude-sonnet-4-6",
-                "request": {
-                    "model": "claude-sonnet-4-6",
-                    "contents": [{"role": "user", "parts": [{"text": "Hello"}]}],
-                },
+                "contents": [{"role": "user", "parts": [{"text": "Hello"}]}],
             },
-        )
-        self.assertEqual(resp.status_code, 429)
-        self.assertTrue(acc1.is_rate_limited("claude-sonnet-4-6"))
-        qd = acc1.get_quota_details()
-        self.assertGreater(qd["3p"]["cooldown_seconds"], 360000)
+        }
+        with unittest.mock.patch.dict(os.environ, {"AGY_RATE_LIMIT_COOLDOWN": "0"}):
+            resp = await self.client.post("/v1internal:streamGenerateContent", json=payload)
+            self.assertEqual(resp.status_code, 429)
+            self.assertFalse(acc1.is_rate_limited("claude-sonnet-4-6"))
+            self.assertEqual(acc1.get_quota_details()["3p"]["cooldown_seconds"], 0)
+
+        with unittest.mock.patch.dict(os.environ, {"AGY_RATE_LIMIT_COOLDOWN": "60"}):
+            resp2 = await self.client.post("/v1internal:streamGenerateContent", json=payload)
+            self.assertEqual(resp2.status_code, 429)
+            self.assertTrue(acc1.is_rate_limited("claude-sonnet-4-6"))
+            cd = acc1.get_quota_details()["3p"]["cooldown_seconds"]
+            self.assertGreater(cd, 0)
+            self.assertLessEqual(cd, 60)
 
     async def test_routing_strategy_api_endpoints(self):
         """Test GET and POST /api/routing/strategy."""
