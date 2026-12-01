@@ -10,7 +10,14 @@ from typing import Any
 import httpx
 
 from agy_proxy.auth.constants import logger
-from agy_proxy.models import is_3p_model, is_argon_model, is_claude_5_5_model
+from agy_proxy.models import is_3p_model, is_argon_model, is_claude_5_5_model, is_hydrogen_model
+
+
+def _is_argon_bucket(model: str | None) -> bool:
+    """True for Argon/Carbon/Neon models (separate quota bucket), False for Gemini 4 Hydrogen (main Gemini bucket)."""
+    if not model:
+        return False
+    return model == "argon" or (is_argon_model(model) and not is_hydrogen_model(model))
 
 
 class BaseAccountSession:
@@ -149,7 +156,7 @@ class BaseAccountSession:
                     del self.rate_limited_models["claude-5-5"]
 
         # 3. Group-level keys and aliases (Argon has its own dedicated quota/rate-limit pool)
-        is_argon = (model == "argon") or is_argon_model(model)
+        is_argon = _is_argon_bucket(model)
         is_3p = False if is_argon else is_3p_model(model)
         aliases = ["argon"] if is_argon else (["3p", "claude"] if is_3p else ["gemini"])
         for alias in aliases:
@@ -166,7 +173,7 @@ class BaseAccountSession:
                 if is_c55 and now < v:
                     return True
                 continue
-            k_is_argon = (k == "argon") or (k != "gemini" and is_argon_model(k))
+            k_is_argon = (k != "gemini") and _is_argon_bucket(k)
             if k_is_argon:
                 if is_argon:
                     if now < v:
@@ -188,7 +195,7 @@ class BaseAccountSession:
         """Marks account rate-limited for a duration."""
         if is_claude_5_5_model(model):
             key = "claude-5-5"
-        elif model == "argon" or is_argon_model(model):
+        elif _is_argon_bucket(model):
             key = "argon"
         else:
             is_3p = is_3p_model(model)
@@ -225,6 +232,21 @@ class BaseAccountSession:
     async def test_connection(self) -> dict[str, Any]:
         """Tests whether this account session is active and valid."""
         return {"ok": self.enabled, "message": f"Account {self.email} ready"}
+
+    async def fetch_user_info(self) -> dict[str, Any]:
+        return {}
+
+    async def initialize_project(self, force: bool = False) -> str:
+        return self.project_id or ""
+
+    async def fetch_cloudcode_user_info(self) -> dict[str, Any]:
+        return {}
+
+    async def fetch_quota(self, force: bool = False) -> dict[str, Any]:
+        return self.quota_summary
+
+    async def fetch_models(self, force: bool = False) -> dict[str, Any]:
+        return self.available_models
 
     def get_quota_details(self) -> dict[str, Any]:
         from agy_proxy.auth.oauth import AntigravityOAuthSession
@@ -271,7 +293,7 @@ class BaseAccountSession:
                 return gemini_ex and claude_ex and argon_ex
             return gemini_ex and claude_ex
 
-        if model == "argon" or is_argon_model(model):
+        if _is_argon_bucket(model):
             argon_q = qd.get("argon", {})
             group_q = argon_q if argon_q.get("has_dedicated_bucket") else qd.get("gemini", {})
         else:

@@ -226,9 +226,11 @@ class CloudCodeClient:
                 for t in tools:
                     if isinstance(t, dict):
                         for fd in t.get("functionDeclarations", []):
+                            raw_desc = str(fd.get("description", "") or "")
+                            raw_desc = re.sub(r"\n+#{1,4}\s*Examples?\b[\s\S]*$|\n+Example\s*\d*:[\s\S]*$", "", raw_desc, flags=re.IGNORECASE).strip()
                             entry: dict[str, Any] = {
                                 "name": fd.get("name"),
-                                "description": fd.get("description", ""),
+                                "description": raw_desc[:400] if len(raw_desc) > 400 else raw_desc,
                             }
                             params = fd.get("parameters", {})
                             if isinstance(params, dict):

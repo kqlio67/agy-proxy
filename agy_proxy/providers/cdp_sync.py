@@ -97,7 +97,8 @@ async def extract_chatgpt_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str,
                     "  try {"
                     "    const res = await fetch('/api/auth/session');"
                     "    const d = await res.json();"
-                    "    return JSON.stringify({ ok: true, accessToken: d.accessToken, user: d.user });"
+                    "    const did = localStorage.getItem('oai-device-id') || null;"
+                    "    return JSON.stringify({ ok: true, accessToken: d.accessToken, user: d.user, userAgent: navigator.userAgent || null, deviceId: did });"
                     "  } catch (e) {"
                     "    return JSON.stringify({ ok: false, error: String(e) });"
                     "  }"
@@ -116,7 +117,7 @@ async def extract_chatgpt_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str,
                     val = json.loads(val_str)
                     if val.get("ok") and val.get("accessToken"):
                         email = val.get("user", {}).get("email")
-                        return {
+                        out_res = {
                             "ok": True,
                             "token": val["accessToken"],
                             "email": email,
@@ -124,6 +125,11 @@ async def extract_chatgpt_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str,
                             "name": f"ChatGPT Web ({email})" if email else "ChatGPT Web (Auth)",
                             "source": "live_tab",
                         }
+                        if val.get("userAgent"):
+                            out_res["user_agent"] = str(val["userAgent"])
+                        if val.get("deviceId"):
+                            out_res["device_id"] = str(val["deviceId"]).strip('"')
+                        return out_res
         except Exception as e:
             logger.debug("[CDP ChatGPT] Direct tab session fetch failed: %s", e)
 
@@ -245,7 +251,7 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
     try:
         async with websockets.connect(tab_ws_url, ping_interval=None) as tab_ws:
             expr = (
-                "(() => {"
+                "(async () => {"
                 "  let tok = localStorage.getItem('userToken');"
                 "  if (!tok) {"
                 "    for (let i = 0; i < localStorage.length; i++) {"
@@ -270,7 +276,22 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
                 "      }"
                 "    }"
                 "  }"
-                "  const smid = localStorage.getItem('shumei_device_id') || localStorage.getItem('smidV2') || null;"
+                "  let smid = null;"
+                "  try {"
+                "    if (window.SMSdk && typeof window.SMSdk.getDeviceId === 'function') {"
+                "      smid = window.SMSdk.getDeviceId() || null;"
+                "    }"
+                "    if (!smid && window.SMSdk && typeof window.SMSdk.ready === 'function') {"
+                "      await Promise.race(["
+                "        new Promise(r => window.SMSdk.ready(() => { try { smid = (window.SMSdk.getDeviceId && window.SMSdk.getDeviceId()) || null; } catch(e) {} r(); })),"
+                "        new Promise(r => setTimeout(r, 800))"
+                "      ]);"
+                "    }"
+                "  } catch(e) {}"
+                "  if (!smid) {"
+                "    const lsSmid = localStorage.getItem('shumei_device_id');"
+                "    if (lsSmid && (lsSmid.startsWith('B') || lsSmid.startsWith('D'))) smid = lsSmid;"
+                "  }"
                 "  return JSON.stringify({"
                 "    userToken: tok,"
                 "    user: u,"
@@ -285,7 +306,7 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
             msg = json.dumps({
                 "id": 1,
                 "method": "Runtime.evaluate",
-                "params": {"expression": expr, "returnByValue": True},
+                "params": {"expression": expr, "awaitPromise": True, "returnByValue": True},
             })
             await tab_ws.send(msg)
             raw = await asyncio.wait_for(tab_ws.recv(), timeout=8.0)
@@ -352,8 +373,9 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
         result["timezone_offset"] = str(parsed["timezoneOffset"])
     if parsed.get("deviceId"):
         result["device_id"] = str(parsed["deviceId"])
-    if parsed.get("shumeiDeviceId"):
-        result["shumei_device_id"] = str(parsed["shumeiDeviceId"])
+    smid = parsed.get("shumeiDeviceId")
+    if isinstance(smid, str) and len(smid.strip()) >= 8 and smid.strip()[0] in ("B", "D"):
+        result["shumei_device_id"] = smid.strip()
     return result
 
 
@@ -522,6 +544,28 @@ async def sync_provider_via_cdp(
             cfg.enabled = True
             if result.get("name"):
                 cfg.name = result["name"]
+            if cfg.headers is None:
+                cfg.headers = {}
+            if result.get("user_agent"):
+                cfg.headers["User-Agent"] = str(result["user_agent"])
+            if "deepseek" in pid:
+                if cfg.headers and not (
+                    isinstance(cfg.headers.get("x-shumei-device-id"), str)
+                    and len(cfg.headers["x-shumei-device-id"].strip()) >= 8
+                    and cfg.headers["x-shumei-device-id"].strip()[0] in ("B", "D")
+                ):
+                    cfg.headers.pop("x-shumei-device-id", None)
+                for key, hdr in (
+                    ("locale", "x-client-locale"),
+                    ("timezone_offset", "x-client-timezone-offset"),
+                    ("device_id", "x-device-id"),
+                    ("shumei_device_id", "x-shumei-device-id"),
+                ):
+                    if result.get(key) is not None and result.get(key) != "":
+                        cfg.headers[hdr] = str(result[key])
+            elif "chatgpt" in pid or "openai_web" in pid:
+                if result.get("device_id"):
+                    cfg.headers["oai-device-id"] = str(result["device_id"])
             provider_manager.save()
             logger.info("Successfully updated provider '%s' via CDP", provider_id)
 

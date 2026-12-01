@@ -16,6 +16,7 @@ from datetime import datetime
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -95,7 +96,32 @@ _HAR_HEADER_TO_FIELD = {
     "x-device-id": "device_id",
     "x-device-model": "device_model",
     "x-hif-leim": "hif_leim",
+    "x-shumei-device-id": "shumei_device_id",
 }
+
+_FIELD_TO_CONFIG_HEADER = {
+    "user_agent": "User-Agent",
+    "sec_ch_ua": "sec-ch-ua",
+    "sec_ch_ua_mobile": "sec-ch-ua-mobile",
+    "sec_ch_ua_platform": "sec-ch-ua-platform",
+    "client_platform": "x-client-platform",
+    "client_version": "x-client-version",
+    "client_locale": "x-client-locale",
+    "locale": "x-client-locale",
+    "client_bundle_id": "x-client-bundle-id",
+    "timezone_offset": "x-client-timezone-offset",
+    "device_id": "x-device-id",
+    "device_model": "x-device-model",
+    "shumei_device_id": "x-shumei-device-id",
+}
+
+
+def _is_valid_shumei_device_id(val: Any) -> bool:
+    """Validates DeepSeek Shumei SMSdk payload (encrypted 'B...' or fallback 'D...' blob, never raw smidV2 hex)."""
+    if not isinstance(val, str):
+        return False
+    s = val.strip()
+    return len(s) >= 8 and s[0] in ("B", "D") and not any(c.isspace() for c in s)
 
 
 def _get_local_timezone_offset() -> str:
@@ -224,8 +250,8 @@ def extract_deepseek_session_from_har(raw_or_path: str | dict[str, Any]) -> dict
                 try:
                     body = json.loads(post_text)
                     smid = body.get("shumei_device_id")
-                    if isinstance(smid, str) and smid:
-                        session["shumei_device_id"] = smid
+                    if _is_valid_shumei_device_id(smid):
+                        session["shumei_device_id"] = str(smid).strip()
                 except Exception:
                     pass
 
@@ -317,8 +343,24 @@ class DeepSeekWebProvider(BaseExternalProvider):
         self._hif_leim: str | None = None
         self._hif_leim_expires_at: float = 0.0
         self._har_metadata_checked: bool = False
+        self._hydrate_from_config_headers()
 
-    def _apply_session_metadata(self, meta: dict[str, Any]) -> None:
+    def _hydrate_from_config_headers(self) -> None:
+        """Restores synchronized browser/device fingerprint fields from persisted config.headers."""
+        cfg_headers = self.config.headers or {}
+        if not cfg_headers:
+            return
+        meta: dict[str, Any] = {}
+        for k, v in cfg_headers.items():
+            if v is None:
+                continue
+            field = _HAR_HEADER_TO_FIELD.get(str(k).lower())
+            if field:
+                meta[field] = str(v)
+        if meta:
+            self._apply_session_metadata(meta, persist_to_headers=False)
+
+    def _apply_session_metadata(self, meta: dict[str, Any], persist_to_headers: bool = False) -> None:
         """Applies extracted HAR or CDP client metadata onto this provider instance."""
         if meta.get("email"):
             self.cached_user_email = str(meta["email"])
@@ -337,11 +379,19 @@ class DeepSeekWebProvider(BaseExternalProvider):
             ("client_bundle_id", "_client_bundle_id"),
             ("timezone_offset", "_timezone_offset"),
             ("device_id", "_device_id"),
-            ("shumei_device_id", "_shumei_device_id"),
         ):
             val = meta.get(meta_key)
             if val:
                 setattr(self, attr, str(val))
+
+        smid_val = meta.get("shumei_device_id")
+        if smid_val is not None:
+            if _is_valid_shumei_device_id(smid_val):
+                self._shumei_device_id = str(smid_val).strip()
+            else:
+                self._shumei_device_id = None
+                if self.config.headers:
+                    self.config.headers.pop("x-shumei-device-id", None)
 
         if meta.get("device_model") is not None:
             self._device_model = str(meta["device_model"])
@@ -350,6 +400,17 @@ class DeepSeekWebProvider(BaseExternalProvider):
             # HAR hif-leim may be stale; keep a short grace window only if none fetched live
             if self._hif_leim_expires_at == 0.0:
                 self._hif_leim_expires_at = time.time() + 120.0
+
+        if persist_to_headers:
+            if self.config.headers is None:
+                self.config.headers = {}
+            for meta_key, hdr_name in _FIELD_TO_CONFIG_HEADER.items():
+                val = meta.get(meta_key)
+                if meta_key == "shumei_device_id" and not _is_valid_shumei_device_id(val):
+                    self.config.headers.pop(hdr_name, None)
+                    continue
+                if val is not None and (val != "" or meta_key == "device_model"):
+                    self.config.headers[hdr_name] = str(val)
 
     def _hydrate_from_har(self, require_token_match: str | None = None) -> str | None:
         """Scans portable HAR search paths and hydrates token and/or matching session metadata."""
@@ -410,7 +471,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
         return "web"
 
     def _persist_refreshed_config(self, new_token: str, new_name: str | None) -> None:
-        """Persists refreshed token and display name to external_provider_manager if active."""
+        """Persists refreshed token, display name, and synchronized fingerprint headers if registered."""
         try:
             from agy_proxy.providers import external_provider_manager
             if not external_provider_manager:
@@ -423,6 +484,13 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 existing.name = new_name
             if not existing.models and self.config.models:
                 existing.models = list(self.config.models)
+            if self.config.headers:
+                if existing.headers is None:
+                    existing.headers = {}
+                existing.headers.update(self.config.headers)
+            if existing.headers and "x-shumei-device-id" in existing.headers:
+                if not _is_valid_shumei_device_id(existing.headers.get("x-shumei-device-id")):
+                    existing.headers.pop("x-shumei-device-id", None)
             external_provider_manager.save()
         except Exception as save_err:
             logger.debug("[DeepSeek Web] Failed to persist refreshed config: %s", save_err)
@@ -467,7 +535,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 self.token = new_token
                 self.config.api_key = new_token
                 self._last_rejected_token = None
-                self._apply_session_metadata(refreshed)
+                self._apply_session_metadata(refreshed, persist_to_headers=True)
 
                 if refreshed.get("username") and not self.cached_user_id:
                     self.cached_user_id = str(refreshed["username"])
@@ -528,7 +596,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
         if self.config.headers:
             for k, v in self.config.headers.items():
-                if k.lower() in ("x-client-profile", "x-shumei-device-id"):
+                if k.lower() in ("x-client-profile", "x-shumei-device-id", "x-tool-style"):
                     continue
                 headers[k] = v
         return headers
@@ -806,6 +874,19 @@ class DeepSeekWebProvider(BaseExternalProvider):
             ),
         ]
 
+    def _resolve_tool_style(self) -> str:
+        """Selects tool formatting style ('dsml' default or 'tool_call' via x-tool-style / env)."""
+        cfg_headers = self.config.headers or {}
+        for k, v in cfg_headers.items():
+            if str(k).lower() == "x-tool-style" and v:
+                val = str(v).strip().lower()
+                if val in ("dsml", "tool_call"):
+                    return val
+        env_style = os.environ.get("AGY_PROXY_DEEPSEEK_TOOL_STYLE", "").strip().lower()
+        if env_style in ("dsml", "tool_call"):
+            return env_style
+        return "dsml"
+
     def _format_prompt(
         self,
         messages: list[dict[str, Any]],
@@ -813,7 +894,12 @@ class DeepSeekWebProvider(BaseExternalProvider):
         max_prompt_chars: int = 100_000,
     ) -> str:
         """Formats OpenAI messages and compacted tool schemas into a prompt string for DeepSeek Web."""
-        return format_web_prompt(messages, tools=tools, tool_style="dsml", max_prompt_chars=max_prompt_chars)
+        return format_web_prompt(
+            messages,
+            tools=tools,
+            tool_style=self._resolve_tool_style(),
+            max_prompt_chars=max_prompt_chars,
+        )
 
     def _format_continuation_prompt(
         self,
@@ -821,7 +907,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
         tools: list[dict[str, Any]] | None = None,
     ) -> str:
         """Formats only the new user / tool-result turns for an active DeepSeek Web chat."""
-        return format_web_continuation_prompt(latest_msgs, tools=tools, tool_style="dsml")
+        return format_web_continuation_prompt(latest_msgs, tools=tools, tool_style=self._resolve_tool_style())
 
     def _save_session_state(
         self,
@@ -915,10 +1001,8 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
         # Best-effort fetch of hif-leim token before starting completion attempts
         hif_leim = await self._ensure_hif_leim(client)
-        shumei_id = (
-            self._shumei_device_id
-            or (self.config.headers or {}).get("x-shumei-device-id")
-        )
+        raw_shumei = self._shumei_device_id or (self.config.headers or {}).get("x-shumei-device-id")
+        shumei_id = str(raw_shumei).strip() if _is_valid_shumei_device_id(raw_shumei) else None
 
         prompt_char_budget = 100_000
         last_stream_error: str | None = None
@@ -1046,7 +1130,16 @@ class DeepSeekWebProvider(BaseExternalProvider):
                                     if use_continuation:
                                         should_retry_fresh = True
                                     else:
-                                        last_stream_error = f"DeepSeek API code {err_obj.get('code')}: {err_msg}"
+                                        err_code = err_obj.get("code")
+                                        if err_code == 40303 or "CHALLENGE_REQUIRED" in err_msg.upper():
+                                            prov_name = (err_obj.get("data") or {}).get("provider") if isinstance(err_obj.get("data"), dict) else None
+                                            prov_hint = f", provider={prov_name}" if prov_name else ""
+                                            last_stream_error = (
+                                                f"DeepSeek security challenge required (40303: CHALLENGE_REQUIRED{prov_hint}). "
+                                                f"Open https://chat.deepseek.com in Chrome, send one message or pass human verification/CAPTCHA, then retry (and run Sync CDP if needed)."
+                                            )
+                                        else:
+                                            last_stream_error = f"DeepSeek API code {err_code}: {err_msg}"
                                     break
                             except Exception:
                                 pass

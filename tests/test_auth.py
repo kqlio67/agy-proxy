@@ -748,10 +748,9 @@ class TestPolymorphicAccountHierarchy(unittest.IsolatedAsyncioTestCase):
             refresh_token="tok1",
             email="oauth@example.com",
             available_models={
-                "gemini-3.8-flash-high": {},
-                "gemini-3.8-flash-medium": {},
-                "gemini-3.8-flash-low": {},
-                "gemini-3.8-flash-task": {},
+                "gemini-4-hydrogen-high": {},
+                "gemini-4-hydrogen-medium": {},
+                "gemini-4-hydrogen-low": {},
                 "gemini-4-argon-disabled": {"disabled": True},
             },
         )

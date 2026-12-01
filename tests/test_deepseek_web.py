@@ -973,4 +973,277 @@ async def test_deepseek_web_stream_emits_usage_and_empty_guard():
     await prov.close()
 
 
+def test_compact_web_system_prompt_strips_claude_cyber_policy_and_preserves_compact_template():
+    from agy_proxy.providers.web_prompt_utils import (
+        compact_web_system_prompt,
+        format_web_prompt,
+        parse_tool_calls_from_block,
+    )
+
+    claude_sys = (
+        "You are Claude Code, Anthropic's official CLI for Claude.\n\n"
+        "You are an agent working with the user toward their goals.\n\n"
+        "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts. "
+        "Refuse requests for destructive techniques, DoS attacks, mass targeting, supply chain compromise, or detection evasion for malicious purposes. "
+        "Dual-use security tools (C2 frameworks, credential testing, exploit development) require clear authorization context: pentesting engagements, CTF competitions, security research, or defensive use cases.\n\n"
+        "# Memory\n\n"
+        "You have a persistent file-based memory at `/tmp/test/memory/`. This directory already exists. "
+        + ("Extra tutorial filler about frontmatter and wikilinks. " * 90)
+        + "\nMEMORY.md links go here.\n\n"
+        "# Doing tasks\n"
+        " - Prefer editing existing files to creating new ones.\n"
+        " - If the user asks for help or wants to give feedback inform them of the following:\n"
+        "# Environment\n"
+        " - The most recent Claude models are the Claude 5 family. Model IDs — Opus 5.5: 'claude-opus-5-5'.\n"
+        " - Claude Code is available as a CLI in the terminal, desktop app (Mac/Windows).\n"
+        " - Fast mode for Claude Code uses Claude Opus with faster output. It can be toggled with /fast.\n\n"
+    )
+    compacted = compact_web_system_prompt(claude_sys)
+    assert "You are Claude Code, Anthropic's official CLI for Claude." in compacted
+    assert "Prefer editing existing files" in compacted
+    assert "If the user asks for help" not in compacted
+    assert "/tmp/test/memory/" in compacted
+    assert "Extra tutorial filler" not in compacted
+    assert "DoS attacks" not in compacted
+    assert "C2 frameworks" not in compacted
+    assert "exploit development" not in compacted
+    assert "Claude 5 family" not in compacted
+    assert "/fast" not in compacted
+
+    # Claude Code v2.1.330 "# auto memory" section with subheadings also compacts cleanly
+    auto_mem_sys = (
+        "You are Claude Code, Anthropic's official CLI for Claude.\n\n"
+        + ("Padding rules for tasks. " * 180)
+        + "\n\n# auto memory\n\n"
+        "You have a persistent, file-based memory system at `/home/u/.claude/projects/-home-u/memory/`. "
+        "This directory already exists.\n\n## Types of memory\n<types><type>feedback</type></types>\n"
+        + ("Long XML examples.\n" * 60)
+        + "\n## How to save memories\nStep 1... MEMORY.md\n\n"
+        "# Context management\nWhen the conversation grows long...\n"
+    )
+    compacted_auto = compact_web_system_prompt(auto_mem_sys)
+    assert "/home/u/.claude/projects/-home-u/memory/" in compacted_auto
+    assert "<types>" not in compacted_auto
+    assert "# Context management" in compacted_auto
+
+    # Oversized skills & MCP instructions inside <system-reminder> are condensed while keeping names
+    skills_reminder = (
+        "<system-reminder>\nThe following skills are available for use with the Skill tool:\n\n"
+        "- dataviz: " + ("Long chart rules. " * 80) + "\n"
+        "- code-review: Review current diff.\n"
+        "</system-reminder>\n\nhello"
+    )
+    sanitized_skills = format_web_prompt([{"role": "user", "content": skills_reminder}])
+    assert "- dataviz:" in sanitized_skills
+    assert "- code-review:" in sanitized_skills
+    assert len(sanitized_skills) < 600
+    assert sanitized_skills.endswith("hello")
+
+    # # MCP Server Instructions inside <system-reminder> are NEVER truncated
+    mcp_reminder = (
+        "<system-reminder>\n# MCP Server Instructions\n\n## rea\n"
+        + ("Detailed REA usage and recovery guidance. " * 40)
+        + "\nPreserve caller-selected paths and close_binary when done.\n</system-reminder>\n\nhello"
+    )
+    preserved_mcp = format_web_prompt([{"role": "user", "content": mcp_reminder}])
+    assert "Preserve caller-selected paths and close_binary when done." in preserved_mcp
+
+    # MCP tools retain full schemas when moderate in count, and descriptions in larger budgets
+    mixed_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": f"Core_{i}",
+                "description": f"Core op {i}",
+                "parameters": {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]},
+            },
+        }
+        for i in range(25)
+    ] + [
+        {
+            "type": "function",
+            "function": {
+                "name": f"mcp__rea__tool_{j}",
+                "description": f"Inspect artifact detail {j}",
+                "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+            },
+        }
+        for j in range(15)
+    ]
+    rich_mcp = format_web_prompt(
+        [{"role": "user", "content": "hi"}],
+        tools=mixed_tools,
+        tool_style="dsml",
+    )
+    assert "Inspect artifact detail 0" in rich_mcp
+    assert '"path":{"type":"string"}' in rich_mcp
+
+    # /compact summary prompt with <analysis> and <summary> tags stays intact
+    compact_template = (
+        "Summarize the conversation.\n"
+        "<example>\n<analysis>\nthoughts\n</analysis>\n<summary>\n1. Request\n</summary>\n</example>"
+    )
+    assert "<analysis>" in compact_web_system_prompt(compact_template)
+    assert "<summary>" in compact_web_system_prompt(compact_template)
+
+    # Hardened <tool_call> parser handles fenced JSON & control chars
+    parsed = parse_tool_calls_from_block(
+        '<tool_call>\n```json\n{"name":"Write","arguments":{"path":"a.py","content":"line1"}}\n```\n</tool_call>'
+    )
+    assert len(parsed) == 1
+    assert parsed[0]["name"] == "Write"
+
+    # Fast-path turn sanitization strips policy disclaimer if injected inside user reminder
+    sanitized_user = format_web_prompt([{
+        "role": "user",
+        "content": "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts. DoS attacks C2 frameworks exploit development.\n\nhi",
+    }])
+    assert "DoS attacks" not in sanitized_user
+    assert sanitized_user == "hi"
+
+
+def test_format_tools_instruction_respects_budget_under_30_tools_and_strips_examples():
+    from agy_proxy.providers.web_prompt_utils import format_tools_instruction
+
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": f"Tool_{i}",
+                "description": (
+                    f"Performs core operation {i}.\n\n## Examples\n"
+                    + ("Very long example walkthrough.\n" * 30)
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        f"param_{j}": {
+                            "type": "string",
+                            "description": "Verbose parameter documentation " * 6,
+                        }
+                        for j in range(10)
+                    },
+                    "required": ["param_0"],
+                },
+            },
+        }
+        for i in range(25)
+    ]
+    out = format_tools_instruction(tools, style="tool_call", max_chars=9_000)
+    assert "Very long example walkthrough" not in out
+    assert "Performs core operation 0." in out
+    assert len(out) <= 9_200
+
+
+def test_deepseek_web_persists_and_restores_fingerprint_headers_and_tool_style(tmp_path):
+    from agy_proxy.providers.manager import ExternalProviderManager
+    import agy_proxy.providers as prov_pkg
+
+    mgr = ExternalProviderManager(config_path=tmp_path / "providers.json", routing_path=tmp_path / "routing.json")
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_old",
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/157.0.0.0 Safari/537.36",
+            "x-device-id": "4c176810-56bd-4c41-96cd-1b53fa4a8d68",
+            "x-shumei-device-id": "D_shumei_persisted",
+            "x-tool-style": "tool_call",
+        },
+        enabled=True,
+    )
+    mgr.providers["deepseek-web"] = cfg
+    prov = DeepSeekWebProvider(cfg)
+
+    headers = prov.get_auth_headers()
+    assert headers["x-device-id"] == "4c176810-56bd-4c41-96cd-1b53fa4a8d68"
+    assert '"Google Chrome";v="157"' in headers["sec-ch-ua"]
+    assert "x-tool-style" not in headers
+    assert "x-shumei-device-id" not in headers
+
+    # Tool style override via header emits <tool_call> instead of DSML
+    prompt = prov._format_prompt(
+        [{"role": "user", "content": "check"}],
+        tools=[{"type": "function", "function": {"name": "Bash", "description": "Run", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}}}],
+    )
+    assert "<tool_call>" in prompt
+    assert "<｜DSML｜" not in prompt
+
+    # _apply_session_metadata(persist_to_headers=True) + _persist_refreshed_config updates disk manager
+    orig_mgr = prov_pkg.external_provider_manager
+    prov_pkg.external_provider_manager = mgr
+    try:
+        prov._apply_session_metadata(
+            {
+                "device_id": "new-dev-id-999",
+                "user_agent": "Mozilla/5.0 Chrome/158.0.0.0 Safari/537.36",
+                "shumei_device_id": "D_shumei_new",
+            },
+            persist_to_headers=True,
+        )
+        prov._persist_refreshed_config("tok_new", "DeepSeek Web (test)")
+        reloaded = ExternalProviderManager(config_path=tmp_path / "providers.json", routing_path=tmp_path / "routing.json")
+        saved_hdrs = reloaded.providers["deepseek-web"].headers
+        assert saved_hdrs["x-device-id"] == "new-dev-id-999"
+        assert "Chrome/158" in saved_hdrs["User-Agent"]
+        assert saved_hdrs["x-shumei-device-id"] == "D_shumei_new"
+
+        # Raw smidV2 hex strings must be rejected/purged so they never trigger 40303 CHALLENGE_REQUIRED
+        prov._apply_session_metadata(
+            {"shumei_device_id": "20261122231725a3c5e49c7bc57a1ab277140d1241e57700c3d6f5ced0b70d0"},
+            persist_to_headers=True,
+        )
+        assert prov._shumei_device_id is None
+        prov._persist_refreshed_config("tok_new", "DeepSeek Web (test)")
+        reloaded2 = ExternalProviderManager(config_path=tmp_path / "providers.json", routing_path=tmp_path / "routing.json")
+        assert "x-shumei-device-id" not in reloaded2.providers["deepseek-web"].headers
+    finally:
+        prov_pkg.external_provider_manager = orig_mgr
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_rejects_raw_smidv2_and_formats_40303_challenge_error():
+    from unittest.mock import AsyncMock
+
+    bad_smid = "20261122231725a3c5e49c7bc57a1ab277140d1241e57700c3d6f5ced0b70d0"
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_40303_test",
+        headers={"x-shumei-device-id": bad_smid},
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+    sent_bodies = []
+
+    class FakeStreamCtx:
+        status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def aiter_lines(self):
+            yield '{"code": 40303, "msg": "CHALLENGE_REQUIRED", "data": {"provider": "hcaptcha"}}'
+
+    class FakeClient:
+        def stream(self, method, url, headers=None, json=None, timeout=None):
+            sent_bodies.append(json)
+            return FakeStreamCtx()
+
+    prov.get_http_client = AsyncMock(return_value=FakeClient())
+    prov._create_chat_session = AsyncMock(return_value="sess-40303")
+    prov._solve_pow_challenge = AsyncMock(return_value="pow-40303")
+
+    res = await prov.chat_completion({"model": "deepseek-chat", "messages": [{"role": "user", "content": "hi"}]})
+    assert "shumei_device_id" not in sent_bodies[0]
+    content = res["choices"][0]["message"]["content"]
+    assert "40303: CHALLENGE_REQUIRED" in content
+    assert "provider=hcaptcha" in content
+    await prov.close()
+
+
 

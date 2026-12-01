@@ -163,13 +163,13 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         model_ids = {m["id"] for m in data.get("data", [])}
 
         # Real backend models should be present
-        self.assertIn("gemini-3.8-flash-high", model_ids)
+        self.assertIn("gemini-4-hydrogen-high", model_ids)
         self.assertIn("anthropic.claude-sonnet-4-6", model_ids)
         self.assertIn("gpt-oss-120b-medium", model_ids)
 
         # Verify context_window and context_length are reported for Magpie and Hermes
         models_by_id = {m["id"]: m for m in data.get("data", [])}
-        flash_m = models_by_id.get("gemini-3.8-flash-high")
+        flash_m = models_by_id.get("gemini-4-hydrogen-high")
         self.assertIsNotNone(flash_m)
         self.assertEqual(flash_m.get("context_window"), 1048576)
         self.assertEqual(flash_m.get("context_length"), 1048576)
@@ -201,7 +201,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         models = data["models"]
 
         # Real exact models should be present
-        self.assertIn("gemini-3.8-flash-high", models)
+        self.assertIn("gemini-4-hydrogen-high", models)
         self.assertIn("claude-sonnet-4-6", models)
         self.assertIn("claude-opus-4-6-thinking", models)
         self.assertIn("claude-sonnet-5-5-high", models)
@@ -1112,9 +1112,9 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         data = resp.json()
         self.assertIn("models", data)
         self.assertTrue(len(data["models"]) > 0)
-        self.assertIn("gemini-3.8-flash-high", data["models"])
+        self.assertIn("gemini-4-hydrogen-high", data["models"])
         # Verify model entry structure
-        model_entry = data["models"]["gemini-3.8-flash-high"]
+        model_entry = data["models"]["gemini-4-hydrogen-high"]
         self.assertIn("displayName", model_entry)
         if "capabilities" in model_entry:
             self.assertTrue(model_entry["capabilities"]["chat"]["boolValue"])
@@ -1661,8 +1661,8 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(upstream_body["request"]["generationConfig"]["temperature"], 0.2)
 
         # Model and project must be properly aligned
-        self.assertEqual(upstream_body["model"], "gemini-3.8-flash-high")
-        self.assertEqual(upstream_body["request"]["model"], "gemini-3.8-flash-high")
+        self.assertEqual(upstream_body["model"], "gemini-4-hydrogen-high")
+        self.assertEqual(upstream_body["request"]["model"], "gemini-4-hydrogen-high")
         self.assertEqual(upstream_body["project"], "test-project-123")
         self.assertNotIn("project", upstream_body["request"])
 
@@ -1707,8 +1707,8 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(resp2.status_code, 200)
         self.assertEqual(posted_urls[1], "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent")
-        self.assertEqual(posted_bodies[1]["model"], "gemini-3.8-flash-high")
-        self.assertEqual(posted_bodies[1]["request"]["model"], "gemini-3.8-flash-high")
+        self.assertEqual(posted_bodies[1]["model"], "gemini-4-hydrogen-high")
+        self.assertEqual(posted_bodies[1]["request"]["model"], "gemini-4-hydrogen-high")
         self.assertNotIn("contents", posted_bodies[1])
         self.assertIn("contents", posted_bodies[1]["request"])
 

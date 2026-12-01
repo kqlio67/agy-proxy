@@ -35,10 +35,10 @@ class TestModelNormalization(unittest.TestCase):
             self.assertEqual(normalize_model_name(model), model)
 
     def test_common_aliases(self):
-        self.assertEqual(normalize_model_name("gemini-3.8"), "gemini-3.8-flash-high")
-        self.assertEqual(normalize_model_name("gemini-3.8-flash-n"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("gemini-3.8"), "gemini-4-hydrogen-high")
+        self.assertEqual(normalize_model_name("gemini-3.8-flash-n"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("gpt-oss-120b"), "gpt-oss-120b-medium")
-        self.assertEqual(normalize_model_name("gemini-3.8-flash"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("gemini-3.8-flash"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("claude-3-5-sonnet"), "claude-sonnet-4-6")
         self.assertEqual(normalize_model_name("claude-3-7-sonnet"), "claude-sonnet-4-6")
         self.assertEqual(normalize_model_name("claude-3-7-sonnet-latest"), "claude-sonnet-4-6")
@@ -97,12 +97,12 @@ class TestModelNormalization(unittest.TestCase):
     def test_prefix_stripping(self):
         self.assertEqual(normalize_model_name("anthropic/claude-sonnet-4-6"), "claude-sonnet-4-6")
         self.assertEqual(normalize_model_name("openai/gpt-4o"), "gemini-4-hydrogen-high")
-        self.assertEqual(normalize_model_name("google/gemini-3.8-flash-high"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("google/gemini-3.8-flash-high"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("google/gemini-3.7-flash-high"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("models/gemini-2.5-pro"), "gemini-2.5-pro")
 
     def test_context_annotations_stripping(self):
-        self.assertEqual(normalize_model_name("gemini-3.8-flash-high[1m]"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("gemini-3.8-flash-high[1m]"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("gemini-3.7-flash-high[1m]"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("claude-sonnet-4-6 (1m context)"), "claude-sonnet-4-6")
         self.assertEqual(normalize_model_name("gemini-3.8-flash-tiered [thinking]"), "gemini-3.8-flash-tiered")
@@ -111,7 +111,7 @@ class TestModelNormalization(unittest.TestCase):
         self.assertEqual(normalize_model_name("some-custom-opus-model"), "claude-opus-4-6-thinking")
         self.assertEqual(normalize_model_name("my-sonnet-v1"), "claude-sonnet-4-6")
         self.assertEqual(normalize_model_name("claude-haiku-custom"), "gemini-3.1-flash-lite")
-        self.assertEqual(normalize_model_name("custom-gemini-3-8-flash"), "gemini-3.8-flash-high")
+        self.assertEqual(normalize_model_name("custom-gemini-3-8-flash"), "gemini-4-hydrogen-high")
         self.assertEqual(normalize_model_name("unknown-model-xyz"), DEFAULT_MODEL)
 
     def test_is_3p_model(self):
@@ -212,7 +212,7 @@ class TestModelNormalization(unittest.TestCase):
         self.assertFalse(is_argon_model("gemini-4.0"))
         self.assertFalse(is_argon_model("gemini-4-pro"))
         self.assertTrue(is_argon_model("argon"))
-        self.assertFalse(is_argon_model("gemini-3.8-flash-high"))
+        self.assertFalse(is_argon_model("gemini-2.5-flash"))
         self.assertFalse(is_argon_model("claude-sonnet-4-6"))
         self.assertFalse(is_argon_model("default"))
         self.assertFalse(is_argon_model(None))
@@ -375,8 +375,8 @@ class TestModelNormalization(unittest.TestCase):
         self.assertEqual(normalize_model_name("claude-fable-5-2"), "claude-opus-5-5-high")
         self.assertEqual(normalize_model_name("claude-fable-5"), "claude-opus-5-5-high")
         self.assertEqual(normalize_model_name("fable"), "claude-opus-5-5-high")
-        self.assertEqual(normalize_model_name("claude-mythos-5"), "gemini-4-argon-high")
-        self.assertEqual(normalize_model_name("claude-mythos-5-2"), "gemini-4-argon-high")
+        self.assertEqual(normalize_model_name("claude-mythos-5"), "gemini-4-neon-high")
+        self.assertEqual(normalize_model_name("claude-mythos-5-2"), "gemini-4-neon-high")
         self.assertEqual(normalize_model_name("claude-haiku-5-5"), "claude-haiku-4-5")
         self.assertEqual(normalize_model_name("opusplan"), "claude-opus-5-5-high")
 

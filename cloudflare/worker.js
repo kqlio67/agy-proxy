@@ -13,9 +13,9 @@
  */
 
 const DEFAULT_USER_AGENT =
-  "antigravity/hub/2.33.0 (aidev_client; os_type=linux; arch=amd64; cl=1023160026)";
+  "antigravity/hub/2.37.0 (aidev_client; os_type=linux; arch=amd64; cl=1033035865)";
 
-const DEFAULT_MODEL = "gemini-3.8-flash-high";
+const DEFAULT_MODEL = "gemini-4-hydrogen-high";
 
 const DEFAULT_CLIENT_ID =
   "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
@@ -58,11 +58,7 @@ const VALID_CLOUDCODE_MODELS = new Set([
   "gemini-4-neon-low",
   "gemini-4-neon-xhigh",
   "gemini-pro-orchestrator-neon",
-  // Gemini 4 Argon, Hydrogen & Carbon
-  "gemini-4-argon",
-  "gemini-4-argon-high",
-  "gemini-4-argon-medium",
-  "gemini-4-argon-low",
+  // Gemini 4 Hydrogen & Carbon (gemini-4-argon removed in v2.37.0)
   "gemini-4-hydrogen",
   "gemini-4-hydrogen-high",
   "gemini-4-hydrogen-medium",
@@ -81,10 +77,7 @@ const VALID_CLOUDCODE_MODELS = new Set([
   "gemini-pro-orchestrator-argon",
   "gemini-pro-orchestrator-g1-pro",
   "gemini-flash-worker-agy",
-  // Gemini 3.8
-  "gemini-3.8-flash-high",
-  "gemini-3.8-flash-medium",
-  "gemini-3.8-flash-low",
+  // Gemini 3.8 (high/medium/low removed in v2.37.0)
   "gemini-3.8-flash-tiered",
   "gemini-3.8-flash-deepagent",
   // Gemini 3.5 & earlier
@@ -522,6 +515,7 @@ const MODEL_ALIASES = {
 
 const PROXY_MODELS_LIST = [
   // Flagship Gemini 4 Hydrogen, Carbon & Argon
+  { id: "gemini-4-neon-xhigh", object: "model", owned_by: "google", description: "Gemini 4 Neon XHigh (Extra-High Reasoning 256k output)" },
   { id: "gemini-4-hydrogen", object: "model", owned_by: "google", description: "Google Gemini 4 Hydrogen (Flagship 256k output)" },
   { id: "gemini-4-hydrogen-high", object: "model", owned_by: "google", description: "Gemini 4 Hydrogen High (Deep Reasoning 256k output)" },
   { id: "gemini-4-hydrogen-medium", object: "model", owned_by: "google", description: "Gemini 4 Hydrogen Medium (Balanced Reasoning 256k output)" },
@@ -530,16 +524,9 @@ const PROXY_MODELS_LIST = [
   { id: "gemini-4-hydrogen-web-spark", object: "model", owned_by: "google", description: "Gemini 4 Hydrogen (Web) (Autonomous Spark Agent)" },
   { id: "gemini-4-carbon", object: "model", owned_by: "google", description: "Google Next-Gen Gemini 4 Carbon CloudCode model" },
   { id: "gemini-4-carbon-disabled", object: "model", owned_by: "google", description: "Google Next-Gen Gemini 4 Carbon CloudCode model" },
-  { id: "gemini-4-argon", object: "model", owned_by: "google", description: "Google Gemini 4 Argon (Web Flagship)" },
-  { id: "gemini-4-argon-high", object: "model", owned_by: "google", description: "Gemini 4 Argon High (Web Thinking)" },
-  { id: "gemini-4-argon-medium", object: "model", owned_by: "google", description: "Gemini 4 Argon Medium (Web Thinking)" },
-  { id: "gemini-4-argon-low", object: "model", owned_by: "google", description: "Gemini 4 Argon Low (Web)" },
   { id: "gemini-4-argon-web-spark", object: "model", owned_by: "google", description: "Gemini 4 Argon (Web) (Spark Agent)" },
 
-  // Flagship Gemini 3.8
-  { id: "gemini-3.8-flash-high", object: "model", owned_by: "google", description: "Google Gemini 3.8 Flash High Reasoning (Default)" },
-  { id: "gemini-3.8-flash-medium", object: "model", owned_by: "google", description: "Gemini 3.8 Flash Medium Reasoning" },
-  { id: "gemini-3.8-flash-low", object: "model", owned_by: "google", description: "Gemini 3.8 Flash Low Reasoning" },
+  // Gemini 3.8 (high/medium/low removed in v2.37.0; Hydrogen is the new default)
   { id: "gemini-3.8-flash-web-spark", object: "model", owned_by: "google", description: "Gemini 3.8 Flash (Web) (Spark Agent)" },
   { id: "gemini-3.8-flash-tiered", object: "model", owned_by: "google", description: "Gemini 3.8 Flash Tiered" },
   { id: "gemini-3.5-flash-lite", object: "model", owned_by: "google", description: "Gemini 3.5 Flash Lite" },
@@ -635,25 +622,25 @@ function normalizeModelName(rawModel) {
     return "gemini-4-argon";
   }
   if (cleaned.includes("3.8") || cleaned.includes("3-8")) {
-    if (cleaned.includes("low")) return "gemini-3.8-flash-low";
-    if (cleaned.includes("med")) return "gemini-3.8-flash-medium";
-    return "gemini-3.8-flash-high";
+    if (cleaned.includes("low")) return "gemini-4-hydrogen-low";
+    if (cleaned.includes("med")) return "gemini-4-hydrogen-medium";
+    return "gemini-4-hydrogen-high";
   }
   if (cleaned.includes("3.7") || cleaned.includes("3-7")) {
-    if (cleaned.includes("low")) return "gemini-3.8-flash-low";
-    if (cleaned.includes("med")) return "gemini-3.8-flash-medium";
+    if (cleaned.includes("low")) return "gemini-4-hydrogen-low";
+    if (cleaned.includes("med")) return "gemini-4-hydrogen-medium";
     if (cleaned.includes("tiered")) return "gemini-3.8-flash-tiered";
-    return "gemini-3.8-flash-high";
+    return "gemini-4-hydrogen-high";
   }
   if (cleaned.includes("3.6") || cleaned.includes("3-6")) {
-    if (cleaned.includes("low")) return "gemini-3.8-flash-low";
-    if (cleaned.includes("med")) return "gemini-3.8-flash-medium";
+    if (cleaned.includes("low")) return "gemini-4-hydrogen-low";
+    if (cleaned.includes("med")) return "gemini-4-hydrogen-medium";
     if (cleaned.includes("tiered")) return "gemini-3.8-flash-tiered";
-    return "gemini-3.8-flash-high";
+    return "gemini-4-hydrogen-high";
   }
   if (cleaned.includes("3.5") || cleaned.includes("3-5")) {
     if (cleaned.includes("lite")) return "gemini-3.5-flash-lite";
-    return "gemini-3.8-flash-low";
+    return "gemini-4-hydrogen-low";
   }
   if (cleaned.includes("3.1-pro") || cleaned.includes("3-1-pro")) {
     return "gemini-2.5-pro";
@@ -675,7 +662,7 @@ function normalizeModelName(rawModel) {
   ) {
     return "gemini-3.1-flash-lite";
   }
-  if (cleaned.includes("flash")) return "gemini-3.8-flash-high";
+  if (cleaned.includes("flash")) return "gemini-4-hydrogen-high";
   if (cleaned.includes("claude")) return "claude-sonnet-4-6";
 
   for (const [k, v] of Object.entries(MODEL_ALIASES)) {
@@ -1271,7 +1258,7 @@ function buildCloudCodePayload(reqJson, backendModel, auth) {
   } else if (backendModel === "gemini-4-carbon" || backendModel === "gemini-4-carbon-disabled") {
     targetBackendModel = "gemini-4-carbon-disabled";
   } else if (backendModel === "gemini-3.8-flash-deepagent" || backendModel === "gemini-deepagent") {
-    targetBackendModel = "gemini-3.8-flash-high";
+    targetBackendModel = "gemini-4-hydrogen-high";
   } else if (
     backendModel === "claude-sonnet-4-6-deepagent" ||
     backendModel === "claude-deepagent" ||
@@ -1309,15 +1296,54 @@ function buildCloudCodePayload(reqJson, backendModel, auth) {
       thinkingConfig.includeThoughts = false;
       thinkingConfig.thinkingBudget = 0;
     }
+    const rawLevel = reqJson.thinking.thinking_level || reqJson.thinking.thinkingLevel;
+    if (typeof rawLevel === "string" && rawLevel.trim()) {
+      const lvlMap = {
+        minimal: "MINIMAL",
+        low: "LOW",
+        medium: "MEDIUM",
+        high: "HIGH",
+        xhigh: "XHIGH",
+        extra_high: "XHIGH",
+        "extra-high": "XHIGH",
+      };
+      const k = rawLevel.trim().toLowerCase();
+      thinkingConfig.thinkingLevel = lvlMap[k] || rawLevel.trim().toUpperCase();
+    }
   }
 
-  if (targetBackendModel.includes("argon") || targetBackendModel.includes("carbon")) {
+  const rawEffort = reqJson.reasoning_effort || (reqJson.output_config && reqJson.output_config.effort) || (reqJson.thinking && reqJson.thinking.effort);
+  if (typeof rawEffort === "string" && rawEffort.trim()) {
+    const effMap = {
+      minimal: "MINIMAL",
+      low: "LOW",
+      medium: "MEDIUM",
+      high: "HIGH",
+      xhigh: "XHIGH",
+      extra_high: "XHIGH",
+      "extra-high": "XHIGH",
+      max: "XHIGH",
+    };
+    const effKey = rawEffort.trim().toLowerCase();
+    if (effMap[effKey]) {
+      thinkingConfig.thinkingLevel = effMap[effKey];
+    }
+  }
+
+  if (
+    targetBackendModel.includes("hydrogen") ||
+    targetBackendModel.includes("neon") ||
+    targetBackendModel.includes("carbon") ||
+    targetBackendModel.includes("argon")
+  ) {
     if (thinkingConfig.includeThoughts !== false && thinkingConfig.thinkingBudget !== 0) {
       if (thinkingConfig.thinkingBudget === -1) {
         delete thinkingConfig.thinkingBudget;
       }
       if (!thinkingConfig.thinkingLevel) {
-        if (targetBackendModel.includes("low")) {
+        if (targetBackendModel.includes("xhigh") || targetBackendModel.includes("extra")) {
+          thinkingConfig.thinkingLevel = "XHIGH";
+        } else if (targetBackendModel.includes("low")) {
           thinkingConfig.thinkingLevel = "LOW";
         } else if (targetBackendModel.includes("medium") || targetBackendModel.includes("med")) {
           thinkingConfig.thinkingLevel = "MEDIUM";

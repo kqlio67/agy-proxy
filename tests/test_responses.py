@@ -66,7 +66,7 @@ class TestResponsesAPI(unittest.IsolatedAsyncioTestCase):
 
         chat_req, sess_key = responses_payload_to_openai_chat(payload)
         self.assertIsInstance(chat_req, OpenAIChatRequest)
-        self.assertEqual(chat_req.model, "gemini-3.8-flash-high")
+        self.assertEqual(chat_req.model, "gemini-4-hydrogen-high")
         self.assertEqual(chat_req.reasoning_effort, "high")
         self.assertEqual(chat_req.thinking, {"type": "enabled", "budget_tokens": 2048})
         self.assertEqual(len(chat_req.messages), 2)

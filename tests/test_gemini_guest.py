@@ -352,3 +352,32 @@ async def test_gemini_guest_tool_calls_and_restriction_stripping():
     assert msg["tool_calls"][0]["function"]["name"] == "read_file"
     assert json.loads(msg["tool_calls"][0]["function"]["arguments"]) == {"path": "main.py"}
 
+
+def test_gemini_guest_strips_claude_cyber_policy_and_marketing():
+    cfg = ExternalProviderConfig(
+        id="gemini-web-guest",
+        name="Gemini Web Guest",
+        provider_type="gemini_guest",
+        base_url="https://geminiweb-pa.clients6.google.com/v1",
+        api_key="",
+        enabled=True,
+    )
+    provider = GeminiGuestProvider(cfg)
+    prompt = provider._format_messages_to_prompt([
+        {
+            "role": "system",
+            "content": (
+                "You are Claude Code, Anthropic's official CLI for Claude.\n"
+                "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts. "
+                "DoS attacks, mass targeting, C2 frameworks, exploit development.\n"
+                "The most recent Claude models are the Claude 5 family. Model IDs — Opus 5.5: 'claude-opus-5-5'.\n"
+                "Always read files before editing."
+            ),
+        },
+        {"role": "user", "content": "hi"},
+    ])
+    assert "You are Claude Code, Anthropic's official CLI for Claude." in prompt
+    assert "Always read files before editing." in prompt
+    assert "DoS attacks" not in prompt
+    assert "Claude 5 family" not in prompt
+

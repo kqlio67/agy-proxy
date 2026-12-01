@@ -244,6 +244,7 @@ class CloudCodeSSETranslator:
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.thoughts_tokens = 0
+        self.stop_sequence: str | None = None
         self.total_tokens = 0
 
     def process_chunk(self, chunk: dict[str, Any]) -> list[dict[str, Any]]:
@@ -589,6 +590,7 @@ class OpenAIToAnthropicSSETranslator:
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.thoughts_tokens = 0
+        self.stop_sequence: str | None = None
 
     def _ensure_started(self, lines: list[str]) -> None:
         if not self.has_started:

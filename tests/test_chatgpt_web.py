@@ -331,3 +331,44 @@ def test_chatgpt_web_guest_preset_and_manager():
     assert prov.id == "chatgpt-web-guest"
     assert prov.is_anonymous is True
 
+
+def test_chatgpt_web_hydrates_fingerprint_and_strips_claude_policy():
+    from agy_proxy.providers.web_prompt_utils import format_web_prompt
+
+    cfg = ExternalProviderConfig(
+        id="chatgpt-web",
+        name="ChatGPT Web",
+        provider_type="chatgpt_web",
+        base_url="https://chatgpt.com/backend-api",
+        api_key="tok_gpt",
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/157.0.0.0 Safari/537.36",
+            "oai-device-id": "oai-persisted-device-123",
+        },
+        enabled=True,
+    )
+    prov = ChatGPTWebProvider(cfg)
+    hdrs = prov.get_auth_headers()
+    assert hdrs["oai-device-id"] == "oai-persisted-device-123"
+    assert '"Google Chrome";v="157"' in hdrs["sec-ch-ua"]
+
+    prompt = format_web_prompt(
+        [
+            {
+                "role": "system",
+                "content": (
+                    "You are Claude Code, Anthropic's official CLI for Claude.\n"
+                    "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts. "
+                    "DoS attacks, C2 frameworks, exploit development, pentesting engagements.\n"
+                    "Be concise."
+                ),
+            },
+            {"role": "user", "content": "hello"},
+        ],
+        tool_style="tool_call",
+    )
+    assert "You are Claude Code, Anthropic's official CLI for Claude." in prompt
+    assert "Be concise." in prompt
+    assert "DoS attacks" not in prompt
+    assert "C2 frameworks" not in prompt
+

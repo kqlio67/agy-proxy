@@ -83,18 +83,6 @@ class AIStudioApiKeySession(AccountSession):
             "User-Agent": USER_AGENT,
         }
 
-    async def fetch_user_info(self) -> dict[str, Any]:
-        return {}
-
-    async def initialize_project(self, force: bool = False) -> str:
-        return self.project_id
-
-    async def fetch_cloudcode_user_info(self) -> dict[str, Any]:
-        return {}
-
-    async def fetch_quota(self) -> dict[str, Any]:
-        return self.quota_summary
-
     async def fetch_models(self) -> dict[str, Any]:
         """Fetches available model catalog from Google AI Studio REST API."""
         client = await self.get_http_client()
@@ -137,8 +125,8 @@ class AIStudioApiKeySession(AccountSession):
 
     def is_model_supported(self, model_name: str) -> bool:
         """Google AI Studio API Key accounts only support Gemini models, never Claude, 3P, or Gemini Web Argon models."""
-        from agy_proxy.models import is_3p_model, is_argon_model
-        if is_3p_model(model_name) or is_argon_model(model_name):
+        from agy_proxy.models import is_3p_model, is_argon_model, is_hydrogen_model
+        if is_3p_model(model_name) or (is_argon_model(model_name) and not is_hydrogen_model(model_name)):
             return False
         return True
 

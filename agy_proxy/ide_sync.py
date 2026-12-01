@@ -454,6 +454,10 @@ def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = 
             import datetime
             dt = datetime.datetime.fromtimestamp(expiry_ts, tz=datetime.timezone.utc)
             token_dict["expiry"] = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+            remaining_sec = int(expiry_ts - time.time())
+            token_dict["expires_in"] = remaining_sec if remaining_sec > 0 else 3599
+        else:
+            token_dict.setdefault("expires_in", 3599)
 
         token_dict["token_type"] = "Bearer"
         data["token"] = token_dict
@@ -466,12 +470,19 @@ def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = 
             data["id_token"] = acc_id_tok
         elif prev_email and acc_email and prev_email.lower() != acc_email.lower():
             data.pop("id_token", None)
-        data.setdefault("auth_method", "consumer")
+        data["auth_method"] = "workforce" if getattr(account, "is_gcp_tos", False) else "consumer"
+        if not data.get("writer_id"):
+            import secrets
+            data["writer_id"] = secrets.token_urlsafe(32)
 
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = path.with_suffix(".tmp")
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
         tmp_path.replace(path)
         logger.info("Atomically updated native Antigravity token file at %s", path)
         return True

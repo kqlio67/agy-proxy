@@ -69,6 +69,11 @@ BLOCKLIST_FLAGS: set[str] = {
     "use-aicode-preprod-endpoint",
     "enable-mdm-auth-controls-and-allowed-domains",
     "enable-remote-human-identity-survey",
+    # v2.37.0 upsell, org-policy & verification restrictions
+    "enable-model-selector-upgrade-prompts",
+    "enable-google-verification-protocol",
+    "enable-devrules-org-policies",
+    "google3-default-org-policy",
 
     # Command antivirus, PolicyGuardian URL/sandbox enforcement & response wiping
     "enable-command-antivirus",
@@ -1827,6 +1832,169 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "rag_context",
         "desc": "v2.35.2 Flag: Preserves exact faithful message/tool content on replay",
     },
+    # --- Antigravity v2.36.0 (CL: 1031268331) ---
+    "enable-live-browser-aux-pane": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.36.0 Flag: Enables live browser auxiliary pane",
+    },
+    "enable-cancel-before-send": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.36.0 Flag: Enables cancelling a queued message before it is sent",
+    },
+    "enable-send-immediately-by-default": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.36.0 Flag: Sends messages immediately by default",
+    },
+    "enable-deferred-tool-loading": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.36.0 Flag: Enables deferred (lazy) tool loading",
+    },
+    "enable-ask-custom-permission-tool": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.36.0 Flag: Enables ask-custom-permission tool",
+    },
+    "enable-browser-subagent-inline-pdf": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.36.0 Flag: Enables inline PDF rendering in browser subagent",
+    },
+    "enable-get-screenshot-data": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.36.0 Flag: Enables get-screenshot-data tool",
+    },
+    "enable-mcp-oauth-redirect": {
+        "value": True,
+        "category": "mcp",
+        "desc": "v2.36.0 Flag: Enables MCP OAuth redirect flow",
+    },
+    "enable-run-workflow-call-tool-prompts": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.36.0 Flag: Enables run-workflow call-tool prompts",
+    },
+    # --- Antigravity v2.36.0 New flags from live traffic (2026-11-29 audit) ---
+    "generic-system-prompt": {
+        "value": True,
+        "category": "rag_context",
+        "desc": "v2.36.0 Flag: Enables generic/templated system prompt injection for all surfaces",
+    },
+    "use-aicode-mendel": {
+        "value": True,
+        "category": "sdlc_models",
+        "desc": "v2.36.0 Flag: Uses AiCode MendelFS configuration for IDE integration",
+    },
+    # --- Antigravity Hub v2.37.0 (CL: 1033035865) ---
+    "enable-artifact-inline-follow-up": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Enables inline follow-up prompts directly on artifacts",
+    },
+    "enable-browser-chrome-cookie-import": {
+        "value": True,
+        "category": "browser",
+        "desc": "v2.37.0 Flag: Enables importing Chrome cookies into browser subagent",
+    },
+    "enable-browser-site-data-controls": {
+        "value": True,
+        "category": "browser",
+        "desc": "v2.37.0 Flag: Enables site data controls in browser subagent",
+    },
+    "enable-composer-connectors": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Enables external connectors inside the prompt composer",
+    },
+    "enable-custom-window-controls": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Enables custom Antigravity Hub window controls",
+    },
+    "enable-dictation-rework": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Enables reworked voice dictation experience",
+    },
+    "enable-feeds": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Enables Antigravity Hub activity feeds",
+    },
+    "enable-ide-audio-transcription": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Enables audio transcription in IDE/Hub",
+    },
+    "enable-marketplace-new-badge": {
+        "value": True,
+        "category": "marketplace",
+        "desc": "v2.37.0 Flag: Shows New badges on recently added marketplace plugins",
+    },
+    "enable-marketplace-user-count": {
+        "value": True,
+        "category": "marketplace",
+        "desc": "v2.37.0 Flag: Shows active user counts on marketplace plugins",
+    },
+    "enable-plugin-ranking": {
+        "value": True,
+        "category": "marketplace",
+        "desc": "v2.37.0 Flag: Enables ranked plugin discovery in marketplace",
+    },
+    "enable-plugin-renames": {
+        "value": True,
+        "category": "marketplace",
+        "desc": "v2.37.0 Flag: Enables automatic plugin rename compatibility",
+    },
+    "enable-sidebar-inbox-mode": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Enables sidebar inbox mode for conversations",
+    },
+    "enable-swarm-graph-tab": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.37.0 Flag: Enables Swarm graph visualization tab",
+    },
+    "enable-swarm-overview": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.37.0 Flag: Enables Swarm overview panel",
+    },
+    "enable-update-focus-tool": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.37.0 Flag: Enables update_focus live status tool",
+    },
+    "enable-update-steps-tool": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.37.0 Flag: Enables update_steps live checklist tool",
+    },
+    "enable-voice-model-picker": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Enables voice model picker in audio settings",
+    },
+    "cli-enable-agent-view": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.37.0 Flag: Enables agent view in agy CLI",
+    },
+    "cli-enable-transcript-mode": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.37.0 Flag: Enables transcript mode in agy CLI",
+    },
+    "markdown-virtualize-long-documents": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.37.0 Flag: Virtualizes rendering of long markdown documents",
+    },
 }
 
 # Optimized non-bool flag overrides
@@ -1836,8 +2004,8 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "v2.34.0 Optimization: Clears Google disabled models blacklist to prevent blocking BYOM or legacy models",
     },
     "orchestrator-model-roles": {
-        "stringValue": '{\n      "orchestrators": [\n        "gemini-4-neon",\n        "gemini-4-carbon",\n        "gemini-4-argon",\n        "claude-opus-5-5"\n      ],\n      "executors": [\n        "gemini-4-hydrogen",\n        "claude-sonnet-5-5"\n      ]\n    }',
-        "desc": "v2.34.0 String Value: Configures orchestrator and executor models for Antigravity orchestrator mode",
+        "stringValue": '{\n      "orchestrators": [\n        "gemini-4-neon",\n        "gemini-4-carbon",\n        "claude-opus-5-5"\n      ],\n      "executors": [\n        "gemini-4-hydrogen",\n        "claude-sonnet-5-5"\n      ]\n    }',
+        "desc": "v2.37.0 String Value: Configures orchestrator and executor models for Antigravity orchestrator mode",
     },
     "tool-output-max-bytes": {
         "intValue": "102400",
@@ -2000,7 +2168,7 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "v2.28.2 Int Value: continuous-pprof-cpu-interval-minutes",
     },
     "max-best-of-n": {
-        "intValue": "10",
+        "intValue": "8",
         "desc": "v2.22.0 Int Value: max-best-of-n",
     },
     "continuous-pprof-mem-threshold-gib": {
@@ -2104,6 +2272,31 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "stringValue": "",
         "desc": "Clears internal organization policy restrictions",
     },
+    # v2.36.0 New NON_BOOL flags from live traffic (CL: traffic audit 2026-11-29)
+    "max-media-attachments": {
+        "intValue": "15",
+        "desc": "v2.36.0 Int Value: max-media-attachments (raised from 5 to 15)",
+    },
+    "gzip-request-min-bytes": {
+        "intValue": "0",
+        "desc": "v2.36.0 Int Value: gzip-request-min-bytes (disable gzip compression threshold)",
+    },
+    "rules-token-budget": {
+        "intValue": "20000",
+        "desc": "v2.36.0 Int Value: rules-token-budget (max tokens for custom rules injection)",
+    },
+    "best-of-nudge-dismiss-cooldown-days": {
+        "intValue": "10",
+        "desc": "v2.36.0 Int Value: best-of-nudge-dismiss-cooldown-days",
+    },
+    "clearcut-external-max-bytes-per-upload-mib": {
+        "intValue": "120",
+        "desc": "v2.36.0 Int Value: clearcut-external-max-bytes-per-upload-mib (telemetry upload limit)",
+    },
+    "agy-onboarding-personas": {
+        "stringValue": '{"personas": [{"id": "engineering", "displayName": "Software Engineering", "skin": "PRODUCT_SKIN_DEVELOPER", "description": "Antigravity can review code, trace errors, and ship across your stack.", "suggestions": [{"customizationId": "antigravity-plugins-official/plugin/chrome-devtools-plugin", "label": "Build me a web app", "prompt": "Build me a web app that does <describe your app>"}, {"customizationId": "antigravity-plugins-official/plugin/gemini-api", "label": "Add a Gemini feature to my app", "prompt": "Suggest and add a Gemini API feature to my open project"}, {"label": "Bring over my setup from other Agentic Developer Tools", "prompt": "Import my MCP servers, skills, and instructions from Claude Code, Codex, Cursor, and Gemini CLI into Antigravity"}]}, {"id": "knowledge-work", "displayName": "Knowledge Work", "skin": "PRODUCT_SKIN_NON_TECHNICAL", "description": "Antigravity can turn notes and docs into plans, decks, and action items.", "suggestions": [{"customizationId": "antigravity-plugins-official/plugin/gcalendar", "label": "Brief me on my meetings every morning", "prompt": "Brief me on my meetings every weekday at 8am"}, {"customizationId": "antigravity-plugins-official/plugin/gdrive", "label": "Catch up on my recent meeting notes", "prompt": "Summarize my meeting notes from the last 7 days in Drive"}, {"customizationId": "antigravity-plugins-official/plugin/gslides", "label": "Turn a doc into a slide deck", "prompt": "Turn <paste a Google Doc link> into a short slide deck with speaker notes"}]}, {"id": "data", "displayName": "Data & Analytics", "skin": "PRODUCT_SKIN_DEVELOPER", "description": "Antigravity can query tables, clean spreadsheets, and chart trends.", "suggestions": [{"customizationId": "antigravity-plugins-official/plugin/data-agent-kit-plugin", "label": "Check a BigQuery table for anomalies", "prompt": "Check <project.dataset.table> in BigQuery for anomalies vs. the 28-day trend"}, {"customizationId": "antigravity-plugins-official/plugin/gsheets", "label": "Build a dashboard from my sheet", "prompt": "Build a dashboard from <paste a Google Sheet link>"}, {"customizationId": "antigravity-plugins-official/plugin/data-agent-kit-plugin", "label": "Analyze user trends and retention cohorts", "prompt": "Analyze user trends and retention cohorts in <project.dataset.table>"}]}, {"id": "science", "displayName": "Science", "skin": "PRODUCT_SKIN_NON_TECHNICAL", "description": "Antigravity can synthesize scientific literature, build interactive visualizations, and run workflows across biology, chemistry, and more.", "suggestions": [{"customizationId": "antigravity-plugins-official/plugin/scientific-literature", "label": "Query research databases for recent papers on a topic", "prompt": "Query PubMed database for papers on using plants to clean heavy metals from soil."}, {"customizationId": "antigravity-plugins-official/plugin/structural-biology", "label": "Explore the proteins behind our 24-hour body clock.", "prompt": "Find the top 5 interaction partners of human CLOCK in STRING and explain how they work together to keep 24-hour time."}, {"customizationId": "antigravity-plugins-official/plugin/genomics", "label": "Predict the functional impact of a genomic variant", "prompt": "Predict how chr11:5226929:C>T affects splicing using AlphaGenome Atlas AVI."}, {"customizationId": "antigravity-plugins-official/plugin/chemistry", "label": "Explore the synthesis of aspirin.", "prompt": "Show me the two-step mechanism for the synthesis of aspirin from salicylic acid and acetic anhydride."}]}, {"id": "design", "displayName": "Design", "skin": "PRODUCT_SKIN_NON_TECHNICAL", "description": "Antigravity can turn your designs into live code, briefs, and assets.", "suggestions": [{"customizationId": "antigravity-plugins-partners/plugin/figma", "label": "Build a page from my Figma design", "prompt": "Build <paste a Figma frame link> as a responsive web page"}, {"customizationId": "antigravity-plugins-official/plugin/modern-web-guidance-plugin", "label": "Turn a screenshot into a web page", "prompt": "Turn the screenshot I attach into a responsive web page"}, {"customizationId": "antigravity-plugins-official/plugin/gdocs", "label": "Write a design brief from my research", "prompt": "Write a design brief from <paste a Google Doc link>"}]}], "customPersona": {"skin": "PRODUCT_SKIN_NON_TECHNICAL", "description": "Antigravity can draft docs, analyze files, and organize your work.", "suggestions": [{"customizationId": "antigravity-plugins-official/plugin/gcalendar", "label": "Brief me on my meetings every morning", "prompt": "Brief me on my meetings every weekday at 8am"}, {"customizationId": "antigravity-plugins-official/plugin/gdrive", "label": "Catch up on my recent meeting notes", "prompt": "Summarize my meeting notes from the last 7 days in Drive"}, {"customizationId": "antigravity-plugins-official/plugin/gsheets", "label": "Summarize a spreadsheet", "prompt": "Summarize the key trends in <paste a Google Sheet link>"}]}}',
+        "desc": "v2.36.0 Config: agy-onboarding-personas (5 personas: engineering, knowledge-work, data, science, design)",
+    },
 }
 
 # =============================================================================
@@ -2151,6 +2344,8 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     107032122, 107042622, 107086992, 107087011, 107087014, 107087033, 107133070,
     # v2.35.1 Experiment IDs (Live Traffic CL: 1029194470)
     107102962,
+    # v2.37.0 Experiment IDs (Live Traffic CL: 1033035865)
+    1714254,
 ]
 
 
@@ -2364,6 +2559,27 @@ def enhance_list_experiments(
     return data
 
 
+DEPRECATED_V237_UI_MODELS: frozenset[str] = frozenset({
+    "gemini-4-argon",
+    "gemini-4-argon-high",
+    "gemini-4-argon-medium",
+    "gemini-4-argon-low",
+    "gemini-4-argon-disabled",
+    "gemini-3.8-flash",
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-medium",
+    "gemini-3.8-flash-low",
+    "gpt-oss-120b-medium",
+    "gpt-oss-120b",
+    "gemini-pro-agent",
+    "claude-sonnet-4-6",
+    "claude-opus-4-6-thinking",
+    "MODEL_PLACEHOLDER_M35",
+    "MODEL_PLACEHOLDER_M26",
+    "gemini-2.5-pro",
+})
+
+
 def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
     """
     Safely unlocks model capabilities and experiments in /v1internal:fetchAvailableModels.
@@ -2375,6 +2591,11 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
     models = data.get("models")
     if not isinstance(models, dict):
         return data
+
+    # Strip obsolete models removed in Antigravity Hub v2.37.0 (including stale cached entries)
+    for _dead_m in list(models.keys()):
+        if _dead_m in DEPRECATED_V237_UI_MODELS:
+            models.pop(_dead_m, None)
 
     # 3. Enhance capabilities & modelExperiments on all models
     for model_id, model_data in models.items():
@@ -2463,29 +2684,6 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         models["gemini-pro-orchestrator-neon"]["maxOutputTokens"] = 262144
         models["gemini-pro-orchestrator-neon"]["thinkingLevel"] = 100
 
-    if "gemini-4-argon-disabled" in models:
-        # Promote gemini-4-argon-disabled → gemini-4-argon (single clean entry, no duplicate)
-        argon_entry = models.pop("gemini-4-argon-disabled")
-        argon_entry["disabled"] = False
-        argon_entry["recommended"] = True
-        argon_entry.pop("tagTitle", None)
-        argon_entry.pop("tagDescription", None)
-        argon_entry.pop("betaWarningMessage", None)
-        # Only set if not already present (gemini-4-argon might already exist)
-        if "gemini-4-argon" not in models:
-            models["gemini-4-argon"] = argon_entry
-        else:
-            models["gemini-4-argon"]["disabled"] = False
-            models["gemini-4-argon"]["recommended"] = True
-            models["gemini-4-argon"].pop("tagTitle", None)
-            models["gemini-4-argon"].pop("tagDescription", None)
-
-    if "gemini-4-argon" in models:
-        models["gemini-4-argon"]["disabled"] = False
-        models["gemini-4-argon"]["recommended"] = True
-        models["gemini-4-argon"].pop("tagTitle", None)
-        models["gemini-4-argon"].pop("tagDescription", None)
-
     if "gemini-4-hydrogen-disabled" in models:
         hydrogen_entry = models.pop("gemini-4-hydrogen-disabled")
         hydrogen_entry["disabled"] = False
@@ -2506,23 +2704,6 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         models["gemini-4-hydrogen"]["recommended"] = True
         models["gemini-4-hydrogen"].pop("tagTitle", None)
         models["gemini-4-hydrogen"].pop("tagDescription", None)
-
-    for _argon_k, _argon_ph, _argon_lvl in (
-        ("gemini-4-argon-high", "MODEL_PLACEHOLDER_M417", 3),
-        ("gemini-4-argon-medium", "MODEL_PLACEHOLDER_M418", 2),
-        ("gemini-4-argon-low", "MODEL_PLACEHOLDER_M419", 1),
-    ):
-        if _argon_k in models and isinstance(models[_argon_k], dict):
-            models[_argon_k]["disabled"] = False
-            models[_argon_k]["recommended"] = True
-            models[_argon_k]["tagTitle"] = "New"
-            models[_argon_k].setdefault("model", _argon_ph)
-            models[_argon_k].setdefault("thinkingLevel", _argon_lvl)
-            models[_argon_k].setdefault("maxOutputTokens", 65536)
-            models[_argon_k].setdefault("supportsImages", True)
-            models[_argon_k].setdefault("supportsVideo", True)
-            models[_argon_k].setdefault("supportsThinking", True)
-            models[_argon_k].pop("betaWarningMessage", None)
 
     for _h_k, _h_ph, _h_lvl in (
         ("gemini-4-hydrogen-high", "MODEL_PLACEHOLDER_M525", 3),
@@ -2645,23 +2826,19 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
             m_info.pop("betaWarningMessage", None)
 
     # Fix agentModelSorts: replace gemini-4-*-disabled with canonical names (dedup, single entry)
-    # and sort by authentic Google CloudCode flagship priority
+    # and sort by authentic Google CloudCode flagship priority (v2.37.0)
     SORT_PRIORITY = [
-        "gemini-4-neon-medium",
         "gemini-4-neon-high",
-        "gemini-4-neon-low",
         "gemini-4-neon-xhigh",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-low",
         "gemini-4-neon",
         "gemini-4-carbon-medium",
         "gemini-4-carbon-high",
         "gemini-4-carbon-low",
-        "gemini-4-argon-medium",
-        "gemini-4-argon-high",
-        "gemini-4-argon-low",
-        "gemini-4-argon",
-        "gemini-4-hydrogen-medium",
         "gemini-4-hydrogen-high",
         "gemini-4-hydrogen-xhigh",
+        "gemini-4-hydrogen-medium",
         "gemini-4-hydrogen-low",
         "gemini-4-hydrogen-sonar",
         "gemini-4-hydrogen",
@@ -2669,10 +2846,6 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         "gemini-pro-orchestrator",
         "gemini-pro-orchestrator-argon",
         "gemini-pro-orchestrator-g1-pro",
-        "gemini-3.8-flash-high",
-        "gemini-3.8-flash-medium",
-        "gemini-3.8-flash-low",
-        "gemini-3.8-flash",
         "claude-opus-5-5-low",
         "claude-opus-5-5-medium",
         "claude-opus-5-5-high",
@@ -2683,8 +2856,6 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         "claude-sonnet-5-5-high",
         "claude-sonnet-5-5-max",
         "claude-sonnet-5-5",
-        "gpt-oss-120b-medium",
-        "gpt-oss-120b",
         "gemini-4-carbon",
         "gemini-4-carbon-disabled",
     ]
@@ -2698,44 +2869,25 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
                     if isinstance(grp, dict):
                         mids = grp.get("modelIds")
                         if isinstance(mids, list):
-                            # Replace all gemini-4-*-disabled → gemini-4-* (except carbon)
-                            for i, mid in enumerate(mids):
+                            # Replace gemini-4-*-disabled → canonical and strip removed v2.37.0 models
+                            cleaned_mids = []
+                            for mid in mids:
                                 if mid == "gemini-4-neon-disabled":
-                                    mids[i] = "gemini-4-neon"
-                                elif mid == "gemini-4-argon-disabled":
-                                    mids[i] = "gemini-4-argon"
+                                    mid = "gemini-4-neon"
                                 elif mid == "gemini-4-hydrogen-disabled":
-                                    mids[i] = "gemini-4-hydrogen"
+                                    mid = "gemini-4-hydrogen"
+                                if mid in DEPRECATED_V237_UI_MODELS:
+                                    continue
+                                cleaned_mids.append(mid)
                             # Deduplicate preserving order
                             seen = set()
                             deduped = []
-                            for mid in mids:
+                            for mid in cleaned_mids:
                                 if mid not in seen:
                                     seen.add(mid)
                                     deduped.append(mid)
                             deduped.sort(key=lambda m: (sort_rank.get(m, 999), m))
                             grp["modelIds"] = deduped
-
-    # Ensure bidirectional catalog redirection for Claude 3P models:
-    # claude-sonnet-4-6 <-> MODEL_PLACEHOLDER_M35
-    # claude-opus-4-6-thinking <-> MODEL_PLACEHOLDER_M26
-    if "MODEL_PLACEHOLDER_M35" in models and "claude-sonnet-4-6" not in models:
-        m35_entry = copy.deepcopy(models["MODEL_PLACEHOLDER_M35"])
-        m35_entry["model"] = "MODEL_PLACEHOLDER_M35"
-        models["claude-sonnet-4-6"] = m35_entry
-    elif "claude-sonnet-4-6" in models and "MODEL_PLACEHOLDER_M35" not in models:
-        m35_entry = copy.deepcopy(models["claude-sonnet-4-6"])
-        m35_entry["model"] = "MODEL_PLACEHOLDER_M35"
-        models["MODEL_PLACEHOLDER_M35"] = m35_entry
-
-    if "MODEL_PLACEHOLDER_M26" in models and "claude-opus-4-6-thinking" not in models:
-        m26_entry = copy.deepcopy(models["MODEL_PLACEHOLDER_M26"])
-        m26_entry["model"] = "MODEL_PLACEHOLDER_M26"
-        models["claude-opus-4-6-thinking"] = m26_entry
-    elif "claude-opus-4-6-thinking" in models and "MODEL_PLACEHOLDER_M26" not in models:
-        m26_entry = copy.deepcopy(models["claude-opus-4-6-thinking"])
-        m26_entry["model"] = "MODEL_PLACEHOLDER_M26"
-        models["MODEL_PLACEHOLDER_M26"] = m26_entry
 
     # claude-haiku-4-5 <-> MODEL_CLAUDE_4_5_HAIKU
     if "MODEL_CLAUDE_4_5_HAIKU" in models and "claude-haiku-4-5" not in models:
@@ -2751,6 +2903,8 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
     try:
         from agy_proxy.models import VALID_CLOUDCODE_MODELS, PROXY_CATALOG_MODELS, CLOUDCODE_PLACEHOLDER_MAP
         for m in sorted(list(VALID_CLOUDCODE_MODELS)):
+            if m in DEPRECATED_V237_UI_MODELS:
+                continue
             if m not in models:
                 meta = PROXY_CATALOG_MODELS.get(m, {})
                 disp = meta.get("displayName", m)
@@ -2963,6 +3117,8 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
     try:
         from agy_proxy.models import CLOUDCODE_PLACEHOLDER_MAP
         for m_id, ph in list(CLOUDCODE_PLACEHOLDER_MAP.items()):
+            if m_id in DEPRECATED_V237_UI_MODELS or ph in DEPRECATED_V237_UI_MODELS:
+                continue
             if ph.startswith("MODEL_PLACEHOLDER_M"):
                 if m_id in models and ph not in models:
                     ph_entry = copy.deepcopy(models[m_id])
@@ -2990,7 +3146,7 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
     # 10. Update defaultAgentModelId to authentic v2.35.1 flagship
     data["defaultAgentModelId"] = "gemini-4-neon-high"
 
-    # 11. Inject authentic groupedModels for v2.35.1 Orchestrator Settings and thinking-level selector
+    # 11. Inject authentic groupedModels for v2.37.0 Orchestrator Settings and thinking-level selector
     grouped_models_def = {
         "gemini-4-neon": {
             "displayName": "Gemini 4 Neon",
@@ -3003,14 +3159,6 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         },
         "gemini-4-carbon": {
             "displayName": "Gemini 4 Carbon",
-            "supportedThinkingLevels": [
-                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
-                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
-                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
-            ],
-        },
-        "gemini-4-argon": {
-            "displayName": "Gemini 4 Argon",
             "supportedThinkingLevels": [
                 {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
                 {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
@@ -3042,18 +3190,13 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
                 {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
             ],
         },
-        "gemini-3.8-flash": {
-            "displayName": "Gemini 3.8 Flash",
-            "supportedThinkingLevels": [
-                {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
-                {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
-                {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
-            ],
-        },
     }
     if "groupedModels" not in data or not isinstance(data.get("groupedModels"), dict):
         data["groupedModels"] = grouped_models_def
     else:
+        for _dead_g in list(data["groupedModels"].keys()):
+            if _dead_g in DEPRECATED_V237_UI_MODELS:
+                data["groupedModels"].pop(_dead_g, None)
         for gk, gv in grouped_models_def.items():
             if gk not in data["groupedModels"]:
                 data["groupedModels"][gk] = gv
@@ -3352,11 +3495,6 @@ def enhance_fetch_config(
     exp_cfg.pop("flags", None)
     exp_cfg.pop("experimentIds", None)
 
-    argon_specs = [
-        ("gemini-4-argon-high", "Gemini 4 Argon (High)", "HIGH", "MODEL_PLACEHOLDER_M417"),
-        ("gemini-4-argon-medium", "Gemini 4 Argon (Medium)", "MEDIUM", "MODEL_PLACEHOLDER_M418"),
-        ("gemini-4-argon-low", "Gemini 4 Argon (Low)", "LOW", "MODEL_PLACEHOLDER_M419"),
-    ]
     neon_specs = [
         ("gemini-4-neon-high", "Gemini 4 Neon (High)", "HIGH", "MODEL_PLACEHOLDER_M532"),
         ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)", "MEDIUM", "MODEL_PLACEHOLDER_M533"),
@@ -3409,53 +3547,13 @@ def enhance_fetch_config(
 
     experiences = data.get("availableExperiences")
     if isinstance(experiences, list):
+        experiences[:] = [
+            e for e in experiences
+            if not (isinstance(e, dict) and e.get("name") in DEPRECATED_V237_UI_MODELS)
+        ]
         existing_names = {
             e.get("name") for e in experiences if isinstance(e, dict) and e.get("name")
         }
-        for exp_name, disp_name, think_lvl, enum_name in argon_specs:
-            if exp_name not in existing_names:
-                experiences.append(
-                    {
-                        "name": exp_name,
-                        "model": {
-                            "modelId": "gemini-4-argon",
-                            "name": "models/gemini-4-argon",
-                            "displayName": disp_name,
-                            "baseModelId": "gemini-4-argon",
-                            "version": "4.0-argon-10-2026",
-                            "description": "Gemini 4 Argon",
-                            "inputTokenLimit": 1048576,
-                            "outputTokenLimit": 65536,
-                            "supportedThinkingLevels": ["LOW", "MEDIUM", "HIGH"],
-                            "supportedFeatures": [
-                                "AUDIO_INPUT",
-                                "BROWSE_AS_A_TOOL",
-                                "CODE_EXECUTION",
-                                "DOCUMENT_INPUT",
-                                "FUNCTION_CALLING",
-                                "IMAGE_INPUT",
-                                "JSON_SCHEMA_OUTPUT",
-                                "SEARCH_AS_A_TOOL",
-                                "THINKING",
-                                "THINKING_LEVEL",
-                                "TOP_P",
-                                "VIDEO_INPUT",
-                            ],
-                            "generationConfig": {
-                                "thinkingConfig": {
-                                    "includeThoughts": True,
-                                    "thinkingLevel": think_lvl,
-                                },
-                                "maxOutputTokens": 65536,
-                            },
-                            "modelProvider": "GOOGLE",
-                        },
-                        "surfaceConfig": {
-                            "clientModelEnumName": enum_name,
-                            "tags": [{"title": "New"}],
-                        },
-                    }
-                )
 
         for exp_name, disp_name, think_lvl, enum_name in hydrogen_specs:
             if exp_name not in existing_names:
@@ -3708,13 +3806,11 @@ def enhance_fetch_config(
         agent_exp = surface_cfg.get("agentExperiences")
         if isinstance(agent_exp, dict) and isinstance(agent_exp.get("experienceNames"), list):
             exp_names_list = agent_exp["experienceNames"]
+            exp_names_list[:] = [n for n in exp_names_list if n not in DEPRECATED_V237_UI_MODELS]
             for exp_name, _, _, _, _ in reversed(claude_5_5_specs):
                 if exp_name not in exp_names_list:
                     exp_names_list.insert(0, exp_name)
             for exp_name, _, _, _ in reversed(hydrogen_specs):
-                if exp_name not in exp_names_list:
-                    exp_names_list.insert(0, exp_name)
-            for exp_name, _, _, _ in reversed(argon_specs):
                 if exp_name not in exp_names_list:
                     exp_names_list.insert(0, exp_name)
             for exp_name, _, _, _ in reversed(carbon_specs):

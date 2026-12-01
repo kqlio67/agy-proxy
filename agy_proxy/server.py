@@ -107,8 +107,11 @@ _PASSTHROUGH_METADATA_CACHE: dict[str, Any] = {}
 
 def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
     if action_key == "fetchAvailableModels":
+        from agy_proxy.experiments import DEPRECATED_V237_UI_MODELS
         models_dict = {}
         for m in sorted(list(VALID_CLOUDCODE_MODELS)):
+            if m in DEPRECATED_V237_UI_MODELS:
+                continue
             meta = PROXY_CATALOG_MODELS.get(m, {})
             disp = meta.get("displayName", m)
             max_tok = meta.get("maxTokens", 1048576)
@@ -223,10 +226,6 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
             "gemini-4-carbon-medium",
             "gemini-4-carbon-high",
             "gemini-4-carbon-low",
-            "gemini-4-argon-medium",
-            "gemini-4-argon-high",
-            "gemini-4-argon-low",
-            "gemini-4-argon",
             "gemini-4-hydrogen-high",
             "gemini-4-hydrogen-xhigh",
             "gemini-4-hydrogen-tiered-high",
@@ -239,10 +238,6 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
             "gemini-pro-orchestrator",
             "gemini-pro-orchestrator-argon",
             "gemini-pro-orchestrator-g1-pro",
-            "gemini-3.8-flash-high",
-            "gemini-3.8-flash-medium",
-            "gemini-3.8-flash-low",
-            "gemini-3.8-flash",
             "claude-opus-5-5-low",
             "claude-opus-5-5-medium",
             "claude-opus-5-5-high",
@@ -251,11 +246,8 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
             "claude-sonnet-5-5-medium",
             "claude-sonnet-5-5-high",
             "claude-sonnet-5-5-max",
-            "gpt-oss-120b-medium",
             "gemini-4-carbon-disabled",
             "gemini-4-carbon",
-            "claude-sonnet-4-6",
-            "claude-opus-4-6-thinking",
         ]
         return {
             "models": models_dict,
@@ -272,14 +264,6 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                 },
                 "gemini-4-carbon": {
                     "displayName": "Gemini 4 Carbon",
-                    "supportedThinkingLevels": [
-                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
-                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
-                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
-                    ],
-                },
-                "gemini-4-argon": {
-                    "displayName": "Gemini 4 Argon",
                     "supportedThinkingLevels": [
                         {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
                         {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
@@ -305,14 +289,6 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                 },
                 "claude-opus-5-5": {
                     "displayName": "Claude Opus 5.5",
-                    "supportedThinkingLevels": [
-                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
-                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
-                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
-                    ],
-                },
-                "gemini-3.8-flash": {
-                    "displayName": "Gemini 3.8 Flash",
                     "supportedThinkingLevels": [
                         {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
                         {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
@@ -415,19 +391,25 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                 },
                 "agentExperiences": {
                     "experienceNames": [
+                        "gemini-4-neon-high",
+                        "gemini-4-neon-xhigh",
+                        "gemini-4-neon-medium",
+                        "gemini-4-neon-low",
+                        "gemini-4-carbon-high",
+                        "gemini-4-carbon-medium",
+                        "gemini-4-carbon-low",
                         "gemini-4-hydrogen-high",
+                        "gemini-4-hydrogen-xhigh",
                         "gemini-4-hydrogen-medium",
                         "gemini-4-hydrogen-low",
-                        "gemini-4-argon-high",
-                        "gemini-4-argon-medium",
-                        "gemini-4-argon-low",
-                        "gemini-3.8-flash-high",
-                        "gemini-3.8-flash-medium",
-                        "gemini-3.8-flash-low",
                         "claude-opus-5-5-high",
+                        "claude-opus-5-5-medium",
+                        "claude-opus-5-5-low",
                         "claude-sonnet-5-5-high",
+                        "claude-sonnet-5-5-medium",
+                        "claude-sonnet-5-5-low",
                     ],
-                    "defaultExperience": "gemini-4-hydrogen-high",
+                    "defaultExperience": "gemini-4-neon-high",
                 },
                 "tieredFlashLiteExperiences": {
                     "experienceNames": ["gemini-3.5-flash-lite"],
@@ -747,6 +729,73 @@ class GracefulCancellationMiddleware:
             return
 
         await self.app(scope, receive, send)
+
+
+def _sync_bundle_proxy_mode_safe() -> None:
+    """Best-effort sync of Web Hub bundle proxy mode without raising."""
+    try:
+        from agy_proxy.web_launcher import sync_bundle_proxy_mode
+        sync_bundle_proxy_mode()
+    except Exception:
+        pass
+
+
+async def _dispatch_external_cloudcode_response(
+    provider: Any,
+    upstream_model_id: str,
+    cc_body: dict[str, Any],
+    is_sse: bool,
+    *,
+    extra_headers: dict[str, str] | None = None,
+    log_prefix: str = "External",
+    on_complete: Any = None,
+) -> StreamingResponse | JSONResponse:
+    """Shared CloudCode-to-External-Provider dispatcher (SSE streaming or JSON)."""
+    from agy_proxy.converters.cloudcode_to_openai import (
+        cloudcode_to_openai_chat,
+        CloudCodeSSETranslator,
+        openai_response_to_cloudcode,
+    )
+
+    openai_payload = cloudcode_to_openai_chat(cc_body, upstream_model_id)
+    if is_sse:
+        async def _sse_stream():
+            translator = CloudCodeSSETranslator()
+            try:
+                async for chunk in provider.stream_chat(openai_payload):
+                    for ev in translator.process_chunk(chunk):
+                        yield f"data: {json.dumps(ev)}\n\n"
+                for ev in translator.finalize():
+                    yield f"data: {json.dumps(ev)}\n\n"
+                if callable(on_complete):
+                    on_complete()
+            except Exception as err:
+                logger.error("[%s] External provider stream error (%s): %s", log_prefix, provider.name, err)
+                err_event = {
+                    "response": {
+                        "candidates": [{
+                            "content": {"role": "model", "parts": [{"text": f"Error from {provider.name}: {err}"}]},
+                            "finishReason": "STOP",
+                        }]
+                    }
+                }
+                yield f"data: {json.dumps(err_event)}\n\n"
+
+        hdrs = {
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "X-Accel-Buffering": "no",
+        }
+        if extra_headers:
+            hdrs.update(extra_headers)
+        return StreamingResponse(_sse_stream(), media_type="text/event-stream", headers=hdrs)
+
+    raw_resp = await provider.chat_completion(openai_payload)
+    cc_resp_dict = openai_response_to_cloudcode(raw_resp)
+    if callable(on_complete):
+        on_complete()
+    return JSONResponse(status_code=200, content=cc_resp_dict, headers=extra_headers or None)
 
 
 def create_app(
@@ -2034,11 +2083,7 @@ def create_app(
                 d["message"] = (
                     "Gemini Web account added but no cookies found — open Chrome with gemini.google.com logged in, or paste cookies/HAR."
                 )
-            try:
-                from agy_proxy.web_launcher import sync_bundle_proxy_mode
-                sync_bundle_proxy_mode()
-            except Exception:
-                pass
+            _sync_bundle_proxy_mode_safe()
             return d
         except Exception as e:
             logger.error("Error adding Gemini Web account: %s", e)
@@ -2096,42 +2141,76 @@ def create_app(
     async def add_account_deepseek_web(req: AddDeepSeekWebRequest):
         """Adds or updates a DeepSeek Web session from user token or HAR export."""
         from agy_proxy.providers import external_provider_manager, ExternalProviderConfig, ExternalModelConfig
-        from agy_proxy.providers.deepseek_web import extract_deepseek_token_from_har
+        from agy_proxy.providers.deepseek_web import (
+            _FIELD_TO_CONFIG_HEADER,
+            extract_deepseek_session_from_har,
+        )
 
         token = (req.user_token or "").strip()
         email = None
         user_id = None
+        session_meta: dict[str, Any] = {}
 
         if req.raw_har:
-            t, em, uid = extract_deepseek_token_from_har(req.raw_har)
-            if t:
-                token = t
-            if em:
-                email = em
-            if uid:
-                user_id = uid
+            sess = extract_deepseek_session_from_har(req.raw_har)
+            session_meta = sess
+            if sess.get("token"):
+                token = str(sess["token"])
+            if sess.get("email"):
+                email = sess["email"]
+            if sess.get("user_id"):
+                user_id = sess["user_id"]
 
         if not token:
             from agy_proxy.config import get_har_search_paths
             for candidate_har in get_har_search_paths(["chat.deepseek.com.har"], ["*deepseek*.har"]):
                 if candidate_har.is_file():
-                    t, em, uid = extract_deepseek_token_from_har(str(candidate_har))
-                    if t:
-                        token = t
-                        email = em
-                        user_id = uid
+                    sess = extract_deepseek_session_from_har(str(candidate_har))
+                    if sess.get("token"):
+                        session_meta = sess
+                        token = str(sess["token"])
+                        email = sess.get("email")
+                        user_id = sess.get("user_id")
                         break
 
         if not token:
             raise HTTPException(status_code=400, detail="No DeepSeek userToken found in input or HAR data.")
 
+        hdrs: dict[str, str] = {}
+        for meta_key, hdr_name in _FIELD_TO_CONFIG_HEADER.items():
+            val = session_meta.get(meta_key)
+            if val is not None and (val != "" or meta_key == "device_model"):
+                hdrs[hdr_name] = str(val)
+
         p_name = req.name or (f"DeepSeek Web ({email})" if email else "DeepSeek Web Session")
+        # Prevent silently overwriting an existing DeepSeek Web account with a different session
+        import hashlib
+        p_id = None
+        for existing_id, existing_cfg in external_provider_manager.providers.items():
+            if existing_cfg.provider_type != "deepseek_web":
+                continue
+            if existing_cfg.api_key == token or (email and email.lower() in (existing_cfg.name or "").lower()):
+                p_id = existing_id
+                break
+        if not p_id:
+            if "deepseek-web" not in external_provider_manager.providers:
+                p_id = "deepseek-web"
+            else:
+                seed = f"{email or ''}:{user_id or ''}:{token}"
+                short_h = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:6]
+                p_id = f"deepseek-web-{short_h}"
+                suffix_n = 2
+                while p_id in external_provider_manager.providers:
+                    p_id = f"deepseek-web-{short_h}-{suffix_n}"
+                    suffix_n += 1
+
         cfg = ExternalProviderConfig(
-            id="deepseek-web",
+            id=p_id,
             name=p_name,
             provider_type="deepseek_web",
             base_url="https://chat.deepseek.com/api/v0",
             api_key=token,
+            headers=hdrs,
             proxy_url=req.proxy_url,
             enabled=True,
             models=[
@@ -2142,7 +2221,7 @@ def create_app(
         external_provider_manager.add_or_update_provider(cfg)
         return {
             "status": "ok",
-            "provider_id": "deepseek-web",
+            "provider_id": p_id,
             "name": p_name,
             "email": email,
             "message": f"Successfully configured DeepSeek Web session{f' for {email}' if email else ''}!",
@@ -2222,7 +2301,31 @@ def create_app(
             p_id = "chatgpt-web-guest" if has_user_token else "chatgpt-web"
         else:
             p_name = req.name or (f"ChatGPT Web ({email})" if email else "ChatGPT Web Session")
-            p_id = "chatgpt-web"
+            # Prevent silently overwriting an existing ChatGPT Web account with a different session
+            import hashlib
+            p_id = None
+            for existing_id, existing_cfg in external_provider_manager.providers.items():
+                if existing_cfg.provider_type != "chatgpt_web":
+                    continue
+                if existing_cfg.api_key == token or (email and email.lower() in (existing_cfg.name or "").lower()):
+                    p_id = existing_id
+                    break
+            if not p_id:
+                existing_main = external_provider_manager.providers.get("chatgpt-web")
+                is_main_guest = bool(
+                    existing_main
+                    and (not existing_main.api_key or existing_main.api_key.lower() in ("zero-auth", "guest", "anonymous", "none"))
+                )
+                if not existing_main or is_main_guest:
+                    p_id = "chatgpt-web"
+                else:
+                    seed = f"{email or ''}:{user_id or ''}:{token}"
+                    short_h = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:6]
+                    p_id = f"chatgpt-web-{short_h}"
+                    suffix_n = 2
+                    while p_id in external_provider_manager.providers:
+                        p_id = f"chatgpt-web-{short_h}-{suffix_n}"
+                        suffix_n += 1
 
         cfg = ExternalProviderConfig(
             id=p_id,
@@ -2660,13 +2763,23 @@ def create_app(
     async def add_or_update_external_provider(provider_data: dict[str, Any]):
         from agy_proxy.providers import external_provider_manager, ExternalProviderConfig
         try:
-            cfg = ExternalProviderConfig(**provider_data)
+            payload = dict(provider_data)
+            create_new = bool(payload.pop("create_new", False))
+            cfg = ExternalProviderConfig(**payload)
+            if create_new and cfg.id in external_provider_manager.providers:
+                existing = external_provider_manager.providers[cfg.id]
+                same_credentials = (
+                    (cfg.api_key or "").strip() == (existing.api_key or "").strip()
+                    and (cfg.base_url or "").strip().rstrip("/") == (existing.base_url or "").strip().rstrip("/")
+                )
+                if not same_credentials:
+                    base_id = cfg.id
+                    n = 2
+                    while f"{base_id}-{n}" in external_provider_manager.providers:
+                        n += 1
+                    cfg.id = f"{base_id}-{n}"
             external_provider_manager.add_or_update_provider(cfg)
-            try:
-                from agy_proxy.web_launcher import sync_bundle_proxy_mode
-                sync_bundle_proxy_mode()
-            except Exception:
-                pass
+            _sync_bundle_proxy_mode_safe()
             return {"status": "ok", "provider": cfg.model_dump()}
         except Exception as e:
             logger.error("Failed to add external provider: %s", e)
@@ -2678,11 +2791,7 @@ def create_app(
         deleted = external_provider_manager.remove_provider(provider_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="Provider not found")
-        try:
-            from agy_proxy.web_launcher import sync_bundle_proxy_mode
-            sync_bundle_proxy_mode()
-        except Exception:
-            pass
+        _sync_bundle_proxy_mode_safe()
         return {"status": "deleted", "provider_id": provider_id}
 
     @app.post("/api/providers/{provider_id}/toggle")
@@ -2692,11 +2801,7 @@ def create_app(
         success = external_provider_manager.toggle_provider(provider_id, enabled=en)
         if not success:
             raise HTTPException(status_code=404, detail="Provider not found")
-        try:
-            from agy_proxy.web_launcher import sync_bundle_proxy_mode
-            sync_bundle_proxy_mode()
-        except Exception:
-            pass
+        _sync_bundle_proxy_mode_safe()
         return {"status": "ok", "provider_id": provider_id, "enabled": external_provider_manager.providers[provider_id].enabled}
 
     @app.post("/api/providers/{provider_id}/test")
@@ -2729,11 +2834,7 @@ def create_app(
                 if d.id not in existing_ids:
                     cfg.models.append(d)
             external_provider_manager.save()
-            try:
-                from agy_proxy.web_launcher import sync_bundle_proxy_mode
-                sync_bundle_proxy_mode()
-            except Exception:
-                pass
+            _sync_bundle_proxy_mode_safe()
         return {
             "status": "ok",
             "provider_id": provider_id,
@@ -2747,11 +2848,7 @@ def create_app(
         from agy_proxy.providers.cdp_sync import sync_provider_via_cdp
         try:
             res = await sync_provider_via_cdp(provider_id, cdp_port=cdp_port, provider_manager=external_provider_manager)
-            try:
-                from agy_proxy.web_launcher import sync_bundle_proxy_mode
-                sync_bundle_proxy_mode()
-            except Exception:
-                pass
+            _sync_bundle_proxy_mode_safe()
             return res
         except Exception as e:
             logger.error("CDP sync error for provider %s: %s", provider_id, e)
@@ -2763,11 +2860,7 @@ def create_app(
         from agy_proxy.providers.browser_cookie_sync import sync_all_web_providers_from_browser
         try:
             res = await sync_all_web_providers_from_browser(external_provider_manager)
-            try:
-                from agy_proxy.web_launcher import sync_bundle_proxy_mode
-                sync_bundle_proxy_mode()
-            except Exception:
-                pass
+            _sync_bundle_proxy_mode_safe()
             return res
         except Exception as e:
             logger.error("Browser sync error: %s", e)
@@ -2780,11 +2873,7 @@ def create_app(
         try:
             # Passes cdp_port=0 to immediately use browser profile cookie extraction fallback
             res = await sync_provider_via_cdp(provider_id, cdp_port=0, provider_manager=external_provider_manager)
-            try:
-                from agy_proxy.web_launcher import sync_bundle_proxy_mode
-                sync_bundle_proxy_mode()
-            except Exception:
-                pass
+            _sync_bundle_proxy_mode_safe()
             return res
         except Exception as e:
             logger.error("Browser sync error for provider %s: %s", provider_id, e)
@@ -5460,47 +5549,11 @@ def create_app(
                 if fb_target:
                     fb_provider, fb_upstream_id, fb_m_cfg = fb_target
                     logger.info("[Auto-Failover] No Google accounts available. Routing to fallback %s (%s)...", fb_provider.name, fb_upstream_id)
-                    from agy_proxy.converters.cloudcode_to_openai import (
-                        cloudcode_to_openai_chat,
-                        CloudCodeSSETranslator,
-                        openai_response_to_cloudcode,
-                    )
-                    openai_payload = cloudcode_to_openai_chat(body, fb_upstream_id)
                     query_params = dict(request.query_params)
                     is_sse = query_params.get("alt") == "sse" or "alt=sse" in str(request.url)
-                    if is_sse:
-                        async def ext_fb_sse_stream():
-                            translator = CloudCodeSSETranslator()
-                            try:
-                                async for chunk in fb_provider.stream_chat(openai_payload):
-                                    events = translator.process_chunk(chunk)
-                                    for ev in events:
-                                        yield f"data: {json.dumps(ev)}\n\n"
-
-                                for ev in translator.finalize():
-                                    yield f"data: {json.dumps(ev)}\n\n"
-                            except Exception as err:
-                                err_event = {
-                                    "response": {
-                                        "candidates": [{"content": {"role": "model", "parts": [{"text": f"Error from fallback {fb_provider.name}: {err}"}]}, "finishReason": "STOP"}]
-                                    }
-                                }
-                                yield f"data: {json.dumps(err_event)}\n\n"
-
-                        return StreamingResponse(
-                            ext_fb_sse_stream(),
-                            media_type="text/event-stream",
-                            headers={
-                                "Cache-Control": "no-cache",
-                                "Connection": "keep-alive",
-                                "Content-Type": "text/event-stream; charset=utf-8",
-                                "X-Accel-Buffering": "no",
-                            },
-                        )
-                    else:
-                        raw_resp = await fb_provider.chat_completion(openai_payload)
-                        cc_resp = openai_response_to_cloudcode(raw_resp)
-                        return JSONResponse(status_code=200, content=cc_resp)
+                    return await _dispatch_external_cloudcode_response(
+                        fb_provider, fb_upstream_id, body, is_sse, log_prefix="Auto-Failover"
+                    )
 
             if is_metadata:
                 cached_data = _get_cached_or_default_passthrough(action_key)
@@ -6272,6 +6325,30 @@ def create_app(
                             except Exception as up_err:
                                 logger.debug("[%s] Upgrade request error: %s", acc_label, up_err)
 
+                # Auto-disable accounts suspended by Google for Terms of Service violation (403 TOS_VIOLATION)
+                if resp.status_code == 403 and (
+                    "tos_violation" in err_lower
+                    or "terms of service" in err_lower
+                    or "service has been disabled in this account" in err_lower
+                ):
+                    logger.error(
+                        "[%s] Account suspended by Google (TOS_VIOLATION) on %s. Auto-disabling in pool and failing over...",
+                        acc_label,
+                        route_desc,
+                    )
+                    acc.enabled = False
+                    acc.disabled_reason = "TOS_VIOLATION: Service disabled by Google"
+                    acc.quota_summary = {"error": "TOS_VIOLATION"}
+                    if session_key:
+                        from agy_proxy.cache import session_affinity
+                        session_affinity.unpin_session(session_key)
+                    try:
+                        pool.save_accounts()
+                    except Exception:
+                        pass
+                    if not is_last:
+                        continue
+
                 if resp.status_code in (400, 403, 404, 500, 502, 503, 504) and is_generation and not is_last:
                     if resp.status_code == 503 and any(kw in err_lower for kw in ("capacity", "exhausted", "overloaded", "unavailable")):
                         from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
@@ -6476,58 +6553,31 @@ def create_app(
                                 "[Model-Fallback] Routing from %s to external provider %s (%s)...",
                                 req_model, fb_provider.name, fb_upstream_id
                             )
-                            from agy_proxy.converters.cloudcode_to_openai import (
-                                cloudcode_to_openai_chat,
-                                CloudCodeSSETranslator,
-                                openai_response_to_cloudcode,
-                            )
-                            openai_payload = cloudcode_to_openai_chat(candidate_body or body, fb_upstream_id)
                             query_params = dict(request.query_params)
                             is_sse = query_params.get("alt") == "sse" or "alt=sse" in str(request.url)
+                            fb_headers = {
+                                "X-AGY-Fallback": "true",
+                                "X-AGY-Fallback-From": req_model,
+                                "X-AGY-Fallback-To": target_model,
+                            }
                             if is_sse:
-                                async def ext_rule_sse_stream():
-                                    translator = CloudCodeSSETranslator()
-                                    try:
-                                        async for chunk in fb_provider.stream_chat(openai_payload):
-                                            events = translator.process_chunk(chunk)
-                                            for ev in events:
-                                                yield f"data: {json.dumps(ev)}\n\n"
-
-                                        for ev in translator.finalize():
-                                            yield f"data: {json.dumps(ev)}\n\n"
-                                    except Exception as fb_err:
-                                        logger.error("[Model-Fallback] Stream error (%s): %s", fb_provider.name, fb_err)
-                                        err_event = {
-                                            "response": {
-                                                "candidates": [{"content": {"role": "model", "parts": [{"text": f"Error from fallback {fb_provider.name}: {fb_err}"}]}, "finishReason": "STOP"}]
-                                            }
-                                        }
-                                        yield f"data: {json.dumps(err_event)}\n\n"
-
-                                return StreamingResponse(
-                                    ext_rule_sse_stream(),
-                                    media_type="text/event-stream",
-                                    headers={
-                                        "Cache-Control": "no-cache",
-                                        "Connection": "keep-alive",
-                                        "Content-Type": "text/event-stream; charset=utf-8",
-                                        "X-Accel-Buffering": "no",
-                                        "X-AGY-Fallback": "true",
-                                        "X-AGY-Fallback-From": req_model,
-                                        "X-AGY-Fallback-To": target_model,
-                                    },
+                                return await _dispatch_external_cloudcode_response(
+                                    fb_provider,
+                                    fb_upstream_id,
+                                    candidate_body or body,
+                                    True,
+                                    extra_headers=fb_headers,
+                                    log_prefix="Model-Fallback",
                                 )
                             else:
                                 try:
-                                    raw_resp = await fb_provider.chat_completion(openai_payload)
-                                    cc_resp_dict = openai_response_to_cloudcode(raw_resp)
-                                    return JSONResponse(
-                                        cc_resp_dict,
-                                        headers={
-                                            "X-AGY-Fallback": "true",
-                                            "X-AGY-Fallback-From": req_model,
-                                            "X-AGY-Fallback-To": target_model,
-                                        }
+                                    return await _dispatch_external_cloudcode_response(
+                                        fb_provider,
+                                        fb_upstream_id,
+                                        candidate_body or body,
+                                        False,
+                                        extra_headers=fb_headers,
+                                        log_prefix="Model-Fallback",
                                     )
                                 except Exception as ext_err:
                                     logger.error("[Model-Fallback] External model %s call failed: %s", target_model, ext_err)
@@ -6631,49 +6681,17 @@ def create_app(
                             fb_provider.name,
                             fb_upstream_id,
                         )
-                        from agy_proxy.converters.cloudcode_to_openai import (
-                            cloudcode_to_openai_chat,
-                            CloudCodeSSETranslator,
-                            openai_response_to_cloudcode,
-                        )
-                        openai_payload = cloudcode_to_openai_chat(candidate_body or body, fb_upstream_id)
                         query_params = dict(request.query_params)
                         is_sse = query_params.get("alt") == "sse" or "alt=sse" in str(request.url)
                         if is_sse:
-                            async def ext_failover_sse_stream():
-                                translator = CloudCodeSSETranslator()
-                                try:
-                                    async for chunk in fb_provider.stream_chat(openai_payload):
-                                        events = translator.process_chunk(chunk)
-                                        for ev in events:
-                                            yield f"data: {json.dumps(ev)}\n\n"
-
-                                    for ev in translator.finalize():
-                                        yield f"data: {json.dumps(ev)}\n\n"
-                                except Exception as fb_err:
-                                    logger.error("[Auto-Failover] Stream error (%s): %s", fb_provider.name, fb_err)
-                                    err_event = {
-                                        "response": {
-                                            "candidates": [{"content": {"role": "model", "parts": [{"text": f"Error from fallback {fb_provider.name}: {fb_err}"}]}, "finishReason": "STOP"}]
-                                        }
-                                    }
-                                    yield f"data: {json.dumps(err_event)}\n\n"
-
-                            return StreamingResponse(
-                                ext_failover_sse_stream(),
-                                media_type="text/event-stream",
-                                headers={
-                                    "Cache-Control": "no-cache",
-                                    "Connection": "keep-alive",
-                                    "Content-Type": "text/event-stream; charset=utf-8",
-                                    "X-Accel-Buffering": "no",
-                                },
+                            return await _dispatch_external_cloudcode_response(
+                                fb_provider, fb_upstream_id, candidate_body or body, True, log_prefix="Auto-Failover"
                             )
                         else:
                             try:
-                                raw_resp = await fb_provider.chat_completion(openai_payload)
-                                cc_resp = openai_response_to_cloudcode(raw_resp)
-                                return JSONResponse(status_code=200, content=cc_resp)
+                                return await _dispatch_external_cloudcode_response(
+                                    fb_provider, fb_upstream_id, candidate_body or body, False, log_prefix="Auto-Failover"
+                                )
                             except Exception as fb_err:
                                 logger.error("[Auto-Failover] Completion error: %s", fb_err)
 

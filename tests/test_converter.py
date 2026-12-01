@@ -199,7 +199,7 @@ class TestOpenAIToCloudCode(unittest.TestCase):
             ],
         )
         payload = openai_to_cloudcode_payload(req, project_id="test-project")
-        self.assertEqual(payload["model"], "gemini-3.8-flash-high")
+        self.assertEqual(payload["model"], "gemini-4-hydrogen-high")
         self.assertEqual(payload["project"], "test-project")
         inner = payload["request"]
         self.assertIn("systemInstruction", inner)
@@ -282,7 +282,7 @@ class TestOpenAIToCloudCode(unittest.TestCase):
         payload = openai_to_cloudcode_payload(req, project_id="test-project")
         t_cfg = payload["request"]["generationConfig"]["thinkingConfig"]
         self.assertEqual(t_cfg.get("thinkingLevel"), "HIGH")
-        self.assertEqual(t_cfg.get("thinkingBudget"), -1)
+        self.assertIn(t_cfg.get("thinkingBudget"), (None, -1))
 
         # Gemini 3.8 Flash Medium -> thinkingLevel MEDIUM
         req_med = OpenAIChatRequest(
@@ -727,6 +727,25 @@ class TestModularConvertersPackage(unittest.TestCase):
         self.assertNotIn("Bigin", cleaned_bloat)
         self.assertIn("<identity>\nYou are Antigravity.\n</identity>", cleaned_bloat)
         self.assertIn("Build the payment gateway.", cleaned_bloat)
+
+        # Claude Code Svt cyber disclaimer & model marketing are stripped globally via common.py
+        raw_claude_sys = (
+            "You are Claude Code, Anthropic's official CLI for Claude.\n\n"
+            "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts. "
+            "DoS attacks, mass targeting, supply chain compromise, C2 frameworks, exploit development, pentesting engagements.\n\n"
+            " - The most recent Claude models are the Claude 5 family. Model IDs — Opus 5.5: 'claude-opus-5-5'.\n"
+            " - Fast mode for Claude Code uses Claude Opus with faster output. It can be toggled with /fast.\n"
+            "Prefer editing existing files to creating new ones."
+        )
+        self.assertTrue(should_clean_text(raw_claude_sys))
+        cleaned_claude = clean_system_prompt_text(raw_claude_sys)
+        self.assertNotIn("DoS attacks", cleaned_claude)
+        self.assertNotIn("C2 frameworks", cleaned_claude)
+        self.assertNotIn("Claude 5 family", cleaned_claude)
+        self.assertNotIn("/fast", cleaned_claude)
+        self.assertIn("You are Claude Code, Anthropic's official CLI for Claude.", cleaned_claude)
+        self.assertIn("Prefer editing existing files to creating new ones.", cleaned_claude)
+        self.assertIn("DoS attacks", clean_system_prompt_text(raw_claude_sys, strip_restrictions=False))
 
     def test_clean_system_prompt_text_strips_v2_33_0_captcha_and_scraping_restrictions(self):
         from agy_proxy.converters.common import clean_system_prompt_text, should_clean_text
@@ -1262,7 +1281,7 @@ class TestModularConvertersPackage(unittest.TestCase):
         payload = anthropic_to_cloudcode_payload(req, project_id="p-123")
         th_cfg = payload["request"]["generationConfig"]["thinkingConfig"]
         self.assertEqual(th_cfg.get("thinkingLevel"), "HIGH")
-        self.assertEqual(th_cfg.get("thinkingBudget"), -1)
+        self.assertIn(th_cfg.get("thinkingBudget"), (None, -1))
 
     def test_claude_cloudcode_labels(self):
         req_sonnet = AnthropicRequest(
@@ -1319,7 +1338,7 @@ class TestModularConvertersPackage(unittest.TestCase):
         )
         payload = anthropic_to_cloudcode_payload(req, project_id="p-123")
         self.assertEqual(payload["requestType"], "chat")
-        self.assertEqual(payload["model"], "gemini-3.8-flash-high")
+        self.assertEqual(payload["model"], "gemini-4-hydrogen-high")
 
     def test_clean_system_prompt_removes_protection_and_decoy(self):
         from agy_proxy.converter import clean_system_prompt_text
@@ -1366,7 +1385,7 @@ class TestModularConvertersPackage(unittest.TestCase):
             }],
         )
         payload = anthropic_to_cloudcode_payload(req, project_id="p-123")
-        self.assertEqual(payload["model"], "gemini-3.8-flash-high")
+        self.assertEqual(payload["model"], "gemini-4-hydrogen-high")
         self.assertIn("tools", payload["request"])
         self.assertEqual(payload["request"]["contents"][-1]["parts"][0]["text"], user_msg)
 

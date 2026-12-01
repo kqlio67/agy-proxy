@@ -1720,15 +1720,6 @@ class GeminiWebSession(AccountSession):
     async def initialize_project(self, force: bool = False) -> str:
         return "gemini-web"
 
-    async def fetch_cloudcode_user_info(self) -> dict[str, Any]:
-        return {}
-
-    async def fetch_quota(self) -> dict[str, Any]:
-        return self.quota_summary
-
-    async def fetch_models(self) -> dict[str, Any]:
-        return self.available_models
-
     def is_model_supported(self, model_name: str) -> bool:
         """
         GeminiWeb supports explicit Gemini Web models (web-* or *-web) and reverse-engineered browser models.

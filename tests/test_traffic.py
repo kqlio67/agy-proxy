@@ -186,7 +186,7 @@ class TestTrafficAndWebEndpoints(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(history), 1)
         rec = history[0]
         self.assertEqual(rec["path"], "/v1internal:streamGenerateContent?alt=sse")
-        self.assertEqual(rec["client_model"], "gemini-3.8-flash-high")
+        self.assertEqual(rec["client_model"], "gemini-4-hydrogen-high")
         self.assertEqual(rec["backend_model"], "Google CloudCode")
         self.assertEqual(rec["account_email"], "developer@example.com")
         self.assertEqual(rec["status_code"], 200)

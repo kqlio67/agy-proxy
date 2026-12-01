@@ -1,12 +1,12 @@
 # 🧪 Antigravity Experimental Features, Flags & Prompt Sanitizer
 
-Safely unlock hidden Antigravity Hub **v2.33.0** developer features, curate live upstream experiment IDs, shield against toxic internal Google flags, and automatically remove artificial prompt restrictions that degrade model reasoning.
+Safely unlock hidden Antigravity Hub **v2.37.0** developer features, curate live upstream experiment IDs, shield against toxic internal Google flags, and automatically remove artificial prompt restrictions that degrade model reasoning.
 
 ---
 
-## 🌟 Unlocked Features (Antigravity Hub v2.33.0 Curated)
+## 🌟 Unlocked Features (Antigravity Hub v2.37.0 Curated)
 
-`agy-proxy` aligns client telemetry to `antigravity/hub/2.33.0` (`cl=1023160026`), injects curated live upstream experiment IDs (`CURATED_EXPERIMENT_IDS`), and activates verified stable experimental features by default:
+`agy-proxy` aligns client telemetry to `antigravity/hub/2.37.0` (`cl=1033035865`), injects curated live upstream experiment IDs (`CURATED_EXPERIMENT_IDS`), and activates verified stable experimental features by default:
 
 ### Core Workspace & Agent Features
 - ⚔️ **Battle Mode (`enable-battle-mode`)**: Run multiple models in parallel on the same prompt to compare answers side-by-side.

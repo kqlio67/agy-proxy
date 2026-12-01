@@ -1247,11 +1247,11 @@ class AccountPool:
 
         active_pool = [acc for acc in active_pool if acc.is_model_supported(norm_model)]
 
-        from agy_proxy.models import is_argon_model, is_gemini_web_model
+        from agy_proxy.models import is_argon_model, is_gemini_web_model, is_hydrogen_model
         is_web = is_gemini_web_model(norm_model) or is_gemini_web_model(model)
         if is_web:
             active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "gemini_web"]
-        elif is_argon_model(norm_model):
+        elif is_argon_model(norm_model) and not is_hydrogen_model(norm_model):
             # Prefer OAuth account if it has Argon tier; otherwise automatically route Argon requests to Gemini Web
             oauth_argon = [
                 acc for acc in active_pool

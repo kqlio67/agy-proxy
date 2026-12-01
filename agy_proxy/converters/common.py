@@ -154,6 +154,25 @@ _REVERSE_ENGINEERING_RESTRICTION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Claude Code security-policy disclaimer (Svt) whose keywords (DoS, C2, exploit, pentesting)
+# trigger upstream safety/abuse classifiers across both API and Web providers.
+CLAUDE_CYBER_POLICY_PATTERN = re.compile(
+    r"(?:^[ \t]*-[ \t]*)?IMPORTANT:\s*Assist with authorized security testing,\s*defensive security,\s*CTF challenges,\s*and educational contexts\.[^\n]*(?:DoS attacks|C2 frameworks|exploit development|pentesting engagements)[^\n]*(?:\n|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+_CLAUDE_MARKETING_PATTERN = re.compile(
+    r"(?:^[ \t]*-[ \t]*)?(?:"
+    r"The most recent Claude models are the Claude \d+ family\.[^\n]*|"
+    r"Claude Code is available as a CLI in the terminal,\s*desktop app[^\n]*|"
+    r"Fast mode for Claude Code (?:uses|gives)[^\n]*(?:/fast\.?)?|"
+    r"If the user asks for help or wants to give feedback inform them of the following:?[^\n]*|"
+    r"/help:\s*Get help with using Claude Code[^\n]*|"
+    r"To give feedback,\s*users should [^\n]*"
+    r")\n?",
+    re.IGNORECASE | re.MULTILINE,
+)
+
 _FEATURED_PLUGINS_PATTERN = re.compile(
     r"<featured_plugins>[\s\S]*?</featured_plugins>\s*",
     re.IGNORECASE,
@@ -215,6 +234,12 @@ def should_clean_text(text: Any, strip_restrictions: bool | None = None) -> bool
         or "reverse engineer" in lower
         or "<featured_plugins>" in lower
         or "<conversation_transcript>" in lower
+        or (
+            "authorized security testing" in lower
+            and ("dos attacks" in lower or "c2 frameworks" in lower or "exploit development" in lower)
+        )
+        or "most recent claude models are the claude" in lower
+        or "fast mode for claude code" in lower
     )
 
 
@@ -256,6 +281,18 @@ def clean_system_prompt_text(text: str, strip_restrictions: bool | None = None) 
             text = _FEATURED_PLUGINS_PATTERN.sub("", text)
         if "<conversation_transcript>" in text.lower():
             text = _CONVERSATION_TRANSCRIPT_PATTERN.sub("", text)
+        lower_now = text.lower()
+        if "authorized security testing" in lower_now and (
+            "dos attacks" in lower_now or "c2 frameworks" in lower_now or "exploit development" in lower_now
+        ):
+            text = CLAUDE_CYBER_POLICY_PATTERN.sub("", text)
+        if (
+            "most recent claude models are the claude" in lower_now
+            or "claude code is available as a cli" in lower_now
+            or "fast mode for claude code" in lower_now
+            or "if the user asks for help or wants to give feedback" in lower_now
+        ):
+            text = _CLAUDE_MARKETING_PATTERN.sub("", text)
     lines = text.splitlines()
     cleaned_lines = [
         line for line in lines
@@ -840,7 +877,7 @@ def _apply_thinking_config(
             "xhigh": "XHIGH",
             "extra_high": "XHIGH",
             "extra-high": "XHIGH",
-            "max": "HIGH",
+            "max": "XHIGH" if (is_argon_model(backend_model) and not is_claude_5_5_model(backend_model)) else "HIGH",
         }
         if effort_val in effort_map:
             thinking_config["thinkingLevel"] = effort_map[effort_val]

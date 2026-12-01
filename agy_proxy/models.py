@@ -106,17 +106,17 @@ MODEL_ALIASES: dict[str, str] = {
     "flash-worker": "gemini-flash-worker-agy",
     "gemini-worker": "gemini-flash-worker-agy",
 
-    # Gemini 3.8 Aliases (Latest default)
-    "gemini-3.8-flash": "gemini-3.8-flash-high",
-    "gemini-3.8-flash-high": "gemini-3.8-flash-high",
-    "gemini-3.8-flash-medium": "gemini-3.8-flash-medium",
-    "gemini-3.8-flash-low": "gemini-3.8-flash-low",
+    # Gemini 3.8 Aliases (Deprecated in Antigravity Hub v2.37.0 -> remapped to Gemini 4 Hydrogen)
+    "gemini-3.8-flash": "gemini-4-hydrogen-high",
+    "gemini-3.8-flash-high": "gemini-4-hydrogen-high",
+    "gemini-3.8-flash-medium": "gemini-4-hydrogen-medium",
+    "gemini-3.8-flash-low": "gemini-4-hydrogen-low",
     "gemini-3.8-flash-tiered": "gemini-3.8-flash-tiered",
-    "gemini-3.8-flash-n": "gemini-3.8-flash-high",
-    "gemini-3.8-flash-control": "gemini-3.8-flash-high",
-    "gemini-3.8": "gemini-3.8-flash-high",
-    "gemini-3-8": "gemini-3.8-flash-high",
-    "gemini-3.8-flash-preview": "gemini-3.8-flash-high",
+    "gemini-3.8-flash-n": "gemini-4-hydrogen-high",
+    "gemini-3.8-flash-control": "gemini-4-hydrogen-high",
+    "gemini-3.8": "gemini-4-hydrogen-high",
+    "gemini-3-8": "gemini-4-hydrogen-high",
+    "gemini-3.8-flash-preview": "gemini-4-hydrogen-high",
     # Antigravity Tab & Jump Completion models
     "chat_20706": "chat_20706",
     "chat_23310": "chat_23310",
@@ -394,15 +394,15 @@ MODEL_ALIASES: dict[str, str] = {
     "claude-fable-5.2": "claude-opus-5-5-high",
     "claude-fable-5-mythos-5": "claude-opus-5-5-high",
     "fable": "claude-opus-5-5-high",
-    "claude-mythos": "gemini-4-argon-high",
-    "claude-mythos-5": "gemini-4-argon-high",
-    "claude-mythos-5.0": "gemini-4-argon-high",
-    "claude-mythos-5-1": "gemini-4-argon-high",
-    "claude-mythos-5.1": "gemini-4-argon-high",
-    "claude-mythos-5-2": "gemini-4-argon-high",
-    "claude-mythos-5.2": "gemini-4-argon-high",
-    "claude-mythos-preview": "gemini-4-argon-high",
-    "mythos": "gemini-4-argon-high",
+    "claude-mythos": "gemini-4-neon-high",
+    "claude-mythos-5": "gemini-4-neon-high",
+    "claude-mythos-5.0": "gemini-4-neon-high",
+    "claude-mythos-5-1": "gemini-4-neon-high",
+    "claude-mythos-5.1": "gemini-4-neon-high",
+    "claude-mythos-5-2": "gemini-4-neon-high",
+    "claude-mythos-5.2": "gemini-4-neon-high",
+    "claude-mythos-preview": "gemini-4-neon-high",
+    "mythos": "gemini-4-neon-high",
 
     # Hybrid Plan & Context Presets
     "opusplan": "claude-opus-5-5-high",
@@ -482,11 +482,7 @@ VALID_CLOUDCODE_MODELS = {
     "gemini-4-neon-low",
     "gemini-4-neon-xhigh",
     "gemini-pro-orchestrator-neon",
-    # Gemini 4 Argon & Hydrogen (CloudCode API - requires supported subscription tier)
-    "gemini-4-argon",
-    "gemini-4-argon-high",
-    "gemini-4-argon-medium",
-    "gemini-4-argon-low",
+    # Gemini 4 Hydrogen (CloudCode API - gemini-4-argon removed in v2.37.0)
     "gemini-4-hydrogen",
     "gemini-4-hydrogen-high",
     "gemini-4-hydrogen-medium",
@@ -505,10 +501,7 @@ VALID_CLOUDCODE_MODELS = {
     "gemini-pro-orchestrator-argon",
     "gemini-pro-orchestrator-g1-pro",
     "gemini-flash-worker-agy",
-    # Gemini 3.8
-    "gemini-3.8-flash-high",
-    "gemini-3.8-flash-medium",
-    "gemini-3.8-flash-low",
+    # Gemini 3.8 (high/medium/low removed in v2.37.0; only tiered & deepagent preset retained)
     "gemini-3.8-flash-tiered",
     "gemini-3.8-flash-deepagent",
     # Gemini 3.5 & earlier
@@ -1072,17 +1065,17 @@ EXACT_MODEL_METADATA: dict[str, dict[str, Any]] = {
     "gemini-4-neon-medium": {"displayName": "Gemini 4 Neon (Medium)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 2},
     "gemini-4-neon-high": {"displayName": "Gemini 4 Neon (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
     "gemini-4-neon-low": {"displayName": "Gemini 4 Neon (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 1},
-    "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 4},
+    "gemini-4-neon-xhigh": {"displayName": "Gemini 4 Neon (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 100},
     "gemini-4-neon-disabled": {"displayName": "Gemini 4 Neon", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 2},
-    "gemini-pro-orchestrator-neon": {"displayName": "Orchestrator (Neon)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 4},
+    "gemini-pro-orchestrator-neon": {"displayName": "Orchestrator (Neon)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 100},
     # Gemini 4 Hydrogen (CloudCode API - 256k output tokens, 1M context)
     "gemini-4-hydrogen": {"displayName": "Gemini 4 Hydrogen", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 2},
     "gemini-4-hydrogen-high": {"displayName": "Gemini 4 Hydrogen (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
     "gemini-4-hydrogen-medium": {"displayName": "Gemini 4 Hydrogen (Medium)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 2},
     "gemini-4-hydrogen-low": {"displayName": "Gemini 4 Hydrogen (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 1},
-    "gemini-4-hydrogen-xhigh": {"displayName": "Gemini 4 Hydrogen (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 4},
+    "gemini-4-hydrogen-xhigh": {"displayName": "Gemini 4 Hydrogen (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 100},
     "gemini-4-hydrogen-tiered-high": {"displayName": "Gemini 4 Hydrogen (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
-    "gemini-4-hydrogen-tiered-xhigh": {"displayName": "Gemini 4 Hydrogen (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 4},
+    "gemini-4-hydrogen-tiered-xhigh": {"displayName": "Gemini 4 Hydrogen (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 100},
     "gemini-4-hydrogen-sonar": {"displayName": "Gemini 4 Hydrogen (Sonar)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 1},
     "gemini-4-hydrogen-disabled": {"displayName": "Gemini 4 Hydrogen", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 2},
     # Gemini 4 Argon (CloudCode API - requires Argon-supported subscription tier)
@@ -1097,7 +1090,7 @@ EXACT_MODEL_METADATA: dict[str, dict[str, Any]] = {
     "gemini-4-carbon-low": {"displayName": "Gemini 4 Carbon (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 1},
     "gemini-4-carbon-disabled": {"displayName": "Gemini 4 Carbon", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
     # Antigravity Orchestrator & Execution Worker (v2.31.0 / v2.34.0 Plan-and-Execute)
-    "gemini-pro-orchestrator": {"displayName": "Orchestrator (Carbon)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 4},
+    "gemini-pro-orchestrator": {"displayName": "Orchestrator (Carbon)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
     "gemini-pro-orchestrator-argon": {"displayName": "Orchestrator (Argon)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
     "gemini-pro-orchestrator-g1-pro": {"displayName": "Orchestrator (Argon)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
     "gemini-flash-worker-agy": {"displayName": "Gemini 4 Hydrogen (Orchestrator)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 100},
@@ -1122,8 +1115,8 @@ EXACT_MODEL_METADATA: dict[str, dict[str, Any]] = {
     # Gemini 3.5 & earlier
     "gemini-3.5-flash-low": {"displayName": "Gemini 3.5 Flash (Medium)", "maxTokens": 1048576},
     "gemini-3.5-flash-extra-low": {"displayName": "Gemini 3.5 Flash (Low)", "maxTokens": 1048576},
-    "gemini-3.5-flash-lite": {"displayName": "Gemini 3.5 Flash Lite", "maxTokens": 1048576},
-    "gemini-3.1-flash-lite": {"displayName": "Gemini 3.1 Flash Lite", "maxTokens": 1048576},
+    "gemini-3.5-flash-lite": {"displayName": "Gemini 3.5 Flash Lite", "maxTokens": 1048576, "maxOutputTokens": 65535},
+    "gemini-3.1-flash-lite": {"displayName": "Gemini 3.1 Flash Lite", "maxTokens": 1048576, "maxOutputTokens": 65535},
     "gemini-3.1-flash-image": {"displayName": "Gemini 3.1 Flash Image", "maxTokens": 65536, "maxOutputTokens": 65536, "supportsImages": True},
     "gemini-3.1-pro": {"displayName": "Gemini 3.1 Pro", "maxTokens": 1048576},
     "gemini-3.1-pro-high": {"displayName": "Gemini 3.1 Pro (High)", "maxTokens": 1048576},
@@ -1131,25 +1124,25 @@ EXACT_MODEL_METADATA: dict[str, dict[str, Any]] = {
     "gemini-3.1-pro-low": {"displayName": "Gemini 3.1 Pro (Low)", "maxTokens": 1048576},
     "gemini-4-argon-disabled": {"displayName": "Gemini 4 Argon", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 2},
     "models/proactive-observer-v10": {"displayName": "Proactive Observer v10", "maxTokens": 65536},
-    "gemini-3-flash": {"displayName": "Gemini 3 Flash", "maxTokens": 1048576, "minThinkingBudget": 128},
+    "gemini-3-flash": {"displayName": "Gemini 3 Flash", "maxTokens": 1048576, "maxOutputTokens": 65536, "minThinkingBudget": 128},
     "gemini-3-flash-agent": {"displayName": "Gemini 3 Flash Agent", "maxTokens": 1048576},
     "gemini-2.5-pro": {"displayName": "Gemini 2.5 Pro", "maxTokens": 1048576},
-    "gemini-2.5-flash": {"displayName": "Gemini 2.5 Flash", "maxTokens": 1048576},
-    "gemini-2.5-flash-lite": {"displayName": "Gemini 2.5 Flash Lite", "maxTokens": 1048576},
-    "gemini-2.5-flash-thinking": {"displayName": "Gemini 2.5 Flash (Thinking)", "maxTokens": 1048576},
+    "gemini-2.5-flash": {"displayName": "Gemini 2.5 Flash", "maxTokens": 1048576, "maxOutputTokens": 65535},
+    "gemini-2.5-flash-lite": {"displayName": "Gemini 2.5 Flash Lite", "maxTokens": 1048576, "maxOutputTokens": 65535},
+    "gemini-2.5-flash-thinking": {"displayName": "Gemini 2.5 Flash (Thinking)", "maxTokens": 1048576, "maxOutputTokens": 65535},
     # 3rd Party models
     "claude-sonnet-4-6": {"displayName": "Claude Sonnet 4.6 (Thinking)", "maxTokens": 200000},
     "claude-opus-4-6-thinking": {"displayName": "Claude Opus 4.6 (Thinking)", "maxTokens": 200000},
     "claude-sonnet-4-6-deepagent": {"displayName": "Claude Sonnet 4.6 (DeepAgent)", "maxTokens": 200000},
     "claude-opus-4-6-deepagent": {"displayName": "Claude Opus 4.6 (DeepAgent)", "maxTokens": 200000},
-    "claude-sonnet-5-5-max": {"displayName": "Claude Sonnet 5.5 (Max)", "maxTokens": 1000000, "supportsThinking": True, "thinkingLevel": 4},
-    "claude-sonnet-5-5-high": {"displayName": "Claude Sonnet 5.5 (High)", "maxTokens": 1000000, "supportsThinking": True, "thinkingLevel": 3},
-    "claude-sonnet-5-5-medium": {"displayName": "Claude Sonnet 5.5 (Medium)", "maxTokens": 1000000, "supportsThinking": True, "thinkingLevel": 2},
-    "claude-sonnet-5-5-low": {"displayName": "Claude Sonnet 5.5 (Low)", "maxTokens": 1000000, "supportsThinking": True, "thinkingLevel": 1},
-    "claude-opus-5-5-max": {"displayName": "Claude Opus 5.5 (Max)", "maxTokens": 1000000, "supportsThinking": True, "thinkingLevel": 4},
-    "claude-opus-5-5-high": {"displayName": "Claude Opus 5.5 (High)", "maxTokens": 1000000, "supportsThinking": True, "thinkingLevel": 3},
-    "claude-opus-5-5-medium": {"displayName": "Claude Opus 5.5 (Medium)", "maxTokens": 1000000, "supportsThinking": True, "thinkingLevel": 2},
-    "claude-opus-5-5-low": {"displayName": "Claude Opus 5.5 (Low)", "maxTokens": 1000000, "supportsThinking": True, "thinkingLevel": 1},
+    "claude-sonnet-5-5-max": {"displayName": "Claude Sonnet 5.5 (Max)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsThinking": True, "thinkingLevel": 4},
+    "claude-sonnet-5-5-high": {"displayName": "Claude Sonnet 5.5 (High)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsThinking": True, "thinkingLevel": 3},
+    "claude-sonnet-5-5-medium": {"displayName": "Claude Sonnet 5.5 (Medium)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsThinking": True, "thinkingLevel": 2},
+    "claude-sonnet-5-5-low": {"displayName": "Claude Sonnet 5.5 (Low)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsThinking": True, "thinkingLevel": 1},
+    "claude-opus-5-5-max": {"displayName": "Claude Opus 5.5 (Max)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsThinking": True, "thinkingLevel": 4},
+    "claude-opus-5-5-high": {"displayName": "Claude Opus 5.5 (High)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsThinking": True, "thinkingLevel": 3},
+    "claude-opus-5-5-medium": {"displayName": "Claude Opus 5.5 (Medium)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsThinking": True, "thinkingLevel": 2},
+    "claude-opus-5-5-low": {"displayName": "Claude Opus 5.5 (Low)", "maxTokens": 1000000, "maxOutputTokens": 128000, "supportsThinking": True, "thinkingLevel": 1},
     "claude-haiku-4-5": {"displayName": "Claude 4.5 Haiku", "maxTokens": 200000},
     "claude-haiku-4-5-thinking": {"displayName": "Claude 4.5 Haiku (Thinking)", "maxTokens": 200000, "supportsThinking": True},
     "claude-4-5-haiku": {"displayName": "Claude 4.5 Haiku", "maxTokens": 200000},
@@ -1336,13 +1329,7 @@ PROXY_CATALOG_MODELS: dict[str, dict[str, Any]] = {
     "gemini-4-carbon-disabled": {"displayName": "Gemini 4 Carbon (Disabled)", "maxTokens": 1048576, "description": "Google Next-Gen Gemini 4 Carbon CloudCode model", "category": "Google Gemini"},
     "gemini-pro-orchestrator-g1-pro": {"displayName": "Orchestrator (Argon)", "maxTokens": 1048576, "description": "Antigravity Plan-and-Execute Argon Orchestrator", "category": "Google Gemini"},
     "gemini-flash-worker-agy": {"displayName": "Gemini Flash (Execution Worker)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Antigravity 256k Execution Worker", "category": "Google Gemini"},
-    "gemini-4-argon": {"displayName": "Gemini 4 Argon", "maxTokens": 1048576, "description": "Google Next-Gen Gemini 4 Argon flagship CloudCode model (Argon-supported tier)", "category": "Google Gemini"},
-    "gemini-4-argon-high": {"displayName": "Gemini 4 Argon (High)", "maxTokens": 1048576, "description": "Gemini 4 Argon with deep reasoning (Argon-supported tier)", "category": "Google Gemini"},
-    "gemini-4-argon-medium": {"displayName": "Gemini 4 Argon (Medium)", "maxTokens": 1048576, "description": "Gemini 4 Argon with balanced reasoning (Argon-supported tier)", "category": "Google Gemini"},
-    "gemini-4-argon-low": {"displayName": "Gemini 4 Argon (Low)", "maxTokens": 1048576, "description": "Gemini 4 Argon with fast reasoning (Argon-supported tier)", "category": "Google Gemini"},
-    "gemini-3.8-flash-high": {"displayName": "Gemini 3.8 Flash (High Reasoning)", "maxTokens": 1048576, "description": "Google Gemini 3.8 Flash with deep thinking & reasoning (Leaving Soon)", "category": "Google Gemini"},
-    "gemini-3.8-flash-medium": {"displayName": "Gemini 3.8 Flash (Medium Reasoning)", "maxTokens": 1048576, "description": "Balances speed and reasoning depth", "category": "Google Gemini"},
-    "gemini-3.8-flash-low": {"displayName": "Gemini 3.8 Flash (Low Reasoning)", "maxTokens": 1048576, "description": "Fast responses with light reasoning", "category": "Google Gemini"},
+    # Gemini 4 Argon removed from CloudCode in v2.37.0 (Web variants kept below)
     "gemini-3.8-flash-tiered": {"displayName": "Gemini 3.8 Flash (Tiered)", "maxTokens": 1048576, "description": "Dynamic tiered reasoning allocation", "category": "Google Gemini"},
     "gemini-3.8-flash-deepagent": {"displayName": "Gemini 3.8 Flash (DeepAgent)", "maxTokens": 1048576, "description": "Autonomous multi-agent swarm preset with 64k thinking budget", "category": "Google Gemini"},
     "gemini-3.5-flash-lite": {"displayName": "Gemini 3.5 Flash Lite", "maxTokens": 1048576, "description": "Gemini 3.5 Flash Lite low-latency", "category": "Google Gemini"},
@@ -1592,7 +1579,7 @@ def normalize_model_name(model_name: Any) -> str:
             if "deepagent" in cleaned:
                 return "gemini-3.8-flash-deepagent"
             if "3.8" in cleaned:
-                return "gemini-3.8-flash-high"
+                return "gemini-4-hydrogen-high"
             if "flash" in cleaned and "lite" not in cleaned:
                 return DEFAULT_MODEL
             return "gemini-4-argon-high"
@@ -1617,11 +1604,13 @@ def normalize_model_name(model_name: Any) -> str:
                 return "gemini-4-argon-high"
             return "gemini-4-argon"
         if "3.8" in cleaned or "3-8" in cleaned:
+            if "xhigh" in cleaned or "extra" in cleaned:
+                return "gemini-4-hydrogen-xhigh"
             if "low" in cleaned:
-                return "gemini-3.8-flash-low"
+                return "gemini-4-hydrogen-low"
             if "med" in cleaned:
-                return "gemini-3.8-flash-medium"
-            return "gemini-3.8-flash-high"
+                return "gemini-4-hydrogen-medium"
+            return "gemini-4-hydrogen-high"
         if "3.7" in cleaned or "3-7" in cleaned:
             if "low" in cleaned:
                 return "gemini-4-hydrogen-low"
@@ -2218,6 +2207,7 @@ class AnthropicRequest(BaseModel):
     max_tokens: int | None = 4096
     temperature: float | None = None
     top_p: float | None = None
+    stop_sequences: list[str] | None = None
     stream: bool | None = False
     thinking: dict[str, Any] | None = None
     effort: str | None = None

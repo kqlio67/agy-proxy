@@ -77,7 +77,7 @@ async def check_network_endpoints(cloudflare_url: str = None) -> list[dict[str, 
     
     endpoints = [
         ("Google OAuth Server", OAUTH_TOKEN_URL, "POST"),
-        ("Google CloudCode API", f"{CLOUDCODE_BASE_URL}/fetchAvailableModels", "POST"),
+        ("Google CloudCode API", f"{CLOUDCODE_BASE_URL}/v1internal:fetchAvailableModels", "POST"),
         ("Google CloudCode GCP API", f"{CLOUDCODE_GCP_TOS_BASE_URL}/v1internal:fetchAvailableModels", "POST"),
         ("Google AI Studio API", f"{GENAI_BASE_URL}/models", "GET"),
     ]

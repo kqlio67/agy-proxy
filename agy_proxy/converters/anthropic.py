@@ -230,6 +230,9 @@ def anthropic_to_cloudcode_payload(
         generation_config["temperature"] = req.temperature
     if req.top_p is not None:
         generation_config["topP"] = req.top_p
+    stop_seqs = getattr(req, "stop_sequences", None)
+    if isinstance(stop_seqs, list) and stop_seqs:
+        generation_config["stopSequences"] = [str(s) for s in stop_seqs if s]
 
     output_cfg = getattr(req, "output_config", None)
     if output_cfg and isinstance(output_cfg, dict):

@@ -263,8 +263,18 @@ class ChatGPTWebProvider(BaseExternalProvider):
 
     def __init__(self, config: Any):
         super().__init__(config)
-        self.device_id = str(uuid.uuid4())
-        self.user_agent = DEFAULT_USER_AGENT
+        cfg_headers = {str(k).lower(): str(v) for k, v in (getattr(config, "headers", None) or {}).items() if v is not None}
+        seed_tok = (getattr(config, "api_key", None) or "").strip()
+        if cfg_headers.get("oai-device-id"):
+            self.device_id = cfg_headers["oai-device-id"]
+        elif seed_tok and seed_tok.lower() not in ("anonymous", "guest", "none", "zero-auth"):
+            self.device_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"oai-device:{seed_tok}"))
+        else:
+            self.device_id = str(uuid.uuid4())
+        self.user_agent = cfg_headers.get("user-agent") or DEFAULT_USER_AGENT
+        self._sec_ch_ua = cfg_headers.get("sec-ch-ua")
+        self._sec_ch_ua_mobile = cfg_headers.get("sec-ch-ua-mobile")
+        self._sec_ch_ua_platform = cfg_headers.get("sec-ch-ua-platform")
         if not self.base_url.endswith("/backend-api"):
             self.base_url = "https://chatgpt.com/backend-api"
         self._affinity_cache: dict[str, Any] | None = None
@@ -282,6 +292,11 @@ class ChatGPTWebProvider(BaseExternalProvider):
 
     def get_auth_headers(self) -> dict[str, str]:
         token = self._get_token()
+        sec_ch_ua = self._sec_ch_ua
+        if not sec_ch_ua:
+            m = re.search(r"Chrome/(\d+)", self.user_agent or "")
+            ver = m.group(1) if m else "133"
+            sec_ch_ua = f'"Not A(Brand";v="8", "Chromium";v="{ver}", "Google Chrome";v="{ver}"'
         headers = {
             "User-Agent": self.user_agent,
             "Accept": "text/event-stream, application/json",
@@ -290,9 +305,9 @@ class ChatGPTWebProvider(BaseExternalProvider):
             "oai-device-id": self.device_id,
             "origin": "https://chatgpt.com",
             "referer": "https://chatgpt.com/",
-            "sec-ch-ua": '"Not A(Brand";v="8", "Chromium";v="133", "Google Chrome";v="133"',
-            "sec-ch-ua-mobile": "?0",
-            "sec-ch-ua-platform": '"Linux"',
+            "sec-ch-ua": sec_ch_ua,
+            "sec-ch-ua-mobile": self._sec_ch_ua_mobile or "?0",
+            "sec-ch-ua-platform": self._sec_ch_ua_platform or '"Linux"',
             "sec-fetch-dest": "empty",
             "sec-fetch-mode": "cors",
             "sec-fetch-site": "same-origin",

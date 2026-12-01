@@ -143,7 +143,7 @@ def test_enhance_available_models_resilience():
                 "capabilities": None,
                 "modelExperiments": None,
             },
-            "claude-opus-4-6-thinking": {
+            "claude-opus-5-5-high": {
                 "capabilities": None,
                 "modelExperiments": {
                     "experiments": {
@@ -152,7 +152,7 @@ def test_enhance_available_models_resilience():
                     }
                 },
             },
-            "gemini-3.8-flash-high": {
+            "gemini-4-hydrogen-high": {
                 "capabilities": {
                     "chat": {"boolValue": False},
                     "code": {"boolValue": False},
@@ -169,11 +169,11 @@ def test_enhance_available_models_resilience():
     enhanced = enhance_available_models(mock_models_data)
     assert enhanced["models"]["gemini-3.1-pro-high"]["capabilities"] is None
 
-    claude_exp = enhanced["models"]["claude-opus-4-6-thinking"]["modelExperiments"]["experiments"]
+    claude_exp = enhanced["models"]["claude-opus-5-5-high"]["modelExperiments"]["experiments"]
     assert claude_exp["reasoning"]["boolValue"] is True
     assert claude_exp["extended_context"]["boolValue"] is True
 
-    flash_caps = enhanced["models"]["gemini-3.8-flash-high"]["capabilities"]
+    flash_caps = enhanced["models"]["gemini-4-hydrogen-high"]["capabilities"]
     assert flash_caps["chat"]["boolValue"] is True
     assert flash_caps["code"]["boolValue"] is True
 
@@ -202,7 +202,10 @@ def test_enhance_load_code_assist():
 
 
 def test_non_destructive_experiment_preservation():
-    """Verify unknown disable-* flags and upstream knowledge/history configs are preserved."""
+    """Verify unknown disable-* flags and upstream knowledge/history configs are preserved.
+    NON_BOOL_OPTIMIZATIONS flags (e.g. max-media-attachments) are intentionally overridden
+    to their curated values; unmanaged int flags are preserved from upstream.
+    """
     upstream = {
         "experimentIds": [],
         "flags": [
@@ -217,7 +220,8 @@ def test_non_destructive_experiment_preservation():
     assert fmap["disable-stained-loas2-creds"]["boolValue"] is True
     assert fmap["disable-teamwork-forced-flash-model"]["boolValue"] is True
     assert fmap["cascade-knowledge-config"]["stringValue"] == '{"enabled": true}'
-    assert fmap["max-media-attachments"]["intValue"] == "20"
+    # max-media-attachments is now a NON_BOOL_OPTIMIZATIONS flag: proxy enforces curated value=15
+    assert fmap["max-media-attachments"]["intValue"] == "15"
 
 
 def test_experiments_status_and_overrides():
@@ -356,8 +360,8 @@ def test_enhance_list_experiments_input_immutability():
 def test_v2_26_0_updates():
     """Verify v2.29.0, v2.31.0, v2.33.0 & v2.34.0 User-Agent, experiment IDs, and experimental flags."""
     from agy_proxy.auth.constants import USER_AGENT
-    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1", "2.35.2"))
-    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470", "1029311855"))
+    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0"))
+    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865"))
 
     payload = get_default_experiments_payload()
     exp_ids = payload["experimentIds"]
@@ -533,22 +537,16 @@ def test_enhance_available_models_argon_unlocking():
 
     enhanced = enhance_available_models(mock_models_data)
 
-    # 1. Verify gemini-4-argon-disabled is removed to prevent duplicate
+    # 1. Verify obsolete v2.37.0 models (gemini-4-argon-disabled, gemini-4-argon, gemini-3.8-flash-high) are stripped
     assert "gemini-4-argon-disabled" not in enhanced["models"]
+    assert "gemini-4-argon" not in enhanced["models"]
+    assert "gemini-3.8-flash-high" not in enhanced["models"]
 
-    # 2. Verify synthesized gemini-4-argon is created and fully unlocked
-    assert "gemini-4-argon" in enhanced["models"]
-    m_argon = enhanced["models"]["gemini-4-argon"]
-    assert m_argon["disabled"] is False
-    assert m_argon["recommended"] is True
-    assert "tagTitle" not in m_argon
-    assert "tagDescription" not in m_argon
-    assert m_argon["model"] == "MODEL_PLACEHOLDER_M421"
-
-    # 3. Verify agentModelSorts replaced gemini-4-argon-disabled with gemini-4-argon
+    # 2. Verify agentModelSorts also stripped obsolete models
     rec_group = enhanced["agentModelSorts"][0]["groups"][0]["modelIds"]
     assert "gemini-4-argon-disabled" not in rec_group
-    assert "gemini-4-argon" in rec_group
+    assert "gemini-4-argon" not in rec_group
+    assert "gemini-3.8-flash-high" not in rec_group
 
 
 def test_new_curated_safe_flags_activation():
@@ -634,7 +632,7 @@ def test_default_experiments_catalog_completeness():
     assert 106712040 in raw_data["experimentIds"]
     assert 106724031 in raw_data["experimentIds"]
     assert 106811917 in raw_data["experimentIds"]
-    assert 106822474 in raw_data["experimentIds"]
+    assert 1714254 in raw_data["experimentIds"]
     assert 106913264 in raw_data["experimentIds"]
     assert "enable-browser-subagent-auto-invoke" in raw_flag_names
     assert "enable-plugin-card-auto-resume" in raw_flag_names
@@ -689,7 +687,7 @@ def test_deepagent_cohort_and_effort_injected():
 
 
 def test_v2_28_2_flags_fetch_config_and_nuxes():
-    """Verify v2.28.2 curated flags, blocklist, partner marketplace, fetchConfig endpoint, and Argon NUX."""
+    """Verify v2.28.2 curated flags, blocklist, partner marketplace, fetchConfig endpoint, and v2.36.0 NUX UIDs."""
     import json
     from pathlib import Path
     from agy_proxy.experiments import enhance_fetch_config
@@ -757,14 +755,18 @@ def test_v2_28_2_flags_fetch_config_and_nuxes():
         e["name"]: e["surfaceConfig"]["clientModelEnumName"]
         for e in fc_out["availableExperiences"]
     }
-    assert exp_enums["gemini-4-argon-high"] == "MODEL_PLACEHOLDER_M417"
-    assert exp_enums["gemini-4-argon-medium"] == "MODEL_PLACEHOLDER_M418"
-    assert exp_enums["gemini-4-argon-low"] == "MODEL_PLACEHOLDER_M419"
+    assert exp_enums["gemini-4-neon-high"] == "MODEL_PLACEHOLDER_M532"
+    assert exp_enums["gemini-4-hydrogen-high"] == "MODEL_PLACEHOLDER_M525"
+    assert "gemini-4-argon-high" not in exp_enums
+    assert "gemini-3.8-flash-high" not in exp_enums
     assert exp_enums["tab_flash_lite_preview"] == "MODEL_PLACEHOLDER_M19"
     assert exp_enums["tab_jump_flash_lite_preview"] == "MODEL_PLACEHOLDER_M28"
 
     agent_names = fc_out["agySurfaceConfig"]["agentExperiences"]["experienceNames"]
-    assert "gemini-4-argon-high" in agent_names
+    assert "gemini-4-neon-high" in agent_names
+    assert "gemini-4-hydrogen-high" in agent_names
+    assert "gemini-4-argon-high" not in agent_names
+    assert "gemini-3.8-flash-high" not in agent_names
     assert "tab_flash_lite_preview" in agent_names
     assert "tab_jump_flash_lite_preview" in agent_names
 
@@ -776,6 +778,10 @@ def test_v2_28_2_flags_fetch_config_and_nuxes():
     body = resp.json()
     assert "experimentConfig" in body
     assert any(
+        e.get("name") == "gemini-4-neon-medium"
+        for e in body.get("availableExperiences", [])
+    )
+    assert not any(
         e.get("name") == "gemini-4-argon-medium"
         for e in body.get("availableExperiences", [])
     )
@@ -790,7 +796,8 @@ def test_v2_28_2_flags_fetch_config_and_nuxes():
     nuxes_path = Path(__file__).resolve().parent.parent / "agy_proxy" / "default_nuxes.json"
     nuxes_data = json.loads(nuxes_path.read_text(encoding="utf-8"))
     uids = {n.get("uid") for n in nuxes_data.get("cascadeNuxes", [])}
-    assert 58 in uids
+    assert 82 in uids  # v2.37.0: Gemini 4 Hydrogen NUX (replaced uid=77,81)
+    assert 24 in uids
 
 
 def test_enhance_quota_summary_pool_sync():
@@ -966,8 +973,8 @@ def test_v2_33_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1", "2.35.2"))
-    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470", "1029311855"))
+    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0"))
+    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865"))
 
     # 2. Curated safe flags
     v2_33_flags = [
@@ -1027,8 +1034,8 @@ def test_enhance_available_models_neon_unlocking():
                 "disabled": True,
                 "model": "MODEL_PLACEHOLDER_M537",
             },
-            "gemini-3.8-flash-high": {
-                "displayName": "Gemini 3.8 Flash (High)",
+            "gemini-4-hydrogen-high": {
+                "displayName": "Gemini 4 Hydrogen (High)",
                 "disabled": False,
             },
         },
@@ -1038,7 +1045,7 @@ def test_enhance_available_models_neon_unlocking():
                 "groups": [
                     {
                         "modelIds": [
-                            "gemini-3.8-flash-high",
+                            "gemini-4-hydrogen-high",
                             "gemini-4-neon-medium",
                             "gemini-pro-orchestrator-neon",
                         ]
@@ -1054,10 +1061,10 @@ def test_enhance_available_models_neon_unlocking():
     assert models["gemini-pro-orchestrator-neon"]["disabled"] is False
     assert models["gemini-pro-orchestrator-neon"]["displayName"] == "Orchestrator (Neon)"
 
-    # Verify sort ranking: neon should be sorted before flash
+    # Verify sort ranking: neon should be sorted before hydrogen & orchestrator
     mids = enhanced["agentModelSorts"][0]["groups"][0]["modelIds"]
-    assert mids.index("gemini-4-neon-medium") < mids.index("gemini-3.8-flash-high")
-    assert mids.index("gemini-pro-orchestrator-neon") < mids.index("gemini-3.8-flash-high")
+    assert mids.index("gemini-4-neon-medium") < mids.index("gemini-4-hydrogen-high")
+    assert mids.index("gemini-4-neon-medium") < mids.index("gemini-pro-orchestrator-neon")
 
 
 def test_v2_34_0_flags_and_capabilities():
@@ -1073,8 +1080,8 @@ def test_v2_34_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1", "2.35.2"))
-    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470", "1029311855"))
+    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0"))
+    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470", "1029311855", "1031268331", "1033035865"))
 
     # 2. Curated flags
     assert "enable-orchestrator-model-selection" in CURATED_SAFE_FLAGS
@@ -1119,8 +1126,7 @@ def test_v2_34_0_flags_and_capabilities():
     assert enhanced_m["models"]["gemini-4-hydrogen-xhigh"]["thinkingLevel"] == 100
     assert enhanced_m["models"]["claude-opus-5-5-high"]["maxTokens"] == 1000000
     assert enhanced_m["models"]["claude-opus-5-5-high"]["maxOutputTokens"] == 128000
-    assert enhanced_m["models"]["gpt-oss-120b-medium"]["maxTokens"] == 131072
-    assert enhanced_m["models"]["gpt-oss-120b-medium"]["tagTitle"] == "Notice"
+    assert "gpt-oss-120b-medium" not in enhanced_m["models"]
 
 
 def test_v2_35_1_flags_and_capabilities():
@@ -1135,10 +1141,10 @@ def test_v2_35_1_flags_and_capabilities():
         enhance_list_experiments,
     )
 
-    assert any(v in USER_AGENT for v in ("2.35.1", "2.35.2"))
-    assert any(cl in USER_AGENT for cl in ("1029194470", "1029311855"))
-    assert DEFAULT_IDE_VERSION in ("2.35.1", "2.35.2")
-    assert _BUILD_TAG.startswith(("2.35.1-", "2.35.2-"))
+    assert any(v in USER_AGENT for v in ("2.35.1", "2.35.2", "2.36.0", "2.37.0"))
+    assert any(cl in USER_AGENT for cl in ("1029194470", "1029311855", "1031268331", "1033035865"))
+    assert DEFAULT_IDE_VERSION in ("2.35.1", "2.35.2", "2.36.0", "2.37.0")
+    assert _BUILD_TAG.startswith(("2.35.1-", "2.35.2-", "2.36.0-", "2.37.0-"))
 
     assert 107102962 in CURATED_EXPERIMENT_IDS
     assert "use-aicode-preprod-endpoint" in BLOCKLIST_FLAGS
@@ -1166,12 +1172,10 @@ def test_v2_35_1_flags_and_capabilities():
     assert fmap["use-aicode-preprod-endpoint"]["boolValue"] is False
 
     enhanced_m = enhance_available_models({"models": {}})
-    assert set(enhanced_m["groupedModels"].keys()) >= {
+    assert set(enhanced_m["groupedModels"].keys()) == {
         "gemini-4-neon",
         "gemini-4-carbon",
-        "gemini-4-argon",
         "gemini-4-hydrogen",
-        "gemini-3.8-flash",
         "claude-opus-5-5",
         "claude-sonnet-5-5",
     }
@@ -1188,10 +1192,10 @@ def test_v2_35_2_flags_and_capabilities():
         enhance_list_experiments,
     )
 
-    assert "2.35.2" in USER_AGENT
-    assert "1029311855" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.35.2"
-    assert _BUILD_TAG == "2.35.2-4585983447007232"
+    assert "2.37.0" in USER_AGENT
+    assert "1033035865" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.37.0"
+    assert _BUILD_TAG == "2.37.0-6712985268387840"
 
     assert "enable-mdm-auth-controls-and-allowed-domains" in BLOCKLIST_FLAGS
     assert "enable-remote-human-identity-survey" in BLOCKLIST_FLAGS

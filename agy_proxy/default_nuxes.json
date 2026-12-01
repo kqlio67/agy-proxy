@@ -1,30 +1,31 @@
 {
   "cascadeNuxes": [
     {
-      "uid": 58,
+      "uid": 82,
       "location": "CASCADE_NUX_LOCATION_MANAGER_BOTTOM_LEFT",
       "priority": 105,
-      "title": "Gemini 4 Argon",
-      "body": "Gemini 4 Argon is now available to paid Pro plan subscribers. As part of Pro, we've rolled out a separate weekly-only Argon quota on top of your existing Gemini quota for 3.8 Flash.",
-      "imageUrl": "",
+      "title": "Gemini 4 Hydrogen now available!",
+      "body": "",
+      "imageUrl": "https://www.gstatic.com/antigravity/nuxes/gemini-4-hydrogen.jpg",
       "videoUrl": "",
       "filter": {
         "clients": [
           "NUX_CLIENT_ANTIGRAVITY"
         ],
-        "versionFilter": {
-          "minVersion": "2.15.1"
-        },
         "subclients": [
-          "hub"
+          "hub",
+          "cli",
+          "vscode",
+          "visualstudio",
+          "eclipse"
         ],
         "userTiers": [
           "g1-pro-tier"
         ],
         "requiredExperimentFlags": [
-          "Nux__show_gemini_4_argon_pro_launch_nux"
+          "Nux__show_gemini_4_argon_pro_trial_nux"
         ],
-        "expirationDate": "2026-10-31"
+        "expirationDate": "2026-12-08"
       },
       "session": "NUX_SESSION_RETURNING"
     },
@@ -47,27 +48,6 @@
         ]
       },
       "session": "NUX_SESSION_FIRST_RUN"
-    },
-    {
-      "uid": 52,
-      "location": "CASCADE_NUX_LOCATION_MANAGER_BOTTOM_LEFT",
-      "priority": 100,
-      "title": "Search Across Conversations",
-      "body": "Search conversations with ![search](icon://search) in the top left.\n\nView archived in the sidebar (![filter](icon://filter_list) menu).",
-      "imageUrl": "",
-      "videoUrl": "",
-      "filter": {
-        "clients": [
-          "NUX_CLIENT_ANTIGRAVITY"
-        ],
-        "versionFilter": {
-          "minVersion": "2.28.0"
-        },
-        "subclients": [
-          "hub"
-        ]
-      },
-      "session": "NUX_SESSION_RETURNING"
     }
   ]
 }
