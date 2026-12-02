@@ -84,6 +84,10 @@ from agy_proxy.experiments import (
     load_experiment_config,
     reset_experiment_overrides,
 )
+from agy_proxy.monitoring_block import (
+    block_or_passthrough as _block_monitoring,
+    is_agent_monitoring as _is_agent_monitoring,
+)
 
 logger = logging.getLogger("agy_proxy.server")
 
@@ -734,8 +738,10 @@ class GracefulCancellationMiddleware:
 def _sync_bundle_proxy_mode_safe() -> None:
     """Best-effort sync of Web Hub bundle proxy mode without raising."""
     try:
-        from agy_proxy.web_launcher import sync_bundle_proxy_mode
-        sync_bundle_proxy_mode()
+        from agy_proxy.web_launcher import sync_bundle_proxy_mode, read_proxy_runtime_state
+        rt = read_proxy_runtime_state()
+        active_url = (rt.get("url") if isinstance(rt, dict) else None) or os.environ.get("AGY_PROXY_URL")
+        sync_bundle_proxy_mode(proxy_url=active_url)
     except Exception:
         pass
 
@@ -5166,6 +5172,14 @@ def create_app(
             or (bool(action_path) and ("streamGenerateContent" in action_path or "generateContent" in action_path))
         )
         is_count_tokens = action in ("countTokens",) or (bool(action_path) and "countTokens" in action_path)
+
+        # ---- Block agent_monitoring BEFORE any account / quota / network work ----
+        if is_count_tokens and _is_agent_monitoring(body):
+            return JSONResponse({"totalTokens": len(json.dumps(body)) // 4})
+        _monitor_reply = _block_monitoring(body)
+        if _monitor_reply is not None:
+            return _monitor_reply
+        # -------------------------------------------------------------------------
 
         def _record_cloudcode_traffic(
             acc_obj,

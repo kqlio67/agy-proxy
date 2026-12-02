@@ -2265,7 +2265,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     web_parser.add_argument("--port", "-p", type=int, default=44741, help="HTTPS port for Antigravity Web UI (default: 44741)")
     web_parser.add_argument("--host", type=str, default="127.0.0.1", help="Host address to bind Web UI (default: 127.0.0.1)")
-    web_parser.add_argument("--proxy-url", type=str, default="http://127.0.0.1:8000", help="Antigravity Proxy URL (default: http://127.0.0.1:8000)")
+    web_parser.add_argument("--proxy-url", type=str, default=None, help="Antigravity Proxy URL (default: auto-detect running proxy port, fallback http://127.0.0.1:8000)")
+    web_parser.add_argument("--proxy-port", type=int, default=None, help="Antigravity Proxy port override (default: auto-detect)")
     web_parser.add_argument("--open", "-o", action="store_true", default=False, help="Open web browser on startup (default: False, disabled to avoid tab spam)")
     web_parser.add_argument("--no-open", action="store_true", default=False, help="Explicitly prevent opening web browser on startup")
     web_parser.add_argument("--browser", "-b", type=str, default=None, help="Custom browser executable to open (e.g. google-chrome, chromium, firefox)")
@@ -2813,8 +2814,8 @@ def _run_main():
         code = launch_antigravity_web(
             port=getattr(args, "port", 44741),
             host=getattr(args, "host", "127.0.0.1"),
-            proxy_url=getattr(args, "proxy_url", "http://127.0.0.1:8000"),
-            proxy_port=getattr(args, "proxy_port", 8000),
+            proxy_url=getattr(args, "proxy_url", None),
+            proxy_port=getattr(args, "proxy_port", None),
             open_browser=getattr(args, "open", False) and not getattr(args, "no_open", False),
             browser=getattr(args, "browser", None),
             kill_electron=getattr(args, "kill_electron", False),
@@ -3060,6 +3061,21 @@ def _run_main():
             console.print(f"[bold red]Failed to start system tray:[/bold red] {e}")
 
     try:
+        from agy_proxy.web_launcher import (
+            write_proxy_runtime_state,
+            clear_proxy_runtime_state,
+            sync_bundle_proxy_mode,
+            _normalize_local_host,
+        )
+        write_proxy_runtime_state(args.host, args.port)
+        sync_bundle_proxy_mode(
+            proxy_active=True,
+            proxy_url=f"http://{_normalize_local_host(args.host)}:{int(args.port)}",
+        )
+    except Exception:
+        clear_proxy_runtime_state = None
+
+    try:
         server.run()
     except (KeyboardInterrupt, SystemExit):
         pass
@@ -3069,6 +3085,8 @@ def _run_main():
         else:
             raise e
     finally:
+        if clear_proxy_runtime_state is not None:
+            clear_proxy_runtime_state(pid=os.getpid())
         if not args.debug:
             console.print("[dim]Antigravity Proxy stopped successfully. Bye![/dim]")
 

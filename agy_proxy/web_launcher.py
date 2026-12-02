@@ -1277,6 +1277,93 @@ def get_csrf_token() -> str:
     return str(uuid.uuid4())
 
 
+PROXY_RUNTIME_FILE = Path.home() / ".config" / "agy-proxy" / "runtime.json"
+
+
+def _normalize_local_host(host: str) -> str:
+    h = (host or "127.0.0.1").strip()
+    if h in ("0.0.0.0", "::", "[::]", ""):
+        return "127.0.0.1"
+    return h
+
+
+def write_proxy_runtime_state(host: str, port: int) -> None:
+    """Persists active agy-proxy host/port/url so `agy-proxy web` auto-discovers custom ports."""
+    try:
+        norm_host = _normalize_local_host(host)
+        url = f"http://{norm_host}:{int(port)}"
+        PROXY_RUNTIME_FILE.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "host": norm_host,
+            "port": int(port),
+            "url": url,
+            "pid": os.getpid(),
+            "started_at": time.time(),
+        }
+        tmp = PROXY_RUNTIME_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp.replace(PROXY_RUNTIME_FILE)
+    except Exception as exc:
+        logger.debug("Could not write proxy runtime state: %s", exc)
+
+
+def read_proxy_runtime_state() -> Optional[dict]:
+    """Reads the last persisted agy-proxy runtime state if present."""
+    try:
+        if not PROXY_RUNTIME_FILE.is_file():
+            return None
+        data = json.loads(PROXY_RUNTIME_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("url"):
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def clear_proxy_runtime_state(pid: Optional[int] = None) -> None:
+    """Removes runtime.json on graceful shutdown (only if owned by current PID)."""
+    try:
+        if not PROXY_RUNTIME_FILE.is_file():
+            return
+        if pid is not None:
+            data = read_proxy_runtime_state()
+            if data and data.get("pid") not in (None, pid):
+                return
+        PROXY_RUNTIME_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _discover_proxy_ports_from_processes() -> list[int]:
+    """Inspects running agy-proxy processes for explicit --port / -p arguments."""
+    ports: list[int] = []
+    try:
+        if platform.system() in ("Linux", "Darwin"):
+            out = subprocess.check_output(
+                ["ps", "-eo", "args"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=1.5,
+            )
+            for line in out.splitlines():
+                low = line.lower()
+                if "agy-proxy" not in low and "agy_proxy" not in low:
+                    continue
+                # Skip subcommands like `agy-proxy web --port 44741`
+                if re.search(r"\bagy[-_]proxy\b.*\b(web|antigravity-web|web-mode|doctor|patch|claude|codex|tunnel)\b", low):
+                    continue
+                m = re.search(r"(?:--port|-p)(?:=|\s+)(\d{2,5})\b", line)
+                if m:
+                    p = int(m.group(1))
+                    if 1 <= p <= 65535 and p not in ports:
+                        ports.append(p)
+                elif DEFAULT_PROXY_PORT not in ports:
+                    ports.append(DEFAULT_PROXY_PORT)
+    except Exception:
+        pass
+    return ports
+
+
 def check_proxy_alive(proxy_url: str = DEFAULT_PROXY_URL, timeout: float = 1.0) -> bool:
     """Checks if agy-proxy is reachable at the given URL."""
     try:
@@ -1296,6 +1383,63 @@ def check_proxy_alive(proxy_url: str = DEFAULT_PROXY_URL, timeout: float = 1.0) 
                 return response.status == 200
         except Exception:
             return False
+
+
+def discover_running_proxy_url(
+    preferred_url: Optional[str] = None,
+    timeout: float = 0.6,
+) -> Optional[str]:
+    """
+    Auto-discovers a live agy-proxy instance across custom ports.
+    Order:
+      1. Explicit preferred_url (if provided)
+      2. AGY_PROXY_URL environment variable
+      3. Persisted ~/.config/agy-proxy/runtime.json (handles any custom port, e.g. 8002)
+      4. Running agy-proxy process `--port` flags
+      5. Default http://127.0.0.1:8000 and common local ports (8001-8010)
+    """
+    candidates: list[str] = []
+
+    def _add(url: Optional[str]) -> None:
+        if not url:
+            return
+        u = url.strip().rstrip("/")
+        if not u:
+            return
+        if not u.startswith(("http://", "https://")):
+            u = f"http://{u}"
+        if u not in candidates:
+            candidates.append(u)
+
+    explicit_non_default = bool(
+        preferred_url and preferred_url.strip().rstrip("/") != DEFAULT_PROXY_URL.rstrip("/")
+    )
+    if preferred_url:
+        _add(preferred_url)
+
+    # If user explicitly requested a non-default URL, test it first; if alive return immediately
+    if explicit_non_default:
+        if check_proxy_alive(candidates[0], timeout=timeout):
+            return candidates[0]
+        return None
+
+    _add(os.environ.get("AGY_PROXY_URL"))
+
+    rt = read_proxy_runtime_state()
+    if rt and isinstance(rt.get("url"), str):
+        _add(rt["url"])
+
+    for p in _discover_proxy_ports_from_processes():
+        _add(f"http://127.0.0.1:{p}")
+
+    _add(DEFAULT_PROXY_URL)
+    for p in range(8001, 8011):
+        _add(f"http://127.0.0.1:{p}")
+
+    for cand in candidates:
+        if check_proxy_alive(cand, timeout=timeout):
+            return cand
+    return None
 
 
 DEFAULT_GOOGLE_API_URL = "https://generativelanguage.googleapis.com"
@@ -2442,7 +2586,16 @@ def sync_bundle_proxy_mode(
     try:
         html = index_html_path.read_text(encoding="utf-8")
         val_str = "true" if proxy_active else "false"
-        effective_proxy_url = (proxy_url or DEFAULT_PROXY_URL).rstrip("/")
+        resolved_proxy_url = proxy_url
+        if not resolved_proxy_url:
+            rt = read_proxy_runtime_state()
+            if isinstance(rt, dict) and rt.get("url"):
+                resolved_proxy_url = str(rt["url"])
+        if not resolved_proxy_url:
+            resolved_proxy_url = os.environ.get("AGY_PROXY_URL")
+        if not resolved_proxy_url and proxy_active:
+            resolved_proxy_url = discover_running_proxy_url(preferred_url=None)
+        effective_proxy_url = (resolved_proxy_url or DEFAULT_PROXY_URL).rstrip("/")
 
         ext_json = "[]"
         try:
@@ -2480,6 +2633,7 @@ def sync_bundle_proxy_mode(
         new_stmt = (
             f'/* AGY_PROXY_STATE_START */ '
             f'window.__AGY_PROXY_ACTIVE__ = {val_str}; '
+            f'window.__AGY_PROXY_URL__ = "{effective_proxy_url}"; '
             f'window.__AGY_EXTERNAL_MODELS__ = {ext_json}; '
             f'window.__AGY_WEB_MODELS__ = {web_json}; '
             f'window.__AGY_MODEL_ENUM_MAP__ = {enum_map_json}; '
@@ -2504,8 +2658,9 @@ def sync_bundle_proxy_mode(
         bg_sync_script = (
             f'<script id="agy-dynamic-sync">\n'
             f'  (function() {{\n'
-            f'    var pUrl = "{effective_proxy_url}";\n'
+            f'    var pUrl = window.__AGY_PROXY_URL__ || "{effective_proxy_url}";\n'
             f'    function _syncModels() {{\n'
+            f'      if (!window.__AGY_PROXY_ACTIVE__) return;\n'
             f'      fetch(pUrl + "/api/providers").then(function(r) {{ return r.json(); }}).then(function(d) {{\n'
             f'        if (d && Array.isArray(d.active_models)) {{\n'
             f'          var em = d.active_models.map(function(m) {{ return {{ label: m.display_name + " [" + m.provider_name + "]", alias: m.id }}; }});\n'
@@ -2586,6 +2741,7 @@ def prepare_patched_web_bundle(
     force: bool = False,
     direct: bool = False,
     proxy_active: bool = True,
+    proxy_url: Optional[str] = None,
 ) -> Path:
     """
     Ensures a patched Web UI bundle exists at bundle_dir, extracting and patching if necessary.
@@ -2603,8 +2759,12 @@ def prepare_patched_web_bundle(
     else:
         logger.debug(f"Using existing patched web bundle at: {target_dir}")
 
-    # Synchronize runtime proxy mode flag in index.html
-    sync_bundle_proxy_mode(target_dir, proxy_active=proxy_active and not direct)
+    # Synchronize runtime proxy mode flag & active proxy URL in index.html
+    sync_bundle_proxy_mode(
+        target_dir,
+        proxy_active=proxy_active and not direct,
+        proxy_url=proxy_url,
+    )
 
     return target_dir
 
@@ -2976,8 +3136,8 @@ def _resolve_web_cwd(workdir: Optional[str | Path] = None) -> str:
 def launch_antigravity_web(
     port: int = DEFAULT_WEB_PORT,
     host: str = "127.0.0.1",
-    proxy_url: Optional[str] = DEFAULT_PROXY_URL,
-    proxy_port: int = DEFAULT_PROXY_PORT,
+    proxy_url: Optional[str] = None,
+    proxy_port: Optional[int] = None,
     open_browser: bool = False,
     no_open: Optional[bool] = None,
     browser: Optional[str] = None,
@@ -3046,31 +3206,47 @@ def launch_antigravity_web(
     if no_open:
         should_open = False
 
-    # Check proxy status first
+    # Check proxy status first (auto-discovering custom ports like 8002 if not explicitly overridden)
     if direct:
         effective_proxy_url = None
         proxy_alive = False
     else:
-        effective_proxy_url = proxy_url
-        if effective_proxy_url and not effective_proxy_url.startswith("http"):
-            effective_proxy_url = f"http://{effective_proxy_url}"
-        proxy_alive = check_proxy_alive(effective_proxy_url) if effective_proxy_url else False
+        candidate_url = proxy_url
+        if not candidate_url and proxy_port and proxy_port != DEFAULT_PROXY_PORT:
+            candidate_url = f"http://127.0.0.1:{proxy_port}"
+        if candidate_url and not candidate_url.startswith(("http://", "https://")):
+            candidate_url = f"http://{candidate_url}"
+        discovered = discover_running_proxy_url(preferred_url=candidate_url)
+        if discovered:
+            effective_proxy_url = discovered
+            proxy_alive = True
+        else:
+            effective_proxy_url = candidate_url or DEFAULT_PROXY_URL
+            proxy_alive = False
 
-    # Check if a running standalone instance is in a mismatched mode (e.g. was pointing to dead proxy)
+    # Check if a running standalone instance is in a mismatched mode or pointing to a different proxy port
     running_standalone_details = [
         ls for ls in instances.get("language_server_details", []) if ls.get("standalone")
     ]
     should_restart_for_mode_switch = False
     if running_standalone_details and is_port_in_use(port, host):
         cmd_str = running_standalone_details[0].get("cmd", "")
-        existing_points_to_proxy = "8000" in cmd_str or (effective_proxy_url and effective_proxy_url in cmd_str)
+        m_ep = re.search(r"-cloud_code_endpoint=(\S+)", cmd_str)
+        existing_ep = m_ep.group(1).rstrip("/") if m_ep else ""
+        existing_points_to_local_proxy = bool(
+            existing_ep and ("127.0.0.1" in existing_ep or "localhost" in existing_ep)
+        )
         desired_points_to_proxy = proxy_alive and not direct
+        desired_ep = (effective_proxy_url or "").rstrip("/")
 
-        if existing_points_to_proxy and not desired_points_to_proxy:
+        if existing_points_to_local_proxy and not desired_points_to_proxy:
             console.print("[bold yellow]🔄 Stale instance detected (pointing to offline proxy). Auto-restarting in Direct Google Mode...[/bold yellow]")
             should_restart_for_mode_switch = True
-        elif not existing_points_to_proxy and desired_points_to_proxy:
-            console.print("[bold yellow]🔄 Detected running instance in Direct mode while proxy is online. Auto-restarting in Proxy Mode...[/bold yellow]")
+        elif not existing_points_to_local_proxy and desired_points_to_proxy:
+            console.print(f"[bold yellow]🔄 Detected running instance in Direct mode while proxy is online at {desired_ep}. Auto-restarting in Proxy Mode...[/bold yellow]")
+            should_restart_for_mode_switch = True
+        elif existing_points_to_local_proxy and desired_points_to_proxy and existing_ep != desired_ep:
+            console.print(f"[bold yellow]🔄 Proxy endpoint changed ({existing_ep} → {desired_ep}). Auto-restarting Antigravity Web...[/bold yellow]")
             should_restart_for_mode_switch = True
 
     if restart or should_restart_for_mode_switch:
@@ -3107,6 +3283,7 @@ def launch_antigravity_web(
                 force=force_patch,
                 direct=direct,
                 proxy_active=proxy_alive,
+                proxy_url=effective_proxy_url if proxy_alive else None,
             )
         except Exception as e:
             console.print(f"[bold red]❌ Failed to prepare patched web bundle: {e}[/bold red]")

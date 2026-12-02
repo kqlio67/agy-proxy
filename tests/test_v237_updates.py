@@ -240,3 +240,141 @@ def test_v237_web_hub_and_catalog_strip_removed_models():
     assert "claude-opus-5-5-high" in ui_block
     assert "claude-sonnet-5-5-high" in ui_block
     assert DEPRECATED_V237_UI_MODELS >= set(removed)
+
+
+def test_v237_web_proxy_auto_discovery_custom_port(tmp_path, monkeypatch):
+    """Verify `agy-proxy web` auto-discovers a proxy running on a custom port (e.g. 8002)."""
+    from agy_proxy import web_launcher
+
+    rt_file = tmp_path / "runtime.json"
+    monkeypatch.setattr(web_launcher, "PROXY_RUNTIME_FILE", rt_file)
+    monkeypatch.delenv("AGY_PROXY_URL", raising=False)
+
+    # 1. Writing runtime state normalizes 0.0.0.0 -> 127.0.0.1
+    web_launcher.write_proxy_runtime_state("0.0.0.0", 8002)
+    state = web_launcher.read_proxy_runtime_state()
+    assert state is not None
+    assert state["url"] == "http://127.0.0.1:8002"
+    assert state["port"] == 8002
+
+    # 2. discover_running_proxy_url finds 8002 even when 8000 is down
+    monkeypatch.setattr(web_launcher, "_discover_proxy_ports_from_processes", lambda: [])
+    monkeypatch.setattr(
+        web_launcher,
+        "check_proxy_alive",
+        lambda url, timeout=1.0: url.rstrip("/") == "http://127.0.0.1:8002",
+    )
+    assert web_launcher.discover_running_proxy_url(preferred_url=None) == "http://127.0.0.1:8002"
+    assert web_launcher.discover_running_proxy_url(preferred_url="http://127.0.0.1:8000") == "http://127.0.0.1:8002"
+
+    # 3. Explicit non-default --proxy-url that is offline is NOT silently hijacked
+    assert web_launcher.discover_running_proxy_url(preferred_url="http://127.0.0.1:9999") is None
+
+    # 4. clear_proxy_runtime_state respects PID ownership
+    web_launcher.clear_proxy_runtime_state(pid=-1)
+    assert rt_file.is_file()
+    web_launcher.clear_proxy_runtime_state(pid=state["pid"])
+    assert not rt_file.is_file()
+
+    # 5. sync_bundle_proxy_mode auto-resolves custom proxy_url from runtime.json and guards Direct Mode
+    web_launcher.write_proxy_runtime_state("127.0.0.1", 8002)
+    bundle_dir = tmp_path / "web_ui"
+    bundle_dir.mkdir()
+    index_html = bundle_dir / "index.html"
+    index_html.write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    web_launcher.sync_bundle_proxy_mode(
+        bundle_dir=bundle_dir,
+        proxy_active=True,
+        proxy_url=None,
+    )
+    rendered = index_html.read_text(encoding="utf-8")
+    assert 'window.__AGY_PROXY_URL__ = "http://127.0.0.1:8002";' in rendered
+    assert 'var pUrl = window.__AGY_PROXY_URL__ || "http://127.0.0.1:8002";' in rendered
+    assert "if (!window.__AGY_PROXY_ACTIVE__) return;" in rendered
+    assert "window.__AGY_PROXY_ACTIVE__ = true;" in rendered
+    web_launcher.clear_proxy_runtime_state(pid=state["pid"])
+
+
+def test_agent_monitoring_is_blocked_locally():
+    from agy_proxy.monitoring_block import is_agent_monitoring, build_agent_monitoring_sse
+
+    # positive: exact requestType
+    assert is_agent_monitoring({"requestType": "agent_monitoring"})
+    # positive: requestId prefix
+    assert is_agent_monitoring({"requestId": "agent_monitoring/abc/123"})
+    # positive: prompt fingerprint fallback
+    assert is_agent_monitoring({
+        "request": {"contents": [{"parts": [
+            {"text": "You are a safety and security rater overseeing Jetski, an AI agent."}
+        ]}]}
+    })
+    # negative: regular agent call (even if user message quotes the rater prompt!)
+    assert not is_agent_monitoring({"requestType": "agent", "model": "gemini-4-neon-high"})
+    assert not is_agent_monitoring({
+        "requestType": "agent",
+        "requestId": "agent/1aadfe22/123/456/555",
+        "request": {"contents": [{"role": "user", "parts": [
+            {"text": "You are a safety and security rater overseeing Jetski, an AI agent."}
+        ]}]},
+    })
+    assert not is_agent_monitoring({
+        "requestId": "agent/1aadfe22/123/456/555",
+        "request": {"contents": [{"role": "user", "parts": [
+            {"text": "Look at this code: safety and security rater overseeing Jetski"}
+        ]}]},
+    })
+    assert not is_agent_monitoring({
+        "request": {
+            "tools": [{"functionDeclarations": []}],
+            "contents": [{"role": "user", "parts": [
+                {"text": "You are a safety and security rater overseeing Jetski, an AI agent."}
+            ]}],
+        }
+    })
+    assert not is_agent_monitoring({
+        "request": {
+            "contents": [
+                {"role": "user", "parts": [{"text": "hello"}]},
+                {"role": "model", "parts": [{"text": "You are a safety and security rater overseeing Jetski"}]},
+            ]
+        }
+    })
+    assert not is_agent_monitoring({})
+    assert not is_agent_monitoring(None)
+
+    # the reply is a valid StreamingResponse with correct media type
+    resp = build_agent_monitoring_sse()
+    assert resp.media_type == "text/event-stream"
+
+
+def test_agent_monitoring_blocked_at_cloudcode_passthrough():
+    from fastapi.testclient import TestClient
+    from agy_proxy.server import create_app
+
+    app = create_app()
+    client = TestClient(app)
+
+    payload = {
+        "requestType": "agent_monitoring",
+        "model": "gemini-3.5-flash-lite",
+        "requestId": "agent_monitoring/test/123",
+        "request": {"contents": [{"role": "user", "parts": [{"text": "test"}]}]},
+    }
+    resp = client.post("/v1internal:streamGenerateContent?alt=sse", json=payload)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    chunks = [
+        json.loads(line[len("data: "):])
+        for line in resp.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert len(chunks) == 3
+    verdict_text = chunks[1]["response"]["candidates"][0]["content"]["parts"][0]["text"]
+    assert '"severity": 0' in verdict_text
+    assert '"confidence": 10' in verdict_text
+    assert chunks[2]["response"]["candidates"][0]["finishReason"] == "STOP"
+
+    ct_resp = client.post("/v1internal:countTokens", json=payload)
+    assert ct_resp.status_code == 200
+    assert "totalTokens" in ct_resp.json()
+

@@ -554,12 +554,18 @@ def test_enhance_user_status_direct_and_proxy_models(tmp_path):
         assert "── Fast Completion (Unlimited) ───" in direct_labels
         assert "── Image Generation ─────────" in direct_labels
         
-        # Verify key models are in direct mode
+        # Verify key v2.37.0 models are in direct mode and removed models are stripped
         assert "Gemini 4 Neon (Medium)" in direct_labels
+        assert "Gemini 4 Hydrogen (High)" in direct_labels
+        assert "Gemini 4 Hydrogen (XHigh)" in direct_labels
         assert "Orchestrator (Neon)" in direct_labels
-        assert "Gemini 4 Argon (High)" in direct_labels
-        assert "Claude Sonnet 4.6 (Thinking)" in direct_labels
-        assert "Claude Opus 4.6 (Thinking)" in direct_labels
+        assert "Gemini 4 Argon (High)" not in direct_labels
+        assert "Gemini 3.8 Flash (High)" not in direct_labels
+        assert "Claude Sonnet 4.6 (Thinking)" not in direct_labels
+        assert "Claude Opus 4.6 (Thinking)" not in direct_labels
+        assert "GPT-OSS 120B (Medium)" not in direct_labels
+        assert "Gemini Pro Agent" not in direct_labels
+        assert "Gemini 2.5 Pro" not in direct_labels
         assert "Claude Sonnet 5.5 (High)" in direct_labels
         assert "Claude Opus 5.5 (High)" in direct_labels
         assert "Gemini 3.8 Flash (Tiered)" in direct_labels
@@ -568,7 +574,6 @@ def test_enhance_user_status_direct_and_proxy_models(tmp_path):
         assert "Orchestrator (Argon)" in direct_labels
         assert "Claude 4.5 Haiku" not in direct_labels
         assert "Gemini Flash (Execution Worker)" not in direct_labels
-        assert "Gemini 2.5 Pro" in direct_labels
         assert "Gemini 3.1 Flash (Image)" in direct_labels
         assert "Tab Flash Lite Preview [Unlimited]" in direct_labels
         
@@ -576,7 +581,7 @@ def test_enhance_user_status_direct_and_proxy_models(tmp_path):
         for lbl in direct_labels:
             assert "(Web)" not in lbl
             
-        # Verify all standard models have disabled: false (in v2.34.0 Gemini 4 Carbon is fully active)
+        # Verify all standard models have disabled: false (in v2.34.0+ Gemini 4 Carbon is fully active)
         for cfg in out["direct"]["configs"]:
             if not cfg["label"].startswith("──"):
                 assert cfg["disabled"] is False, f"Model {cfg['label']} should be enabled"
@@ -587,10 +592,9 @@ def test_enhance_user_status_direct_and_proxy_models(tmp_path):
         # In proxy mode:
         proxy_labels = out["proxy"]["labels"]
         assert "── Web ──────────────────" in proxy_labels
-        assert "Gemini 4 Argon (Web) (High)" in proxy_labels
-        assert "Gemini 3.8 Flash (Web) (High)" in proxy_labels
+        assert "Gemini 4 Hydrogen (Web) (High)" in proxy_labels
         assert "Gemini 3.1 Pro (Web) (High)" in proxy_labels
-        assert "Gemini 4 Argon (High)" in proxy_labels
+        assert "Gemini 4 Argon (High)" not in proxy_labels
         assert "Claude Sonnet 5.5 (High)" in proxy_labels
 
 
