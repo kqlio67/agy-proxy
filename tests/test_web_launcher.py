@@ -842,6 +842,46 @@ def test_patch_web_bundle_quota_and_auth_safeguards(tmp_path):
     assert '"enable-remote-ai": false' in patched_html
 
 
+def test_patch_web_bundle_v237_enterprise_and_flag_persistence(tmp_path):
+    from agy_proxy.web_launcher import patch_web_bundle, is_bundle_patched
+
+    bundle = tmp_path / "v237_bundle"
+    bundle.mkdir()
+    js_content = (
+        "restrictToCorpDomain:!0;\n"
+        "var MODEL_ENUM_MAP={};\n"
+        "// _sep_ordered_v28 tab_flash_lite_preview gemini-3.1-flash-image agy.selectedModelLabel\n"
+        "if(x.aborted)break;console.warn(`[Summaries] ${f} stream error:`,B)}\n"
+        "setEnterpriseSummariesEnabled:t=>\n{t!==d.getState()&&d.setState(t)}\n"
+        "getPermissionSettings:async()=>f(t=>t.getPermissionSettings(kc(Fka,{})))\n"
+        'var Rbe={feature:T$,applyAll:[{runtimeGating:{...Qbe,customFlag:"enable-remote-ai"},feature:{cloud:!0}},{runtimeGating:{...Qbe,customFlag:"enable-enterprise-remote-ai"},feature:{enterprise:!0}}]};\n'
+        'function jNd(a,b){yj({abort:b,createStream:c=>a.lsClient.projectUpdatesStream({backend:3},{signal:c}),onMessage:c=>{c.update.case==="projectList"&&(a.enterpriseProjectIds=c.update.value.projectIds,t7(a))},onError:c=>{console.warn("[ProjectUpdates] Enterprise stream error:",c)},onDisconnect:()=>{console.warn("[ProjectUpdates] Enterprise disconnected")}})}\n'
+    )
+    (bundle / "main.js").write_text(js_content, encoding="utf-8")
+    (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    (bundle / ".patched").write_text("patched=true\n", encoding="utf-8")
+
+    # Unpatched v2.37.0 Enterprise sites should cause is_bundle_patched to return False
+    assert is_bundle_patched(bundle) is False
+
+    assert patch_web_bundle(bundle) is True
+    assert is_bundle_patched(bundle) is True
+
+    patched_js = (bundle / "main.js").read_text(encoding="utf-8")
+    assert 'if(x.aborted||f==="Enterprise")break;console.warn(`[Summaries] ${f} stream error:`,B)}' in patched_js
+    assert "setEnterpriseSummariesEnabled:t=>{d.setState(!1)}" in patched_js
+    assert "getPermissionSettings:async()=>f(t=>t.getPermissionSettings(kc(Fka,{})).catch(()=>({globalPreset:3})))" in patched_js
+    assert '{runtimeGating:{...Qbe,customFlag:"enable-enterprise-remote-ai"},feature:{enterprise:!1}}' in patched_js
+    assert "function jNd(){/* Enterprise projectUpdatesStream (backend:3) suppressed */}" in patched_js
+    assert "projectUpdatesStream({backend:3}" not in patched_js
+
+    patched_html = (bundle / "index.html").read_text(encoding="utf-8")
+    # Ensure curFlags is not pre-mutated before `var changed = false;`
+    changed_idx = patched_html.index("var changed = false;")
+    assert 'curFlags["enable-enterprise-remote-ai"] = false' not in patched_html[:changed_idx]
+    assert 'curFlags["enable-remote-ai"] = false' not in patched_html[:changed_idx]
+
+
 def test_extract_auth_urls_from_log_offset(tmp_path):
     from agy_proxy.web_launcher import extract_auth_urls_from_log
 

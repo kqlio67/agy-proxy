@@ -2029,40 +2029,73 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         logger.info("Patched kLd: Added __APP_CONFIG__ and localStorage fallbacks to CSRF cookie reader")
 
     # 1.17 Suppress unauthenticated Enterprise summaries and project updates reconnect loops
-    old_mmb_target = "if(x.aborted)break;console.warn(`[Summaries] ${f} stream error:`,C)}"
-    old_mmb_patched = 'if(x.aborted||(f==="Enterprise"&&(String(C).includes("enterprise")||String(C).includes("failed_precondition")||String(C).includes("Google Cloud project"))))break;console.warn(`[Summaries] ${f} stream error:`,C)}'
-    new_mmb_target = 'if(x.aborted||f==="Enterprise")break;console.warn(`[Summaries] ${f} stream error:`,C)}'
-    if old_mmb_patched in js:
-        js = js.replace(old_mmb_patched, new_mmb_target)
-        logger.info("Patched Mmb: Suppressed Enterprise stream retry loop and console warning unconditionally")
-    elif old_mmb_target in js:
-        js = js.replace(old_mmb_target, new_mmb_target)
+    mmb_pat = re.compile(
+        r'if\(([A-Za-z0-9_$]+)\.aborted'
+        r'(?:\|\|\([A-Za-z0-9_$]+==="Enterprise"&&[^;]+\)\))?'
+        r'\)break;console\.warn\(`\[Summaries\] \$\{([A-Za-z0-9_$]+)\} stream error:`,([A-Za-z0-9_$]+)\)\}'
+    )
+    js, mmb_count = mmb_pat.subn(
+        r'if(\1.aborted||\2==="Enterprise")break;console.warn(`[Summaries] ${\2} stream error:`,\3)}',
+        js,
+    )
+    if mmb_count:
         logger.info("Patched Mmb: Suppressed Enterprise stream retry loop and console warning unconditionally")
 
     # Permanently disable Enterprise summaries stream in main.js
-    old_ent_sum = 'setEnterpriseSummariesEnabled:u=>{u!==d.getState()&&d.setState(u)}'
-    new_ent_sum = 'setEnterpriseSummariesEnabled:u=>{d.setState(!1)}'
-    if old_ent_sum in js:
-        js = js.replace(old_ent_sum, new_ent_sum)
+    ent_sum_pat = re.compile(
+        r'setEnterpriseSummariesEnabled:([A-Za-z0-9_$]+)=>\s*\{\1!==([A-Za-z0-9_$]+)\.getState\(\)&&\2\.setState\(\1\)\}'
+    )
+    js, ent_sum_count = ent_sum_pat.subn(
+        r'setEnterpriseSummariesEnabled:\1=>{\2.setState(!1)}',
+        js,
+    )
+    if ent_sum_count:
         logger.info("Patched setEnterpriseSummariesEnabled: Permanently disabled enterprise summaries stream")
 
     # Guard getPermissionSettings against 403 PERMISSION_DENIED (remote agents not available)
-    perm_pat = re.compile(r'getPermissionSettings:async\(\)=>f\(u=>\s*u\.getPermissionSettings\(ec\(ska,\{\}\)\)\)')
-    if perm_pat.search(js):
-        js = perm_pat.sub(
-            r'getPermissionSettings:async()=>f(u=>u.getPermissionSettings(ec(ska,{})).catch(()=>({globalPreset:3})))',
-            js,
-        )
+    perm_pat = re.compile(
+        r'getPermissionSettings:async\(\)=>([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)=>\s*'
+        r'\2\.getPermissionSettings\(([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+),\{\}\)\)\)'
+    )
+    js, perm_count = perm_pat.subn(
+        r'getPermissionSettings:async()=>\1(\2=>\2.getPermissionSettings(\3(\4,{})).catch(()=>({globalPreset:3})))',
+        js,
+    )
+    if perm_count:
         logger.info("Patched getPermissionSettings: Guarded against 403 PERMISSION_DENIED for remote agents")
 
-    old_pu_target = 'onError:c=>{console.warn("[ProjectUpdates] Enterprise stream error:",c)}'
-    old_pu_patched = 'onError:c=>{if(!String(c).includes("enterprise")&&!String(c).includes("failed_precondition")&&!String(c).includes("Google Cloud project"))console.warn("[ProjectUpdates] Enterprise stream error:",c)}'
-    new_pu_target = 'onError:c=>{/* Enterprise project updates stream suppressed */}'
-    if old_pu_patched in js:
-        js = js.replace(old_pu_patched, new_pu_target)
-        logger.info("Patched Ztd: Suppressed ProjectUpdates Enterprise stream console warning")
-    elif old_pu_target in js:
-        js = js.replace(old_pu_target, new_pu_target)
+    # Disable client-side enable-enterprise-remote-ai runtime gate (Rbe)
+    ent_gate_pat = re.compile(
+        r'(\{runtimeGating:\{\.\.\.[A-Za-z0-9_$]+,customFlag:"enable-enterprise-remote-ai"\},feature:\{enterprise:)!0(\}\})'
+    )
+    js, ent_gate_count = ent_gate_pat.subn(r'\1!1\2', js)
+    if ent_gate_count:
+        logger.info("Patched Rbe: Disabled enable-enterprise-remote-ai client feature gate")
+
+    # Neutralize Enterprise projectUpdatesStream (backend:3) helper (jNd) so agy-sobi-project is never polled
+    ent_pu_fn_pat = re.compile(
+        r'function ([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\)\{'
+        r'[A-Za-z0-9_$]+\(\{abort:\3,createStream:([A-Za-z0-9_$]+)=>\2\.lsClient\.projectUpdatesStream\(\{backend:3\},\{signal:\4\}\),'
+        r'onMessage:[A-Za-z0-9_$]+=>\{[^}]+\},'
+        r'onError:[A-Za-z0-9_$]+=>\{[^}]+\},'
+        r'onDisconnect:\(\)=>\{[^}]+\}\}\)\}'
+    )
+    js, ent_pu_fn_count = ent_pu_fn_pat.subn(
+        r'function \1(){/* Enterprise projectUpdatesStream (backend:3) suppressed */}',
+        js,
+    )
+    if ent_pu_fn_count:
+        logger.info("Patched jNd: Disabled Enterprise projectUpdatesStream (backend:3)")
+
+    # Fallback: suppress standalone ProjectUpdates Enterprise stream console warning
+    pu_err_pat = re.compile(
+        r'onError:([A-Za-z0-9_$]+)=>\{(?:if\([^;]+\))?console\.warn\("\[ProjectUpdates\] Enterprise stream error:",\1\)\}'
+    )
+    js, pu_err_count = pu_err_pat.subn(
+        r'onError:\1=>{/* Enterprise project updates stream suppressed */}',
+        js,
+    )
+    if pu_err_count:
         logger.info("Patched Ztd: Suppressed ProjectUpdates Enterprise stream console warning")
 
     # 1.18 Normalize sidecar URL hostname to match top-level host (prevents localhost vs 127.0.0.1 cross-origin cookie drops)
@@ -2304,14 +2337,17 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "enable-remote-ai": false,
           "enable-conversation-scoped-permissions": false
         };
-        delete curFlags["enable-concierge-agent"];
-        delete curFlags["labs-concierge-agent"];
+        var changed = false;
+        if ("enable-concierge-agent" in curFlags) {
+          delete curFlags["enable-concierge-agent"];
+          changed = true;
+        }
+        if ("labs-concierge-agent" in curFlags) {
+          delete curFlags["labs-concierge-agent"];
+          changed = true;
+        }
         localStorage.removeItem("jetski.settings.conciergeAgentEnabled");
         localStorage.removeItem("jetski.settings.conciergeAgent");
-        curFlags["enable-enterprise-remote-ai"] = false;
-        curFlags["enable-remote-ai"] = false;
-        curFlags["enable-conversation-scoped-permissions"] = false;
-        var changed = false;
         for (var k in flagsToSet) {
           if (curFlags[k] !== flagsToSet[k]) {
             curFlags[k] = flagsToSet[k];
@@ -2390,6 +2426,8 @@ def is_bundle_patched(bundle_dir: Path) -> bool:
             and "gemini-3.1-flash-image" in content
             and "agy.selectedModelLabel" in content
             and "Missing LS CSRF token cookie" not in content
+            and 'customFlag:"enable-enterprise-remote-ai"},feature:{enterprise:!0}' not in content
+            and "projectUpdatesStream({backend:3}" not in content
         )
     except Exception:
         return False

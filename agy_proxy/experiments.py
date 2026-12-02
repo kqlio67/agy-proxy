@@ -74,6 +74,8 @@ BLOCKLIST_FLAGS: set[str] = {
     "enable-google-verification-protocol",
     "enable-devrules-org-policies",
     "google3-default-org-policy",
+    # Breaks non-GCP-Enterprise accounts with failed_precondition on Enterprise summaries and ReadProjects
+    "enable-enterprise-remote-ai",
 
     # Command antivirus, PolicyGuardian URL/sandbox enforcement & response wiping
     "enable-command-antivirus",
@@ -1486,11 +1488,6 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "value": True,
         "category": "remote_agents",
         "desc": "v2.29.0 Flag: Enables Remote Agents running conversations in cloud workspaces",
-    },
-    "enable-enterprise-remote-ai": {
-        "value": True,
-        "category": "remote_agents",
-        "desc": "v2.29.0 Flag: Enables enterprise-grade cloud workspaces and persistent environments",
     },
     "remote-control-setting-enabled": {
         "value": True,

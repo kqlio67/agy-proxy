@@ -879,6 +879,7 @@ def test_v2_29_0_flags_and_categories():
     from agy_proxy.experiments import (
         EXPERIMENT_CATEGORIES,
         CURATED_SAFE_FLAGS,
+        BLOCKLIST_FLAGS,
         enhance_list_experiments,
         enhance_available_models,
     )
@@ -897,7 +898,6 @@ def test_v2_29_0_flags_and_categories():
         "enable-voice-remote-control",
         "enable-remote-control-audio-transcription",
         "enable-remote-ai",
-        "enable-enterprise-remote-ai",
         "remote-control-setting-enabled",
         "antigravity-browser-history",
         "enable-fill-conversation-layout",
@@ -906,13 +906,20 @@ def test_v2_29_0_flags_and_categories():
         assert flag in CURATED_SAFE_FLAGS
         assert CURATED_SAFE_FLAGS[flag]["value"] is True
 
-    # Check enhance_list_experiments activates them
-    mock_upstream = {"experimentIds": [], "flags": []}
+    assert "enable-enterprise-remote-ai" in BLOCKLIST_FLAGS
+    assert "enable-enterprise-remote-ai" not in CURATED_SAFE_FLAGS
+
+    # Check enhance_list_experiments activates them and forces enable-enterprise-remote-ai to False
+    mock_upstream = {
+        "experimentIds": [],
+        "flags": [{"name": "enable-enterprise-remote-ai", "boolValue": True}],
+    }
     enhanced = enhance_list_experiments(mock_upstream, config_override={"enabled": True, "mode": "curated", "custom_overrides": {}})
     flags_dict = {f["name"]: f.get("boolValue") for f in enhanced["flags"]}
 
     for flag in v2_29_flags:
         assert flags_dict.get(flag) is True, f"Expected {flag} to be True in enhanced experiments"
+    assert flags_dict.get("enable-enterprise-remote-ai") is False
 
     # Check enhance_available_models exposes claude-haiku-4-5
     models_res = enhance_available_models({"models": {}})
