@@ -99,6 +99,26 @@ class ExternalProviderManager:
                     self.providers[pid] = ExternalProviderConfig(**preset_copy)
                     modified = True
 
+            # Migrate legacy ChatGPT Web & DeepSeek presets that still only list retired models
+            legacy_cgpt_ids = {"gpt-4o", "gpt-4o-mini", "o3-mini", "chatgpt-4o-latest"}
+            legacy_ds_ids = {"deepseek-chat", "deepseek-reasoner"}
+            for prov in self.providers.values():
+                if prov.provider_type == "chatgpt_web":
+                    cur_ids = {m.id for m in (prov.models or [])}
+                    if cur_ids and cur_ids.issubset(legacy_cgpt_ids):
+                        is_guest = (prov.api_key or "") in ("zero-auth", "guest") or "guest" in prov.id.lower()
+                        preset_key = "chatgpt-web-guest" if is_guest else "chatgpt-web"
+                        from agy_proxy.providers.models import ExternalModelConfig
+                        prov.models = [ExternalModelConfig(**m) for m in DEFAULT_PROVIDER_PRESETS[preset_key]["models"]]
+                        modified = True
+                elif prov.provider_type in ("deepseek", "deepseek_web"):
+                    cur_ids = {m.id for m in (prov.models or [])}
+                    if cur_ids and cur_ids.issubset(legacy_ds_ids):
+                        preset_key = "deepseek-web" if prov.provider_type == "deepseek_web" else "deepseek"
+                        from agy_proxy.providers.models import ExternalModelConfig
+                        prov.models = [ExternalModelConfig(**m) for m in DEFAULT_PROVIDER_PRESETS[preset_key]["models"]]
+                        modified = True
+
             # If deepseek-web has no token, auto-detect from portable HAR paths if available
             if "deepseek-web" in self.providers and not self.providers["deepseek-web"].api_key:
                 from agy_proxy.config import get_har_search_paths

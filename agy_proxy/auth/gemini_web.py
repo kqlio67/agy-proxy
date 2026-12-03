@@ -206,8 +206,15 @@ def clean_gemini_text(text: str) -> str:
         r'```(?:python|javascript|text)\?code_(?:reference|stdout)&code_event_index=\d+\n.*?```\n?',
         '', text, flags=re.DOTALL
     )
+    # Clean ?code_reference&code_event_index=N suffix from other code fences (e.g. ```bash?code_reference&code_event_index=1 -> ```bash)
+    text = re.sub(
+        r'(```[a-zA-Z0-9_+-]*)\?code_(?:reference|stdout)&code_event_index=\d+',
+        r'\1', text
+    )
     # Strip temporary Google usercontent card URLs
     text = re.sub(r'https?://googleusercontent\.com/card_content/\d+\n?', '', text)
+    # Strip image_generation_content placeholder URLs
+    text = re.sub(r'https?://googleusercontent\.com/image_generation_content/\d+\n?', '', text)
     return text
 
 
@@ -860,11 +867,6 @@ class GeminiWebSession(AccountSession):
             # Gemini Auto Web (2)
             "gemini-auto-web": {"displayName": "Gemini Auto (Adapts to your needs)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-auto-web-spark": {"displayName": "Gemini Auto Spark (Web Agent)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
-            # Gemini 4 Argon Web (4)
-            "gemini-4-argon-web-high": {"displayName": "Gemini 4 Argon High (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
-            "gemini-4-argon-web-medium": {"displayName": "Gemini 4 Argon Medium (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
-            "gemini-4-argon-web-low": {"displayName": "Gemini 4 Argon Low (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
-            "gemini-4-argon-web-spark": {"displayName": "Gemini 4 Argon Spark (Web Agent)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             # Gemini 4 Hydrogen Web (6)
             "gemini-4-hydrogen-web-high": {"displayName": "Gemini 4 Hydrogen High (Web Thinking)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-4-hydrogen-web-medium": {"displayName": "Gemini 4 Hydrogen Medium (Web Thinking)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
@@ -883,7 +885,6 @@ class GeminiWebSession(AccountSession):
             "gemini-3.5-flash-lite-web-medium": {"displayName": "Gemini 3.5 Flash-Lite Medium (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.5-flash-lite-web-low": {"displayName": "Gemini 3.5 Flash-Lite Low (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             # Base Web aliases
-            "gemini-4-argon-web": {"displayName": "Gemini 4 Argon (Web Flagship)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.8-flash-web": {"displayName": "Gemini 3.8 Flash (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.1-pro-web": {"displayName": "Gemini 3.1 Pro (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.5-flash-lite-web": {"displayName": "Gemini 3.5 Flash-Lite (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
@@ -906,10 +907,6 @@ class GeminiWebSession(AccountSession):
             "gemini-4-hydrogen-low": {"displayName": "Gemini 4 Hydrogen Low (Web)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-4-hydrogen-xhigh": {"displayName": "Gemini 4 Hydrogen XHigh (Web Thinking)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-4-hydrogen-spark": {"displayName": "Gemini 4 Hydrogen Spark (Web Agent)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
-            "gemini-4-argon": {"displayName": "Gemini 4 Argon (Web Flagship)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
-            "gemini-4-argon-high": {"displayName": "Gemini 4 Argon High (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
-            "gemini-4-argon-medium": {"displayName": "Gemini 4 Argon Medium (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
-            "gemini-4-argon-low": {"displayName": "Gemini 4 Argon Low (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.8-flash": {"displayName": "Gemini 3.8 Flash (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.8-flash-high": {"displayName": "Gemini 3.8 Flash High (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.8-flash-medium": {"displayName": "Gemini 3.8 Flash Medium (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
@@ -1786,6 +1783,82 @@ class GeminiWebSession(AccountSession):
     # ------------------------------------------------------------------ #
     # StreamGenerate request builder
     # ------------------------------------------------------------------ #
+    async def upload_image(
+        self,
+        data: bytes | str,
+        mime_type: str = "image/jpeg",
+        filename: str | None = None,
+    ) -> str | None:
+        """
+        Uploads an image to Google's push.clients6.google.com resumable upload endpoint
+        (matching gemini.google.com web client) and returns the /contrib_service/... path.
+        """
+        import base64
+        if isinstance(data, str):
+            raw_b64 = data.split(",", 1)[1] if "," in data and data.startswith("data:") else data
+            raw_bytes = base64.b64decode(raw_b64)
+        else:
+            raw_bytes = data
+
+        if not raw_bytes:
+            return None
+
+        ext = mime_type.split("/")[-1].split(";")[0] if "/" in mime_type else "jpg"
+        if ext == "jpeg":
+            ext = "jpg"
+        fname = filename or f"image_{uuid.uuid4().hex[:10]}.{ext}"
+
+        base_headers = {
+            "Push-Id": "feeds/mcudyrk2a4khkz",
+            "X-Tenant-Id": "bard-storage",
+            "Origin": self.GEMINI_WEB_BASE,
+            "Referer": f"{self.GEMINI_WEB_BASE}/",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                start_headers = {
+                    **base_headers,
+                    "X-Goog-Upload-Protocol": "resumable",
+                    "X-Goog-Upload-Command": "start",
+                    "X-Goog-Upload-Header-Content-Length": str(len(raw_bytes)),
+                    "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                }
+                r_start = await client.post(
+                    "https://push.clients6.google.com/upload/",
+                    headers=start_headers,
+                    content=f"File name: {fname}".encode("utf-8"),
+                )
+                upload_url = r_start.headers.get("x-goog-upload-url")
+                if not upload_url:
+                    logger.warning("[GeminiWeb] Resumable upload start failed (status=%s)", r_start.status_code)
+                    return None
+
+                fin_headers = {
+                    **base_headers,
+                    "X-Goog-Upload-Command": "upload, finalize",
+                    "X-Goog-Upload-Offset": "0",
+                    "Content-Type": "application/x-www-form-urlencoded;charset=utf-8",
+                }
+                r_fin = await client.post(
+                    upload_url,
+                    headers=fin_headers,
+                    content=raw_bytes,
+                )
+                if r_fin.status_code != 200:
+                    logger.warning("[GeminiWeb] Resumable upload finalize failed (status=%s)", r_fin.status_code)
+                    return None
+                file_path = r_fin.text.strip()
+                if file_path.startswith("/contrib_service/"):
+                    logger.info("[GeminiWeb] Uploaded image %s (%d bytes) -> %s", fname, len(raw_bytes), file_path[:48])
+                    return file_path
+                logger.warning("[GeminiWeb] Unexpected upload response: %s", file_path[:120])
+                return None
+        except Exception as e:
+            logger.warning("[GeminiWeb] Image upload error: %s", e)
+            return None
+
     def _build_stream_generate_body(
         self,
         user_message: str,
@@ -1815,13 +1888,19 @@ class GeminiWebSession(AccountSession):
         # Initialize 99 elements to None
         inner: list[Any] = [None] * 99
 
-        # Image inline_data parts if any
+        # Uploaded file/image references if any (from push.clients6.google.com/upload/)
         if image_parts:
-            content_parts: list[Any] = []
+            uploaded_refs: list[Any] = []
             for img in image_parts:
-                content_parts.append([None, None, None, None, [img.get("data", ""), img.get("mime_type", "image/png"), None, None, None, None, img.get("name", "image")]])
-            content_parts.append([user_message, 0, None, None, None, None, 0])
-            inner[0] = content_parts
+                file_id = img.get("file_id")
+                mime_t = img.get("mime_type", "image/jpeg")
+                fname = img.get("name", "image.jpg")
+                if file_id:
+                    uploaded_refs.append([[file_id, 1, None, mime_t], fname])
+            if uploaded_refs:
+                inner[0] = [user_message, 0, None, uploaded_refs, None, None, 0]
+            else:
+                inner[0] = [user_message, 0, None, None, None, None, 0]
         else:
             inner[0] = [user_message, 0, None, None, None, None, 0]
 
@@ -2000,6 +2079,26 @@ class GeminiWebSession(AccountSession):
         model_config = self.get_model_config(model)
         client_uuid = str(uuid.uuid4()).upper()
 
+        # Upload any attached images via push.clients6.google.com before StreamGenerate
+        resolved_image_parts: list[dict[str, Any]] | None = None
+        if image_parts:
+            resolved_image_parts = []
+            for img in image_parts:
+                if img.get("file_id"):
+                    resolved_image_parts.append(img)
+                elif img.get("data"):
+                    fid = await self.upload_image(
+                        img["data"],
+                        mime_type=img.get("mime_type", "image/jpeg"),
+                        filename=img.get("name"),
+                    )
+                    if fid:
+                        resolved_image_parts.append({
+                            "file_id": fid,
+                            "mime_type": img.get("mime_type", "image/jpeg"),
+                            "name": img.get("name", "image.jpg"),
+                        })
+
         for attempt in range(3):
             at_token = await self.get_at_token()
             if not at_token and self.cdp_port and attempt == 0:
@@ -2021,7 +2120,7 @@ class GeminiWebSession(AccountSession):
                 rc_id=rc_id,
                 continuation_token=continuation_token,
                 turn_index=turn_index,
-                image_parts=image_parts,
+                image_parts=resolved_image_parts,
                 model_name=model,
                 temporary_chats=temporary_chats,
                 at_token=at_token,
@@ -2131,6 +2230,7 @@ class GeminiWebSession(AccountSession):
                     detected_model: str | None = None
                     grounding_sources: list[dict[str, str]] = []
                     seen_grounding_urls: set[str] = set()
+                    generated_image_urls: list[str] = []
                     is_task: bool = bool(model_config.get("feature_mode") == 40)
 
                     text_buffer = ""
@@ -2233,6 +2333,14 @@ class GeminiWebSession(AccountSession):
                                                     except Exception:
                                                         pass
 
+                                                    # 5b. Extract generated image URLs (lh3.googleusercontent.com/gg-dl|rd-gg-dl|gg/...)
+                                                    try:
+                                                        for _img_u in re.findall(r'https://lh3\.googleusercontent\.com/(?:gg-dl|rd-gg-dl|gg)/[A-Za-z0-9_\-=]+', inner_str):
+                                                            if _img_u not in generated_image_urls:
+                                                                generated_image_urls.append(_img_u)
+                                                    except Exception:
+                                                        pass
+
                                                     # 5. Candidates / deltas
                                                     try:
                                                         if (isinstance(inner, list) and len(inner) > 4
@@ -2316,6 +2424,14 @@ class GeminiWebSession(AccountSession):
                                                             prev_text = cleaned_full
                         except Exception:
                             pass
+
+                    # Emit any generated image URLs as markdown so clients & dashboard can display/download them
+                    if generated_image_urls:
+                        img_md_parts = [f"\n\n![Generated Image]({u})" for u in generated_image_urls if u not in accumulated_text]
+                        if img_md_parts:
+                            img_md = "".join(img_md_parts) + "\n"
+                            accumulated_text += img_md
+                            yield {"type": "text", "text": img_md}
 
                     # Update conversation state
                     turn_index += 1
@@ -2490,8 +2606,6 @@ class GeminiWebSession(AccountSession):
                 found_hashes["gemini-4-hydrogen"] = h
             elif any(x in t for x in ("carbon", "4 carbon")):
                 found_hashes["gemini-4-carbon"] = h
-            elif any(x in t for x in ("argon", "4 argon", "ultra")):
-                found_hashes["gemini-4-argon"] = h
             elif any(x in t for x in ("auto", "adapts to your needs")):
                 found_hashes["gemini-auto"] = h
 

@@ -83,12 +83,12 @@ async def test_deepseek_web_models():
     prov = DeepSeekWebProvider(cfg)
     models = await prov.discover_models()
     model_ids = [m.id for m in models]
-    assert "deepseek-chat" in model_ids
-    assert "deepseek-reasoner" in model_ids
-    reasoner = next(m for m in models if m.id == "deepseek-reasoner")
+    assert "deepseek-flash" in model_ids
+    assert "deepseek-v4-pro" in model_ids
+    reasoner = next(m for m in models if m.id == "deepseek-v4-pro")
     assert reasoner.supports_thinking is True
     assert reasoner.supports_tools is True
-    chat_m = next(m for m in models if m.id == "deepseek-chat")
+    chat_m = next(m for m in models if m.id == "deepseek-flash")
     assert chat_m.supports_tools is True
     await prov.close()
 
@@ -689,11 +689,11 @@ async def test_deepseek_web_anti_hammering_safeguard(monkeypatch):
     assert len(post_calls) == 1
     assert cdp_call_count == 1
 
-    # Second call right after must hit cooldown and not call CDP again!
+    # Second call right after must fail fast locally without hitting DeepSeek or CDP again!
     with pytest.raises(RuntimeError):
         await prov._create_chat_session(client)
 
-    assert len(post_calls) == 2
+    assert len(post_calls) == 1
     assert cdp_call_count == 1  # Cooldown prevented second CDP knock!
 
     await prov.close()
@@ -1244,6 +1244,207 @@ async def test_deepseek_web_rejects_raw_smidv2_and_formats_40303_challenge_error
     assert "40303: CHALLENGE_REQUIRED" in content
     assert "provider=hcaptcha" in content
     await prov.close()
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_deep_search_batch_sse_and_default_model_type():
+    from unittest.mock import AsyncMock
+
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_search_test",
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+    sent_bodies = []
+
+    class FakeStreamCtx:
+        status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def aiter_lines(self):
+            lines = [
+                'event: ready',
+                'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}',
+                'data: {"p":"response","o":"BATCH","v":[{"p":"fragments","v":[{"id":1,"type":"THINK","content":"Searching..."}]}]}',
+                'data: {"p":"response/fragments","v":[{"id":1,"type":"THINK","content":"Searching..."},{"id":2,"type":"RESPONSE","content":"Answer"}]}',
+                'data: {"p":"response/fragments/-1","o":"BATCH","v":[{"p":"content","o":"APPEND","v":" [ref:0]"},{"p":"references","o":"SET","v":[{"id":5,"type":"TOOL_OPEN"}]}]}',
+                'data: {"v":[{"p":"content","o":"APPEND","v":" done"},{"p":"references","v":[{"id":6,"type":"TOOL_OPEN"}]}]}',
+                'data: {"p":"response","o":"BATCH","v":[{"p":"accumulated_token_usage","v":42},{"p":"status","v":"FINISHED"}]}',
+            ]
+            for ln in lines:
+                yield ln
+
+    class FakeClient:
+        def stream(self, method, url, headers=None, json=None, timeout=None):
+            sent_bodies.append(json)
+            return FakeStreamCtx()
+
+    prov.get_http_client = AsyncMock(return_value=FakeClient())
+    prov._create_chat_session = AsyncMock(return_value="sess-search")
+    prov._solve_pow_challenge = AsyncMock(return_value="pow-search")
+
+    res = await prov.chat_completion({
+        "model": "deepseek-v4-pro",
+        "search_enabled": True,
+        "messages": [{"role": "user", "content": "news?"}],
+    })
+    assert sent_bodies[0]["model_type"] == "default"
+    assert sent_bodies[0]["thinking_enabled"] is True
+    assert sent_bodies[0]["search_enabled"] is True
+    msg = res["choices"][0]["message"]
+    assert msg["reasoning_content"] == "Searching..."
+    assert msg["content"] == "Answer [ref:0] done"
+    await prov.close()
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_uploads_image_and_file_attachments(monkeypatch):
+    import base64
+    from unittest.mock import AsyncMock
+
+    async def _fast_sleep(_):
+        return None
+
+    monkeypatch.setattr("agy_proxy.providers.deepseek_web.asyncio.sleep", _fast_sleep)
+
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_vision_test",
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+
+    upload_calls = []
+    poll_calls = []
+    sent_bodies = []
+    pow_targets = []
+
+    class FakeResp:
+        def __init__(self, status_code, data):
+            self.status_code = status_code
+            self._data = data
+            self.text = str(data)
+        def json(self):
+            return self._data
+
+    class FakeStreamCtx:
+        status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def aiter_lines(self):
+            yield 'event: ready'
+            yield 'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}'
+            yield 'data: {"p":"response/fragments","v":[{"id":1,"type":"RESPONSE","content":"Image and file analyzed"}]}'
+            yield 'data: {"p":"response/status","v":"FINISHED"}'
+
+    class FakeClient:
+        async def post(self, url, headers=None, files=None, timeout=None, **kwargs):
+            upload_calls.append({"url": url, "headers": headers, "files": files})
+            if len(upload_calls) == 1:
+                return FakeResp(200, {"code": 0, "data": {"biz_data": {"id": "file-img-1", "status": "PENDING"}}})
+            return FakeResp(200, {"code": 0, "data": {"biz_data": {"id": "file-doc-2", "status": "SUCCESS"}}})
+
+        async def get(self, url, params=None, headers=None, timeout=None):
+            poll_calls.append({"url": url, "params": params})
+            status = "PARSING" if len(poll_calls) == 1 else "SUCCESS"
+            return FakeResp(200, {"code": 0, "data": {"biz_data": {"files": [{"id": params["file_ids"], "status": status}]}}})
+
+        def stream(self, method, url, headers=None, json=None, timeout=None):
+            sent_bodies.append(json)
+            return FakeStreamCtx()
+
+    async def _fake_pow(client, target_path="/api/v0/chat/completion"):
+        pow_targets.append(target_path)
+        return f"pow-{target_path}"
+
+    prov.get_http_client = AsyncMock(return_value=FakeClient())
+    prov._create_chat_session = AsyncMock(return_value="sess-vision")
+    prov._solve_pow_challenge = _fake_pow
+
+    img_b64 = base64.b64encode(b"fake-png-bytes").decode("ascii")
+    doc_b64 = base64.b64encode(b"fake-lock-bytes").decode("ascii")
+
+    res = await prov.chat_completion({
+        "model": "deepseek-flash",
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "аналіз"},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{img_b64}"}},
+                {"type": "file", "file": {"filename": "uv.lock", "file_data": doc_b64}},
+            ],
+        }],
+    })
+
+    assert len(upload_calls) == 2
+    assert upload_calls[0]["headers"]["x-file-size"] == str(len(b"fake-png-bytes"))
+    assert upload_calls[0]["headers"]["x-model-type"] == "default"
+    assert upload_calls[0]["headers"]["x-thinking-enabled"] == "0"
+    assert "Content-Type" not in upload_calls[0]["headers"]
+    assert len(poll_calls) == 2
+    assert pow_targets == ["/api/v0/file/upload_file", "/api/v0/file/upload_file", "/api/v0/chat/completion"]
+    assert sent_bodies[0]["ref_file_ids"] == ["file-img-1", "file-doc-2"]
+    assert res["choices"][0]["message"]["content"] == "Image and file analyzed"
+    await prov.close()
+
+
+@pytest.mark.anyio
+async def test_deepseek_web_invalid_token_triggers_cdp_once_and_fails_fast():
+    from unittest.mock import AsyncMock
+
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="dead_token_123",
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+
+    pow_calls = 0
+
+    class FakeResp:
+        status_code = 200
+        text = '{"code": 10001, "msg": "Authorization Failed (invalid token)"}'
+        def json(self):
+            return {"code": 10001, "msg": "Authorization Failed (invalid token)"}
+
+    class FakeClient:
+        async def post(self, url, headers=None, json=None, timeout=None):
+            nonlocal pow_calls
+            pow_calls += 1
+            return FakeResp()
+
+    prov._attempt_cdp_token_refresh = AsyncMock(return_value=False)
+    client = FakeClient()
+
+    # First call hits DeepSeek once, marks dead_token_123 as rejected, and raises
+    with pytest.raises(RuntimeError, match="Authorization Failed"):
+        await prov._solve_pow_challenge(client)
+    assert pow_calls == 1
+    assert prov._last_rejected_token == "dead_token_123"
+    assert prov._attempt_cdp_token_refresh.await_count == 1
+
+    # Subsequent calls fail fast locally without hammering DeepSeek API
+    with pytest.raises(RuntimeError, match="already rejected"):
+        await prov._solve_pow_challenge(client)
+    assert pow_calls == 1
+    await prov.close()
+
+
+
 
 
 

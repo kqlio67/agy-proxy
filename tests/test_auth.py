@@ -1134,11 +1134,14 @@ class TestGeminiWebSession(unittest.TestCase):
             account_id="gw_test",
             cookies={"__Secure-1PSID": "test_psid"},
         )
-        # Verify all reverse-engineered models are present including Gemini 4 Argon & Hydrogen
-        self.assertIn("gemini-4-argon", gw.available_models)
-        self.assertIn("gemini-4-argon-high", gw.available_models)
-        self.assertIn("gemini-4-argon-medium", gw.available_models)
-        self.assertIn("gemini-4-argon-low", gw.available_models)
+        # Verify active Gemini Web models are present including Auto, Hydrogen, Neon, Carbon (Argon removed)
+        self.assertNotIn("gemini-4-argon", gw.available_models)
+        self.assertNotIn("gemini-4-argon-high", gw.available_models)
+        self.assertNotIn("gemini-4-argon-medium", gw.available_models)
+        self.assertNotIn("gemini-4-argon-low", gw.available_models)
+        self.assertIn("gemini-auto", gw.available_models)
+        self.assertIn("gemini-4-neon", gw.available_models)
+        self.assertIn("gemini-4-carbon", gw.available_models)
         self.assertIn("gemini-4-hydrogen", gw.available_models)
         self.assertIn("gemini-4-hydrogen-web-high", gw.available_models)
         self.assertIn("gemini-4-hydrogen-web-medium", gw.available_models)
@@ -1225,14 +1228,18 @@ class TestGeminiWebSession(unittest.TestCase):
         self.assertEqual(inner[80], 2)  # High mode
 
         # Support check
-        self.assertTrue(gw.is_model_supported("gemini-4-argon"))
+        self.assertTrue(gw.is_model_supported("gemini-4-neon"))
+        self.assertTrue(gw.is_model_supported("gemini-4-carbon"))
+        self.assertTrue(gw.is_model_supported("gemini-auto"))
+        self.assertTrue(gw.is_model_supported("gemini-4-hydrogen"))
         self.assertTrue(gw.is_model_supported("gemini-3.5-flash-lite-high"))
         self.assertTrue(gw.is_model_supported("gemini-3.1-pro"))
         self.assertFalse(gw.is_model_supported("claude-sonnet-4-6"))
 
         # to_dict check
         d = gw.to_dict()
-        self.assertIn("gemini-4-argon", d["available_models"])
+        self.assertIn("gemini-4-neon", d["available_models"])
+        self.assertNotIn("gemini-4-argon", d["available_models"])
 
     def test_gemini_web_fetch_at_token_extraction(self):
         import asyncio
@@ -1801,8 +1808,8 @@ class TestGeminiWebSession(unittest.TestCase):
             self.assertEqual(candidates[1].account_id, "key_test")
             self.assertEqual(candidates[2].account_id, "web_test")
 
-    def test_argon_without_web_prefix_routes_to_gemini_web(self):
-        """Verify that requesting gemini-4-argon variants without web- prefix routes to GeminiWeb when OAuth lacks Argon."""
+    def test_retired_argon_does_not_hijack_to_gemini_web_when_oauth_exists(self):
+        """Verify retired gemini-4-argon raises subscription error instead of silently hijacking to GeminiWeb."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             pool = AccountPool(accounts_file=Path(tmp_dir) / "accounts.json")
             pool.save_accounts = lambda *args, **kwargs: None
@@ -1815,15 +1822,86 @@ class TestGeminiWebSession(unittest.TestCase):
             cands_flash = pool.get_candidate_accounts("gemini-3.8-flash-high")
             self.assertEqual(cands_flash[0].account_id, "oa_test")
 
-            # gemini-4-argon-low without web prefix routes cleanly to Gemini Web
-            cands_argon_low = pool.get_candidate_accounts("gemini-4-argon-low")
-            self.assertEqual(len(cands_argon_low), 1)
-            self.assertEqual(cands_argon_low[0].account_id, "web_test")
+            # Retired gemini-4-argon without web prefix raises subscription error rather than routing to GeminiWeb
+            with self.assertRaises(RuntimeError):
+                pool.get_candidate_accounts("gemini-4-argon-low")
+            with self.assertRaises(RuntimeError):
+                pool.get_candidate_accounts("gemini-4-argon-high")
 
-            # gemini-4-argon-high without web prefix routes cleanly to Gemini Web
-            cands_argon_high = pool.get_candidate_accounts("gemini-4-argon-high")
-            self.assertEqual(len(cands_argon_high), 1)
-            self.assertEqual(cands_argon_high[0].account_id, "web_test")
+            # Explicit -web model routes to GeminiWeb
+            cands_web = pool.get_candidate_accounts("gemini-4-argon-web-high")
+            self.assertEqual(len(cands_web), 1)
+            self.assertEqual(cands_web[0].account_id, "web_test")
+
+    def test_free_tier_gemini_only_quota_hides_claude_and_5h(self):
+        """Free tier retrieveUserQuotaSummary with only Gemini Weekly limit marks Claude/3P unavailable and 5h unavailable."""
+        oauth = AntigravityOAuthSession(account_id="oa_free", email="free@test.com", refresh_token="rt_test")
+        oauth.quota_summary = {
+            "groups": [
+                {
+                    "buckets": [
+                        {
+                            "bucketId": "gemini-weekly",
+                            "displayName": "Weekly Limit Remaining",
+                            "window": "weekly",
+                            "resetTime": "2026-12-08T07:52:40Z",
+                            "description": "You have used some of your weekly limit.",
+                            "remainingFraction": 0.9762952,
+                        }
+                    ],
+                    "displayName": "Gemini Models",
+                    "description": "Models within this group: Gemini 4 Hydrogen",
+                }
+            ]
+        }
+        qd = oauth.get_quota_details()
+        self.assertAlmostEqual(qd["gemini"]["weekly"]["percent"], 97.63, places=2)
+        self.assertFalse(qd["gemini"]["5h"]["available"])
+        self.assertAlmostEqual(qd["gemini"]["5h"]["percent"], 97.63, places=2)
+        self.assertFalse(qd["3p"]["available"])
+        self.assertEqual(qd["3p"]["window"], "n/a")
+        self.assertEqual(qd["3p"]["percent"], 0.0)
+        self.assertFalse(qd["argon"]["has_dedicated_bucket"])
+        self.assertFalse(oauth.is_model_supported("claude-sonnet-4-6"))
+        self.assertFalse(oauth.is_model_supported("claude-opus-5-5-medium"))
+        self.assertTrue(oauth.is_model_supported("gemini-4-hydrogen-high"))
+
+    def test_neon_carbon_hydrogen_route_to_oauth_even_when_catalog_empty_or_web_pinned(self):
+        """Verify non-web Gemini 4 Neon/Carbon/Hydrogen models NEVER hijack to GeminiWeb when OAuth exists."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            pool = AccountPool(accounts_file=Path(tmp_dir) / "accounts.json")
+            pool.save_accounts = lambda *args, **kwargs: None
+            oauth = AntigravityOAuthSession(account_id="oa_test", email="oa@test.com", refresh_token="rt_test")
+            # Simulate startup fetch failure: empty available_models & quota_summary
+            oauth.available_models = {}
+            oauth.quota_summary = {}
+            web = GeminiWebSession(account_id="web_test", email="oa@test.com", cookies={"__Secure-1PSID": "web_psid"})
+            pool.accounts["web_test"] = web
+            pool.accounts["oa_test"] = oauth
+
+            self.assertFalse(oauth.is_model_supported("gemini-4-neon-disabled"))
+            self.assertFalse(oauth.is_model_supported("gemini-4-carbon-disabled"))
+
+            for cc_model in (
+                "gemini-4-neon-medium",
+                "gemini-4-neon-high",
+                "gemini-4-neon-xhigh",
+                "gemini-pro-orchestrator-neon",
+                "gemini-4-carbon-medium",
+                "gemini-4-hydrogen-medium",
+            ):
+                cands = pool.get_candidate_accounts(cc_model, preferred_account_id="web_test")
+                self.assertEqual(len(cands), 1, f"Expected only OAuth for {cc_model}, got {[c.account_id for c in cands]}")
+                self.assertEqual(cands[0].account_id, "oa_test")
+
+            for web_model in (
+                "gemini-4-neon-web-medium",
+                "gemini-4-carbon-web-medium",
+                "gemini-4-hydrogen-web-medium",
+            ):
+                cands = pool.get_candidate_accounts(web_model)
+                self.assertEqual(len(cands), 1, f"Expected only GeminiWeb for {web_model}, got {[c.account_id for c in cands]}")
+                self.assertEqual(cands[0].account_id, "web_test")
 
     def test_gemini_web_full_restart_and_initialization_lifecycle(self):
         """Verify enabled: False persistence across full restart/initialization lifecycle."""
@@ -2382,15 +2460,15 @@ class TestGeminiWebSession(unittest.TestCase):
         from agy_proxy.auth.gemini_web import GeminiWebSession
 
         mock_data = [
-            [["gemini-4-argon", 8, "95a4c0abcba24364"]],
-            [["gemini-3.8-flash", 1, "56fdd199312815e2"]],
-            [["gemini-3.1-pro", 3, "e6fa609c3fa255c0"]],
+            [["gemini-4-carbon", 8, "95a4c0abcba24364"]],
+            [["gemini-4-hydrogen", 1, "56fdd199312815e2"]],
+            [["gemini-4-neon", 3, "e6fa609c3fa255c0"]],
             [["gemini-3.5-flash-lite", 6, "8c46e95b1a07cecc"]],
         ]
         extracted = GeminiWebSession._extract_model_hashes_from_data(mock_data)
-        self.assertEqual(extracted.get("gemini-4-argon"), "95a4c0abcba24364")
-        self.assertEqual(extracted.get("gemini-3.8-flash"), "56fdd199312815e2")
-        self.assertEqual(extracted.get("gemini-3.1-pro"), "e6fa609c3fa255c0")
+        self.assertEqual(extracted.get("gemini-4-carbon"), "95a4c0abcba24364")
+        self.assertEqual(extracted.get("gemini-4-hydrogen"), "56fdd199312815e2")
+        self.assertEqual(extracted.get("gemini-4-neon"), "e6fa609c3fa255c0")
         self.assertEqual(extracted.get("gemini-3.5-flash-lite"), "8c46e95b1a07cecc")
 
         # Test live Google otAQ7b structure at inner[15] from gemini.google.com.har

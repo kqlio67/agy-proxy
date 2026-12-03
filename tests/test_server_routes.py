@@ -1049,6 +1049,119 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.json(), {"response": {"text": "Success from acc2"}})
         self.assertEqual(acc2.total_requests, 1)
 
+    async def test_cloudcode_passthrough_neon_routes_to_oauth_not_gemini_web(self):
+        from agy_proxy.auth import GeminiWebSession
+
+        oauth = AccountSession(
+            account_id="oa_neon_1",
+            email="vitay200@gmail.com",
+            access_token="tok_oauth",
+            refresh_token="rf_oauth",
+            is_primary=True,
+        )
+        oauth.available_models = {}
+        oauth.quota_summary = {}
+
+        gw = GeminiWebSession(
+            account_id="gw_neon_1",
+            email="vitay200@gmail.com",
+            cookies={"__Secure-1PSID": "test_sid"},
+        )
+        gw.enabled = True
+
+        async def fail_get_at_token(*args, **kwargs):
+            raise AssertionError("GeminiWebSession.get_at_token must not be called for non-web CloudCode models")
+
+        async def fail_stream_gen(*args, **kwargs):
+            raise AssertionError("GeminiWebSession.stream_generate must not be called for non-web CloudCode models")
+            yield  # pragma: no cover
+
+        gw.get_at_token = fail_get_at_token
+        gw.stream_generate = fail_stream_gen
+
+        self.pool.accounts = {
+            "gw_neon_1": gw,
+            "oa_neon_1": oauth,
+        }
+
+        called_urls = []
+
+        class MockSSEResp:
+            status_code = 200
+            text = 'data: {"response":{"candidates":[{"content":{"parts":[{"text":"Hello from CloudCode Neon"}],"role":"model"},"finishReason":"STOP"}]}}\n\n'
+            content = text.encode("utf-8")
+            headers = {"content-type": "text/event-stream"}
+
+            async def aiter_raw(self):
+                yield self.content
+
+            async def aclose(self):
+                pass
+
+        class MockOAuthClient:
+            async def post(self, url, **kwargs):
+                called_urls.append(url)
+                return MockSSEResp()
+
+        oauth.get_http_client = unittest.mock.AsyncMock(return_value=MockOAuthClient())
+        oauth.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer tok_oauth"})
+
+        payload = {
+            "model": "gemini-4-neon-medium",
+            "request": {
+                "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+                "sessionId": "neon-route-session-1",
+            },
+        }
+        resp = await self.client.post("/v1internal:streamGenerateContent?alt=sse", json=payload)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Hello from CloudCode Neon", resp.text)
+        self.assertTrue(
+            any("daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent" in u for u in called_urls),
+            f"Expected CloudCode URL, got: {called_urls}",
+        )
+
+        # Even if available_models is populated without gemini-4-neon-medium and sessionId was pinned, still routes to OAuth
+        oauth.available_models = {"gemini-4-hydrogen-high": {"disabled": False}}
+        from agy_proxy.cache import session_affinity
+        session_affinity.pin_session("neon-route-session-2", "gw_neon_1", "12345")
+        try:
+            payload2 = {
+                "model": "gemini-4-neon-medium",
+                "request": {
+                    "contents": [{"role": "user", "parts": [{"text": "hello again"}]}],
+                    "sessionId": "neon-route-session-2",
+                },
+            }
+            resp2 = await self.client.post("/v1internal:streamGenerateContent?alt=sse", json=payload2)
+            self.assertEqual(resp2.status_code, 200)
+            self.assertEqual(len(called_urls), 2)
+
+            # Verify orchestrator-neon placeholder logs exact normalized + requested model and OAuth source
+            payload3 = {
+                "model": "MODEL_PLACEHOLDER_M537",
+                "request": {
+                    "contents": [{"role": "user", "parts": [{"text": "orchestrate"}]}],
+                    "sessionId": "neon-route-session-3",
+                },
+            }
+            with self.assertLogs("agy_proxy.server", level="INFO") as cm:
+                resp3 = await self.client.post("/v1internal:streamGenerateContent?alt=sse", json=payload3)
+            self.assertEqual(resp3.status_code, 200)
+            self.assertTrue(
+                any(
+                    "gemini-pro-orchestrator-neon" in msg
+                    and "MODEL_PLACEHOLDER_M537" in msg
+                    and "Antigravity CloudCode OAuth" in msg
+                    for msg in cm.output
+                ),
+                f"Expected orchestrator-neon OAuth log, got: {cm.output}",
+            )
+        finally:
+            session_affinity.unpin_session("neon-route-session-3")
+            session_affinity.unpin_session("neon-route-session-2")
+            session_affinity.unpin_session("neon-route-session-1")
+
     async def test_cloudcode_passthrough_matches_authorization_token(self):
         acc1 = AccountSession(
             account_id="acc_a",

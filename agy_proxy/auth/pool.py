@@ -1121,13 +1121,23 @@ class AccountPool:
         new_name: str | None = None,
         proxy_url: str | None = None,
         update_proxy: bool = False,
+        new_email: str | None = None,
+        new_api_key: str | None = None,
     ) -> bool:
-        """Renames an account display name and/or proxy_url and persists to disk."""
+        """Updates an account's display name, email, API key (for api_key accounts), and/or proxy_url and persists to disk."""
         with self._save_lock:
             if account_id in self.accounts:
                 acc = self.accounts[account_id]
                 if new_name and new_name.strip():
                     acc.name = new_name.strip()
+                if new_email and new_email.strip():
+                    acc.email = new_email.strip()
+                if new_api_key and new_api_key.strip() and getattr(acc, "auth_method", "") == "api_key":
+                    clean_key = new_api_key.strip()
+                    acc.api_key = clean_key
+                    acc.refresh_token = clean_key
+                    if hasattr(acc, "error_message"):
+                        acc.error_message = None
                 if update_proxy:
                     clean_proxy = proxy_url.strip() if (proxy_url and isinstance(proxy_url, str) and proxy_url.strip()) else None
                     if hasattr(acc, "set_proxy_url"):
@@ -1135,7 +1145,7 @@ class AccountPool:
                     else:
                         acc.proxy_url = clean_proxy
                 self.save_accounts()
-                logger.info("Account %s updated (name='%s', proxy='%s')", account_id, acc.name, getattr(acc, "proxy_url", None))
+                logger.info("Account %s updated (name='%s', email='%s', proxy='%s')", account_id, acc.name, acc.email, getattr(acc, "proxy_url", None))
                 return True
             return False
 
@@ -1247,24 +1257,63 @@ class AccountPool:
 
         active_pool = [acc for acc in active_pool if acc.is_model_supported(norm_model)]
 
-        from agy_proxy.models import is_argon_model, is_gemini_web_model, is_hydrogen_model
+        from agy_proxy.models import (
+            is_argon_model,
+            is_carbon_model,
+            is_gemini_web_model,
+            is_hydrogen_model,
+            is_neon_model,
+        )
         is_web = is_gemini_web_model(norm_model) or is_gemini_web_model(model)
+        is_g4_cloudcode = (not is_web) and (
+            is_hydrogen_model(norm_model) or is_neon_model(norm_model) or is_carbon_model(norm_model)
+        )
         if is_web:
             active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "gemini_web"]
-        elif is_argon_model(norm_model) and not is_hydrogen_model(norm_model):
-            # Prefer OAuth account if it has Argon tier; otherwise automatically route Argon requests to Gemini Web
-            oauth_argon = [
+        elif is_g4_cloudcode:
+            # Non-web Gemini 4 Neon/Carbon/Hydrogen models must route to CloudCode OAuth / API key, never GeminiWeb
+            non_web_g4 = [
                 acc for acc in active_pool
-                if getattr(acc, "auth_method", "") not in ("gemini_web", "api_key")
+                if getattr(acc, "auth_method", "") != "gemini_web"
             ]
-            if oauth_argon:
-                active_pool = oauth_argon
-            else:
-                web_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "gemini_web"]
-                if web_pool:
-                    active_pool = web_pool
+            if non_web_g4:
+                confirmed_g4 = [
+                    acc for acc in non_web_g4
+                    if getattr(acc, "auth_method", "") not in ("gemini_web", "api_key")
+                    and (
+                        getattr(acc, "available_models", None)
+                        and norm_model in acc.available_models
+                        and not bool(acc.available_models[norm_model].get("disabled", False))
+                    )
+                ]
+                if confirmed_g4:
+                    unconfirmed_g4 = [acc for acc in non_web_g4 if acc not in confirmed_g4]
+                    active_pool = confirmed_g4 + unconfirmed_g4
                 else:
+                    active_pool = non_web_g4
+            else:
+                has_enabled_non_web = any(
+                    acc.enabled
+                    and getattr(acc, "auth_method", "") != "gemini_web"
+                    and (
+                        getattr(acc, "auth_method", "") == "api_key"
+                        or (
+                            norm_model not in (getattr(acc, "unsupported_models", None) or ())
+                            and model not in (getattr(acc, "unsupported_models", None) or ())
+                        )
+                    )
+                    for acc in self.accounts.values()
+                )
+                if has_enabled_non_web:
                     active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") != "gemini_web"]
+        elif is_argon_model(norm_model):
+            # Retired non-web gemini-4-argon* must not silently hijack to GeminiWeb when OAuth/API-key accounts exist
+            has_enabled_non_web = any(
+                acc.enabled and getattr(acc, "auth_method", "") != "gemini_web"
+                for acc in self.accounts.values()
+            )
+            if has_enabled_non_web:
+                active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") != "gemini_web"]
 
         # For Claude 5.5 models: prioritize confirmed accounts first, or auto-fallback to 4.6
         is_c55 = is_claude_5_5_model(norm_model)
@@ -1411,8 +1460,6 @@ class AccountPool:
             not_rate_limited = [acc for acc in active_pool if not acc.is_rate_limited(norm_model)]
             available = not_rate_limited if not_rate_limited else list(active_pool)
 
-        from agy_proxy.models import is_argon_model, is_gemini_web_model
-        is_web = is_gemini_web_model(norm_model)
         if is_web:
             # For Gemini Web models, gemini_web browser session is the native engine
             auth_priority = {"gemini_web": 0, "consumer": 1, "api_key": 2}
@@ -1422,7 +1469,7 @@ class AccountPool:
 
         # If preferred sticky account is valid and healthy in available pool, place it FIRST
         # Guard: a pinned gemini_web session must not hijack standard non-web API models if OAuth accounts are healthy
-        allow_web_preferred = is_web or is_argon_model(norm_model)
+        allow_web_preferred = is_web
         if (
             preferred_account_id
             and any(a.account_id == preferred_account_id for a in available)

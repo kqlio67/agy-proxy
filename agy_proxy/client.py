@@ -17,7 +17,7 @@ import httpx
 from agy_proxy.auth import AccountPool, AuthManager, CLOUDCODE_BASE_URL, get_cloudcode_base_url
 from agy_proxy.cache import google_context_cache, session_affinity
 from agy_proxy.converter import (
-    DEFAULT_SAFETY_SETTINGS,
+    get_safety_settings,
     DEFAULT_THOUGHT_SIGNATURE,
     _extract_message_text,
     anthropic_to_cloudcode_payload,
@@ -2191,7 +2191,7 @@ class CloudCodeClient:
                     for part in si["parts"]:
                         if isinstance(part, dict) and "text" in part and isinstance(part["text"], str):
                             part["text"] = clean_system_prompt_text(part["text"])
-            sanitized_req["safetySettings"] = list(DEFAULT_SAFETY_SETTINGS)
+            sanitized_req["safetySettings"] = get_safety_settings()
             return {
                 "project": project_id,
                 "requestId": f"native/{uuid.uuid4()}",

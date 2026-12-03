@@ -1281,9 +1281,23 @@ def test_censorship_antivirus_and_policy_guardian_neutralized():
     assert fmap["plugin-kill-switch"]["stringValue"] == ""
 
 
+def test_enhance_available_models_includes_web_placeholders():
+    """Verify web model placeholders like MODEL_PLACEHOLDER_M553 (gemini-4-hydrogen-web-low) are registered for GetModelInfoFromKey."""
+    from agy_proxy.experiments import enhance_available_models
 
+    enhanced = enhance_available_models({"models": {}})
+    models = enhanced["models"]
 
-
-
-
+    for m_id, ph in (
+        ("gemini-4-hydrogen-web-high", "MODEL_PLACEHOLDER_M551"),
+        ("gemini-4-hydrogen-web-medium", "MODEL_PLACEHOLDER_M552"),
+        ("gemini-4-hydrogen-web-low", "MODEL_PLACEHOLDER_M553"),
+        ("gemini-4-hydrogen-web-xhigh", "MODEL_PLACEHOLDER_M554"),
+        ("gemini-4-hydrogen-web-spark", "MODEL_PLACEHOLDER_M555"),
+    ):
+        assert m_id in models, f"{m_id} missing from enhanced models"
+        assert ph in models, f"{ph} missing from enhanced models"
+        assert models[ph]["model"] == ph
+        assert models[ph]["quotaInfo"]["remainingFraction"] == 1.0
+        assert models[ph]["quotaInfo"]["disabled"] is False
 

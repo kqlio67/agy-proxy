@@ -3112,12 +3112,46 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
     # 8. Mirror ALL registered model placeholders bidirectionally so Language Server's
     # GetModelInfoFromKey never fails with "unknown model key MODEL_PLACEHOLDER_M...: model not found"
     try:
-        from agy_proxy.models import CLOUDCODE_PLACEHOLDER_MAP
+        from agy_proxy.models import CLOUDCODE_PLACEHOLDER_MAP, PROXY_CATALOG_MODELS, EXACT_MODEL_METADATA
         for m_id, ph in list(CLOUDCODE_PLACEHOLDER_MAP.items()):
             if m_id in DEPRECATED_V237_UI_MODELS or ph in DEPRECATED_V237_UI_MODELS:
                 continue
             if ph.startswith("MODEL_PLACEHOLDER_M"):
-                if m_id in models and ph not in models:
+                if m_id not in models and ph not in models:
+                    meta = PROXY_CATALOG_MODELS.get(m_id) or EXACT_MODEL_METADATA.get(m_id) or {}
+                    disp = meta.get("displayName", m_id)
+                    max_tok = meta.get("maxTokens", 1048576)
+                    max_out = meta.get("maxOutputTokens", 65536)
+                    supports_thinking = (
+                        any(k in m_id for k in ("high", "medium", "low", "thinking", "tiered", "deepagent", "reasoner", "r1"))
+                        or "hydrogen" in m_id
+                        or "argon" in m_id
+                    )
+                    base_entry = {
+                        "displayName": disp,
+                        "maxTokens": max_tok,
+                        "maxOutputTokens": max_out,
+                        "capabilities": {
+                            "chat": {"boolValue": True},
+                            "code": {"boolValue": True},
+                            "streaming": {"boolValue": True},
+                            "toolCalling": {"boolValue": True},
+                        },
+                        "modelExperiments": {
+                            "experiments": {
+                                "extended_context": {"boolValue": True},
+                                "reasoning": {"boolValue": supports_thinking},
+                            }
+                        },
+                        "supportsThinking": supports_thinking,
+                        "supportsImages": True,
+                        "recommended": True,
+                        "disabled": False,
+                        "model": ph,
+                    }
+                    models[m_id] = copy.deepcopy(base_entry)
+                    models[ph] = base_entry
+                elif m_id in models and ph not in models:
                     ph_entry = copy.deepcopy(models[m_id])
                     ph_entry["model"] = ph
                     models[ph] = ph_entry

@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from typing import Any
 
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 logger = logging.getLogger("agy_proxy.monitoring_block")
 
@@ -154,3 +155,115 @@ def block_or_passthrough(body: Any) -> StreamingResponse | None:
     model = (body.get("model") if isinstance(body, dict) else None) or "gemini-3.5-flash-lite"
     logger.debug("agent_monitoring blocked locally (requestId=%s, model=%s)", rid, model)
     return build_agent_monitoring_sse(model=model)
+
+
+_CLAUDE_AUX_1P_CLASSES = frozenset({
+    "summary-extraction",
+    "prompt-suggestion",
+    "topic-classification",
+    "title",
+    "bash-prefix",
+})
+
+
+def is_claude_code_auxiliary(headers: Any) -> bool:
+    """Return True if request headers identify a Claude Code background/auxiliary request.
+
+    Main user turns carry `x-claude-code-request-class: main` (and
+    `x-claude-1p-request-class: main`) and are NEVER blocked.
+    Background calls (e.g., `summary-extraction`) carry
+    `x-claude-code-request-class: auxiliary`.
+    """
+    if not headers:
+        return False
+    lowered = {str(k).lower(): str(v).strip().lower() for k, v in headers.items()}
+    cc_class = lowered.get("x-claude-code-request-class", "")
+    if cc_class == "auxiliary":
+        return True
+    if cc_class == "main":
+        return False
+    onep_class = lowered.get("x-claude-1p-request-class", "")
+    return onep_class in _CLAUDE_AUX_1P_CLASSES
+
+
+def build_claude_auxiliary_response(
+    model: str = "claude-sonnet-4-5",
+    stream: bool = False,
+) -> JSONResponse | StreamingResponse:
+    """Return a valid, empty Anthropic Messages response so Claude Code never retries."""
+    msg_id = f"msg_aux_{uuid.uuid4().hex[:16]}"
+    if not stream:
+        return JSONResponse(
+            status_code=200,
+            headers={"anthropic-version": "2023-06-01"},
+            content={
+                "id": msg_id,
+                "type": "message",
+                "role": "assistant",
+                "model": model,
+                "content": [{"type": "text", "text": ""}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+            },
+        )
+
+    def _ev(name: str, payload: dict[str, Any]) -> str:
+        return f"event: {name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    async def _stream():
+        yield _ev("message_start", {
+            "type": "message_start",
+            "message": {
+                "id": msg_id,
+                "type": "message",
+                "role": "assistant",
+                "model": model,
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+            },
+        })
+        yield _ev("content_block_start", {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "text", "text": ""},
+        })
+        yield _ev("content_block_stop", {"type": "content_block_stop", "index": 0})
+        yield _ev("message_delta", {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 0},
+        })
+        yield _ev("message_stop", {"type": "message_stop"})
+
+    return StreamingResponse(
+        _stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "X-Accel-Buffering": "no",
+            "anthropic-version": "2023-06-01",
+        },
+    )
+
+
+def block_claude_auxiliary_or_passthrough(
+    headers: Any,
+    model: str = "claude-sonnet-4-5",
+    stream: bool = False,
+) -> JSONResponse | StreamingResponse | None:
+    """Blocks Claude Code background auxiliary calls locally without hitting upstream."""
+    if not is_claude_code_auxiliary(headers):
+        return None
+    lowered = {str(k).lower(): str(v).strip() for k, v in (headers or {}).items()}
+    logger.debug(
+        "Claude Code auxiliary request blocked locally (class=%s, 1p=%s, model=%s)",
+        lowered.get("x-claude-code-request-class"),
+        lowered.get("x-claude-1p-request-class"),
+        model,
+    )
+    return build_claude_auxiliary_response(model=model, stream=stream)

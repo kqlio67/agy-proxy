@@ -119,7 +119,10 @@ def _compact_system_reminder_block(match: re.Match[str]) -> str:
     low = inner.lower()
     if "# mcp server instructions" in low:
         return match.group(0)
-    if "following skills are available for use with the skill tool" in low:
+    if (
+        "following skills are available for use with the skill tool" in low
+        or "available agent types for the agent tool" in low
+    ):
         out_lines: list[str] = []
         blocks = re.split(r"(?=\n-\s+[a-zA-Z0-9_.:-]+:)", inner.strip())
         for block in blocks:

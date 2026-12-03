@@ -320,13 +320,52 @@ class ChatGPTWebProvider(BaseExternalProvider):
         return self.get_auth_headers()
 
     async def discover_models(self) -> list[ExternalModelConfig]:
-        """Returns standard and available ChatGPT Web models."""
-        return [
-            ExternalModelConfig(id="gpt-4o", display_name="GPT-4o (Web Free)"),
-            ExternalModelConfig(id="gpt-4o-mini", display_name="GPT-4o mini (Web Free)"),
-            ExternalModelConfig(id="o3-mini", display_name="o3-mini (Web Free Reasoning)", supports_thinking=True),
-            ExternalModelConfig(id="chatgpt-4o-latest", display_name="ChatGPT-4o Latest (Web Free)"),
+        """Discovers live ChatGPT Web models (if authenticated) or returns current 2026 Web Free defaults."""
+        if not self.is_anonymous and (self.config.api_key or "").strip():
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.get(f"{self.base_url}/models", headers=self._get_headers())
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        raw_models = data.get("models") if isinstance(data, dict) else None
+                        if isinstance(raw_models, list) and raw_models:
+                            discovered: list[ExternalModelConfig] = []
+                            seen: set[str] = set()
+                            for item in raw_models:
+                                if not isinstance(item, dict):
+                                    continue
+                                slug = str(item.get("slug") or item.get("id") or "").strip()
+                                if not slug or slug in seen:
+                                    continue
+                                seen.add(slug)
+                                title = str(item.get("title") or slug).strip()
+                                max_tok = int(item.get("max_tokens") or 128000)
+                                tags = [str(t).lower() for t in (item.get("tags") or [])]
+                                is_think = any(k in slug.lower() or k in title.lower() for k in ("think", "reason", "o3", "o4", "sol", "astra")) or "reasoning" in tags
+                                discovered.append(
+                                    ExternalModelConfig(
+                                        id=slug,
+                                        display_name=f"{title} (Web)",
+                                        context_window=max_tok,
+                                        supports_thinking=is_think,
+                                    )
+                                )
+                            if discovered:
+                                return discovered
+            except Exception as e:
+                logger.debug("[ChatGPT Web] Live /models discovery skipped: %s", e)
+
+        base_free = [
+            ExternalModelConfig(id="auto", display_name="Auto (Web Free · Default)"),
+            ExternalModelConfig(id="gpt-6-luna", display_name="GPT-6 Luna (Web Free)"),
+            ExternalModelConfig(id="gpt-5-thinking-mini", display_name="GPT-5 Thinking Mini (Web Free Reasoning)", supports_thinking=True),
         ]
+        if not self.is_anonymous:
+            base_free.extend([
+                ExternalModelConfig(id="gpt-6-sol", display_name="GPT-6 Sol (Web Plus / Pro)", supports_thinking=True),
+                ExternalModelConfig(id="gpt-6-astra", display_name="GPT-6 Astra (Web Plus / Pro)", supports_thinking=True),
+            ])
+        return base_free
 
     async def get_sentinel_requirements(
         self, client: httpx.AsyncClient, is_octane: bool = False
@@ -538,6 +577,143 @@ class ChatGPTWebProvider(BaseExternalProvider):
         except Exception as err:
             return {"ok": False, "error": str(err)}
 
+    async def _upload_authenticated_image(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        image_bytes: bytes,
+        mime_type: str = "image/jpeg",
+        file_name: str | None = None,
+    ) -> dict[str, Any] | None:
+        """
+        Uploads an image to ChatGPT Web using the authenticated upload_reservations flow
+        (POST /backend-api/files/upload_reservations -> PUT upload_url -> POST .../claim_and_finish).
+        """
+        if not image_bytes:
+            return None
+        ext = mime_type.split("/")[-1].split(";")[0] if "/" in mime_type else "jpg"
+        if ext == "jpeg":
+            ext = "jpg"
+        fname = file_name or f"image_{uuid.uuid4().hex[:8]}.{ext}"
+        try:
+            r_res = await client.post(
+                f"{self.base_url}/files/upload_reservations",
+                json={
+                    "intended_use_case": "my_files",
+                    "entry_surface": "chat_composer",
+                    "requires_gizmo_id": False,
+                    "store_in_library": True,
+                    "library_persistence_mode": "opportunistic",
+                },
+                headers=headers,
+                timeout=20.0,
+            )
+            if r_res.status_code != 200:
+                logger.warning("[ChatGPT Web] upload_reservations failed: %s", r_res.status_code)
+                return None
+            res_data = r_res.json()
+            file_id = res_data.get("reservation_id")
+            upload_url = res_data.get("upload_url")
+            if not file_id or not upload_url:
+                return None
+
+            r_put = await client.put(
+                upload_url,
+                content=image_bytes,
+                headers={
+                    "x-ms-blob-type": "BlockBlob",
+                    "Content-Type": mime_type,
+                },
+                timeout=30.0,
+            )
+            if r_put.status_code not in (200, 201):
+                logger.warning("[ChatGPT Web] blob PUT failed: %s", r_put.status_code)
+                return None
+
+            r_fin = await client.post(
+                f"{self.base_url}/files/upload_reservations/{file_id}/claim_and_finish",
+                json={
+                    "file_name": fname,
+                    "file_size": len(image_bytes),
+                    "use_case": "multimodal",
+                    "index_for_retrieval": False,
+                    "store_in_library": True,
+                    "library_persistence_mode": "opportunistic",
+                    "mime_type": mime_type,
+                    "entry_surface": "chat_composer",
+                },
+                headers=headers,
+                timeout=30.0,
+            )
+            if r_fin.status_code != 200:
+                logger.warning("[ChatGPT Web] claim_and_finish failed: %s", r_fin.status_code)
+                return None
+            logger.info("[ChatGPT Web] Uploaded image %s (%d bytes) -> %s", fname, len(image_bytes), file_id)
+            return {"id": file_id, "name": fname, "mime_type": mime_type, "size": len(image_bytes)}
+        except Exception as e:
+            logger.warning("[ChatGPT Web] Authenticated image upload failed: %s", e)
+            return None
+
+    async def _download_generated_asset(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        file_id: str,
+        conversation_id: str | None = None,
+    ) -> str | None:
+        """Downloads a generated image/gif asset from ChatGPT Web and returns a data: URI."""
+        try:
+            url = f"{self.base_url}/files/download/{file_id}"
+            if conversation_id:
+                url += f"?conversation_id={conversation_id}"
+            r_meta = await client.get(url, headers=headers, timeout=20.0)
+            if r_meta.status_code != 200:
+                return None
+            meta = r_meta.json()
+            dl_url = meta.get("download_url")
+            if not dl_url:
+                return None
+            r_bin = await client.get(dl_url, headers=headers, timeout=30.0, follow_redirects=True)
+            if r_bin.status_code != 200 or not r_bin.content:
+                return None
+            ctype = (r_bin.headers.get("content-type") or "image/png").split(";")[0].strip()
+            b64 = base64.b64encode(r_bin.content).decode("ascii")
+            return f"data:{ctype};base64,{b64}"
+        except Exception as e:
+            logger.debug("[ChatGPT Web] Asset download failed for %s: %s", file_id, e)
+            return None
+
+    @staticmethod
+    def _extract_images_from_messages(messages: list[dict[str, Any]]) -> list[tuple[bytes, str]]:
+        """Extracts base64 image payloads from OpenAI or Anthropic multimodal messages."""
+        found: list[tuple[bytes, str]] = []
+        for m in messages:
+            if m.get("role") != "user":
+                continue
+            content = m.get("content")
+            if not isinstance(content, list):
+                continue
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") == "image_url":
+                    img_url = (item.get("image_url") or {}).get("url", "")
+                    if isinstance(img_url, str) and img_url.startswith("data:") and ";base64," in img_url:
+                        try:
+                            hdr, b64_data = img_url.split(";base64,", 1)
+                            mime = hdr.replace("data:", "") or "image/jpeg"
+                            found.append((base64.b64decode(b64_data), mime))
+                        except Exception:
+                            pass
+                elif item.get("type") == "image":
+                    src = item.get("source") or {}
+                    if src.get("type") == "base64" and src.get("data"):
+                        try:
+                            found.append((base64.b64decode(src["data"]), src.get("media_type", "image/jpeg")))
+                        except Exception:
+                            pass
+        return found
+
     async def stream_chat(self, payload: dict[str, Any]) -> AsyncGenerator[dict[str, Any], None]:
         """Dispatches to authenticated 2-phase pipeline or Zero-Auth guest pipeline."""
         if self.is_anonymous:
@@ -554,17 +730,27 @@ class ChatGPTWebProvider(BaseExternalProvider):
         Executes authenticated chat completion using modern 2-phase conduit protocol
         with fallback to traditional /backend-api/conversation.
         """
-        model_name = payload.get("model", "gpt-4o")
+        model_name = payload.get("model", "auto")
         if "/" in model_name:
             model_name = model_name.split("/")[-1]
 
-        backend_model = "gpt-4o"
-        if "mini" in model_name:
-            backend_model = "gpt-4o-mini"
-        elif "o3" in model_name or "reason" in model_name:
+        m_lower = model_name.lower().strip()
+        if m_lower in ("auto", "gpt-6-luna", "gpt-5.6-luna", "gpt-5-thinking-mini", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"):
+            backend_model = m_lower
+        elif m_lower in ("gpt-4o", "gpt-4o-mini", "o3-mini", "chatgpt-4o-latest"):
+            backend_model = m_lower
+        elif "thinking" in m_lower:
+            backend_model = "gpt-5-thinking-mini"
+        elif "luna" in m_lower:
+            backend_model = "gpt-6-luna"
+        elif "astra" in m_lower:
+            backend_model = "gpt-6-astra"
+        elif "sol" in m_lower:
+            backend_model = "gpt-6-sol"
+        elif "o3" in m_lower or "reason" in m_lower:
             backend_model = "o3-mini"
-        elif "latest" in model_name:
-            backend_model = "chatgpt-4o-latest"
+        else:
+            backend_model = m_lower or "auto"
 
         # Format messages with compacted system prompt & tools
         input_messages = payload.get("messages", [])
@@ -592,6 +778,30 @@ class ChatGPTWebProvider(BaseExternalProvider):
             conduit_token = await self._prepare_authenticated_conduit(client, backend_model, headers)
             use_modern_f = conduit_token is not None
 
+            # Upload any attached images via upload_reservations
+            raw_images = self._extract_images_from_messages(messages)
+            uploaded_attachments: list[dict[str, Any]] = []
+            image_parts_payload: list[dict[str, Any]] = []
+            for img_bytes, img_mime in raw_images:
+                att = await self._upload_authenticated_image(client, headers, img_bytes, img_mime)
+                if att:
+                    uploaded_attachments.append(att)
+                    image_parts_payload.append({
+                        "content_type": "image_asset_pointer",
+                        "asset_pointer": f"sediment://{att['id']}",
+                        "size_bytes": att["size"],
+                    })
+
+            if image_parts_payload:
+                user_msg_content: dict[str, Any] = {
+                    "content_type": "multimodal_text",
+                    "parts": [*image_parts_payload, full_prompt],
+                }
+                user_msg_meta: dict[str, Any] = {"attachments": uploaded_attachments}
+            else:
+                user_msg_content = {"content_type": "text", "parts": [full_prompt]}
+                user_msg_meta = {}
+
             if use_modern_f:
                 conv_url = f"{self.base_url}/f/conversation"
                 headers["x-conduit-token"] = conduit_token
@@ -615,10 +825,10 @@ class ChatGPTWebProvider(BaseExternalProvider):
                         {
                             "author": {"role": "user", "name": None, "metadata": {}},
                             "channel": None,
-                            "content": {"content_type": "text", "parts": [full_prompt]},
+                            "content": user_msg_content,
                             "create_time": time.time(),
                             "id": msg_id,
-                            "metadata": {},
+                            "metadata": user_msg_meta,
                             "recipient": "all",
                             "status": "finished_successfully",
                             "weight": 1,
@@ -636,8 +846,8 @@ class ChatGPTWebProvider(BaseExternalProvider):
                         {
                             "id": msg_id,
                             "author": {"role": "user"},
-                            "content": {"content_type": "text", "parts": [full_prompt]},
-                            "metadata": {},
+                            "content": user_msg_content,
+                            "metadata": user_msg_meta,
                         }
                     ],
                     "parent_message_id": str(uuid.uuid4()),
@@ -731,6 +941,9 @@ class ChatGPTWebProvider(BaseExternalProvider):
                     last_text_len = 0
                     last_thought_len = 0
                     is_delta_mode = False
+                    stream_conv_id: str | None = None
+                    uploaded_ids = {a["id"] for a in uploaded_attachments if a.get("id")}
+                    generated_file_ids: list[str] = []
 
                     async for line in response.aiter_lines():
                         line = line.strip()
@@ -747,12 +960,21 @@ class ChatGPTWebProvider(BaseExternalProvider):
                         if data_str == "[DONE]":
                             break
 
+                        # Capture any generated image/gif asset pointers (sediment:// or file-service://)
+                        if "file_" in data_str:
+                            for _fid in re.findall(r"(?:sediment|file-service)://(file_[a-zA-Z0-9_-]+)", data_str):
+                                if _fid not in uploaded_ids and _fid not in generated_file_ids:
+                                    generated_file_ids.append(_fid)
+
                         try:
                             item = json.loads(data_str)
                         except Exception:
                             continue
 
                         if not isinstance(item, dict):
+                            continue
+                        if not stream_conv_id and isinstance(item.get("conversation_id"), str):
+                            stream_conv_id = item["conversation_id"]
                             continue
 
                         # Handle RFC 6902 delta encoding (v1)
@@ -827,6 +1049,24 @@ class ChatGPTWebProvider(BaseExternalProvider):
 
                     for out_c in tool_parser.flush():
                         yield out_c
+
+                    # Download and emit any generated images/GIFs as inline data URIs
+                    for _gfid in generated_file_ids:
+                        data_uri = await self._download_generated_asset(client, headers, _gfid, conversation_id=stream_conv_id)
+                        if data_uri:
+                            yield {
+                                "id": resp_id,
+                                "object": "chat.completion.chunk",
+                                "created": created_ts,
+                                "model": model_name,
+                                "choices": [
+                                    {
+                                        "index": 0,
+                                        "delta": {"content": f"\n\n![Generated Image]({data_uri})\n"},
+                                        "finish_reason": None,
+                                    }
+                                ],
+                            }
 
                     # Final finish stop chunk
                     yield {

@@ -85,6 +85,7 @@ from agy_proxy.experiments import (
     reset_experiment_overrides,
 )
 from agy_proxy.monitoring_block import (
+    block_claude_auxiliary_or_passthrough as _block_claude_auxiliary,
     block_or_passthrough as _block_monitoring,
     is_agent_monitoring as _is_agent_monitoring,
 )
@@ -2220,8 +2221,20 @@ def create_app(
             proxy_url=req.proxy_url,
             enabled=True,
             models=[
-                ExternalModelConfig(id="deepseek-chat", display_name="DeepSeek V3 (Web Free)"),
-                ExternalModelConfig(id="deepseek-reasoner", display_name="DeepSeek R1 (Web Free)", supports_thinking=True),
+                ExternalModelConfig(
+                    id="deepseek-flash",
+                    display_name="DeepSeek-V4.1-Flash (Web · Instant)",
+                    context_window=1048576,
+                    max_output_tokens=393216,
+                    supports_vision=True,
+                ),
+                ExternalModelConfig(
+                    id="deepseek-v4-pro",
+                    display_name="DeepSeek-V4-Pro (Web · Expert / DeepThink)",
+                    context_window=1048576,
+                    max_output_tokens=393216,
+                    supports_thinking=True,
+                ),
             ]
         )
         external_provider_manager.add_or_update_provider(cfg)
@@ -2444,6 +2457,8 @@ def create_app(
 
     class RenameAccountRequest(BaseModel):
         name: str | None = None
+        email: str | None = None
+        api_key: str | None = None
         proxy_url: str | None = None
 
     @app.post("/api/accounts/{account_id}/rename")
@@ -2453,17 +2468,22 @@ def create_app(
         if not acc:
             raise HTTPException(status_code=404, detail="Account not found.")
         new_name = req.name.strip() if req.name and req.name.strip() else None
+        new_email = req.email.strip() if req.email and req.email.strip() else None
+        new_api_key = req.api_key.strip() if req.api_key and req.api_key.strip() else None
         update_proxy = req.proxy_url is not None
         pool.rename_account(
             acc.account_id,
             new_name=new_name,
             proxy_url=req.proxy_url,
             update_proxy=update_proxy,
+            new_email=new_email,
+            new_api_key=new_api_key,
         )
         return {
             "status": "ok",
             "account_id": acc.account_id,
             "name": acc.name,
+            "email": acc.email,
             "proxy_url": getattr(acc, "proxy_url", None),
         }
 
@@ -2791,6 +2811,33 @@ def create_app(
             logger.error("Failed to add external provider: %s", e)
             raise HTTPException(status_code=400, detail=str(e))
 
+    class UpdateExternalProviderRequest(BaseModel):
+        name: str | None = None
+        base_url: str | None = None
+        api_key: str | None = None
+        proxy_url: str | None = None
+
+    @app.patch("/api/providers/{provider_id}")
+    @app.post("/api/providers/{provider_id}/update")
+    async def update_external_provider(provider_id: str, req: UpdateExternalProviderRequest):
+        from agy_proxy.providers import external_provider_manager
+        existing = external_provider_manager.providers.get(provider_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail="Provider not found")
+        if req.name is not None and req.name.strip():
+            existing.name = req.name.strip()
+        if req.base_url is not None and req.base_url.strip():
+            existing.base_url = req.base_url.strip().rstrip("/")
+        if req.api_key is not None:
+            clean_key = req.api_key.strip()
+            existing.api_key = clean_key if clean_key else None
+        if req.proxy_url is not None:
+            clean_proxy = req.proxy_url.strip()
+            existing.proxy_url = clean_proxy if clean_proxy else None
+        external_provider_manager.add_or_update_provider(existing)
+        _sync_bundle_proxy_mode_safe()
+        return {"status": "ok", "provider": existing.model_dump()}
+
     @app.delete("/api/providers/{provider_id}")
     async def delete_external_provider(provider_id: str):
         from agy_proxy.providers import external_provider_manager
@@ -3098,6 +3145,27 @@ def create_app(
                 detail=res.get("error") or "Failed to restore IDE settings",
             )
         return res
+
+    @app.get("/api/safety/settings")
+    async def get_safety_settings_mode():
+        from agy_proxy.config import get_config_value
+
+        mode = str(get_config_value("safety_settings_mode", "BLOCK_NONE")).strip().upper()
+        if mode not in {"BLOCK_NONE", "OFF"}:
+            mode = "BLOCK_NONE"
+        return {"mode": mode}
+
+    @app.post("/api/safety/settings")
+    async def update_safety_settings_mode(request: Request):
+        from agy_proxy.config import set_config_value
+
+        body = await request.json()
+        mode = str(body.get("mode", "")).strip().upper() if isinstance(body, dict) else ""
+        if mode not in {"BLOCK_NONE", "OFF"}:
+            raise HTTPException(status_code=400, detail="mode must be BLOCK_NONE or OFF")
+        if not set_config_value("safety_settings_mode", mode):
+            raise HTTPException(status_code=500, detail="Could not save safety settings")
+        return {"status": "ok", "mode": mode}
 
     @app.get("/api/context/settings")
     async def get_compactor_settings():
@@ -3592,7 +3660,12 @@ def create_app(
                 except Exception as err:
                     logger.error("[%s] External chat_completion error for OpenAI client: %s", provider.name, err)
                     err_msg = str(err).strip() or repr(err)
-                    err_status = 401 if "INVALID_TOKEN" in err_msg or "401" in err_msg or "UNAUTHENTICATED" in err_msg else 502
+                    err_low = err_msg.lower()
+                    is_auth_err = any(
+                        k in err_low
+                        for k in ("invalid_token", "invalid token", "authorization failed", "unauthenticated", "unauthorized", "401")
+                    )
+                    err_status = 401 if is_auth_err else 502
                     err_type = "authentication_error" if err_status == 401 else "api_error"
                     return JSONResponse(
                         status_code=err_status,
@@ -4336,6 +4409,14 @@ def create_app(
             x_api_key=request.headers.get("x-api-key"),
         )
 
+        aux_blocked = _block_claude_auxiliary(
+            request.headers,
+            model=req.model or DEFAULT_MODEL,
+            stream=bool(req.stream),
+        )
+        if aux_blocked is not None:
+            return aux_blocked
+
         # Check for Claude Code auto-mode safeguards parameter
         safeguards = getattr(req, "safeguards", None)
         if not safeguards:
@@ -4509,9 +4590,18 @@ def create_app(
                         )
                     except Exception as err:
                         logger.error("[%s] External stream error for Anthropic client: %s", provider.name, err)
+                        err_msg = str(err).strip() or repr(err)
+                        err_low = err_msg.lower()
+                        is_auth_err = any(
+                            k in err_low
+                            for k in ("invalid_token", "invalid token", "authorization failed", "unauthenticated", "unauthorized", "401")
+                        )
                         err_event = {
                             "type": "error",
-                            "error": {"type": "api_error", "message": str(err)},
+                            "error": {
+                                "type": "authentication_error" if is_auth_err else "api_error",
+                                "message": err_msg,
+                            },
                         }
                         yield f"event: error\ndata: {json.dumps(err_event)}\n\n"
 
@@ -4532,7 +4622,12 @@ def create_app(
                 except Exception as err:
                     logger.error("[%s] External chat_completion error for Anthropic client: %s", provider.name, err)
                     err_msg = str(err).strip() or repr(err)
-                    err_status = 401 if "INVALID_TOKEN" in err_msg or "401" in err_msg or "UNAUTHENTICATED" in err_msg else 502
+                    err_low = err_msg.lower()
+                    is_auth_err = any(
+                        k in err_low
+                        for k in ("invalid_token", "invalid token", "authorization failed", "unauthenticated", "unauthorized", "401")
+                    )
+                    err_status = 401 if is_auth_err else 502
                     err_type = "authentication_error" if err_status == 401 else "api_error"
                     return JSONResponse(
                         status_code=err_status,
@@ -5279,10 +5374,11 @@ def create_app(
             is_argon_model,
             is_gemini_web_model,
         )
+        raw_req_model = DEFAULT_MODEL
         req_model = DEFAULT_MODEL
         if isinstance(body, dict):
-            req_model = body.get("model") or body.get("request", {}).get("model") or DEFAULT_MODEL
-            req_model = normalize_model_name(req_model)
+            raw_req_model = body.get("model") or body.get("request", {}).get("model") or DEFAULT_MODEL
+            req_model = normalize_model_name(raw_req_model)
             if "model" in body:
                 body["model"] = req_model
             if "request" in body and isinstance(body["request"], dict):
@@ -5293,7 +5389,8 @@ def create_app(
         if is_generation and req_model == DEFAULT_MODEL and action_path:
             m_path = re.search(r'models/([^/:]+)', action_path)
             if m_path:
-                req_model = normalize_model_name(m_path.group(1))
+                raw_req_model = m_path.group(1)
+                req_model = normalize_model_name(raw_req_model)
 
         # ── Third-party External LLM routing (Antigravity IDE -> OpenRouter, Ollama, DeepSeek, Groq, NVIDIA NIM) ──
         from agy_proxy.providers import external_provider_manager
@@ -5317,7 +5414,10 @@ def create_app(
             ext_target = external_provider_manager.resolve_model(req_model)
             if ext_target:
                 provider, upstream_model_id, m_cfg = ext_target
-                logger.info("[%s] Antigravity IDE -> %s (External %s)", req_model, upstream_model_id, provider.name)
+                if raw_req_model and raw_req_model != upstream_model_id:
+                    logger.info("[%s] %s [requested: %s] (External Provider: %s)", provider.name, upstream_model_id, raw_req_model, provider.name)
+                else:
+                    logger.info("[%s] %s (External Provider: %s)", provider.name, upstream_model_id, provider.name)
                 from agy_proxy.converters.cloudcode_to_openai import (
                     cloudcode_to_openai_chat,
                     CloudCodeSSETranslator,
@@ -5449,18 +5549,34 @@ def create_app(
                 ]
                 if web_ready:
                     candidates = web_ready + [a for a in candidates if a not in web_ready]
+            else:
+                non_web_cands = [a for a in candidates if getattr(a, "auth_method", "") != "gemini_web"]
+                if non_web_cands:
+                    candidates = non_web_cands
+                else:
+                    norm_req_m = normalize_model_name(req_model)
+                    oauth_fallback = [
+                        a for a in pool.accounts.values()
+                        if getattr(a, "enabled", True)
+                        and getattr(a, "auth_method", "") not in ("gemini_web", "api_key")
+                        and req_model not in (getattr(a, "unsupported_models", None) or ())
+                        and norm_req_m not in (getattr(a, "unsupported_models", None) or ())
+                    ]
+                    if oauth_fallback:
+                        oauth_fallback.sort(key=lambda a: 0 if getattr(a, "is_primary", False) else 1)
+                        candidates = oauth_fallback
 
             # If a session is pinned to an account and healthy, maintain affinity
             if preferred_account_id and any(a.account_id == preferred_account_id for a in candidates):
                 candidates = [a for a in candidates if a.account_id == preferred_account_id] + [a for a in candidates if a.account_id != preferred_account_id]
             else:
                 # Prioritize target_account if requested and healthy
-                target_can_handle = (
-                    not is_gemini_web_model(req_model) or getattr(target_account, "auth_method", "") == "gemini_web"
-                )
-                if target_can_handle and is_argon_model(req_model) and not is_gemini_web_model(req_model):
-                    target_can_handle = getattr(target_account, "has_argon_access", False) or bool(
-                        target_account and target_account.is_model_supported(req_model)
+                if is_gemini_web_model(req_model):
+                    target_can_handle = getattr(target_account, "auth_method", "") == "gemini_web"
+                else:
+                    target_can_handle = (
+                        getattr(target_account, "auth_method", "") != "gemini_web"
+                        or all(getattr(a, "auth_method", "") == "gemini_web" for a in candidates)
                     )
                 if target_account and target_can_handle:
                     if target_account in candidates:
@@ -5654,13 +5770,11 @@ def create_app(
             is_last = (acc_idx == len(candidates) - 1)
             acc_label = getattr(acc, "email", acc.account_id)
             if is_generation:
-                from agy_proxy.models import is_deepagent_model
-                if is_deepagent_model(req_model):
-                    req_m_lower = (req_model or "").lower()
-                    agent_desc = "Claude Opus DeepAgent" if "opus" in req_m_lower else ("Claude Sonnet DeepAgent" if "claude" in req_m_lower else "Gemini DeepAgent")
-                    logger.info("[%s] %s [%s Swarm 64k Reasoning] (Antigravity CloudCode)", acc_label, req_model, agent_desc)
-                else:
-                    logger.info("[%s] %s (Antigravity CloudCode)", acc_label, req_model or "streamGenerateContent")
+                if getattr(acc, "auth_method", "") == "gemini_web":
+                    if raw_req_model and raw_req_model != req_model:
+                        logger.info("[%s] %s [requested: %s] (Gemini Web Browser)", acc_label, req_model, raw_req_model)
+                    else:
+                        logger.info("[%s] %s (Gemini Web Browser)", acc_label, req_model or "streamGenerateContent")
             else:
                 if not is_metadata:
                     logger.debug("[%s] CloudCode passthrough: %s", acc_label, route_desc)
@@ -6039,6 +6153,17 @@ def create_app(
                             if "request" in candidate_body and isinstance(candidate_body["request"], dict):
                                 candidate_body["request"]["model"] = target_m
 
+                if is_generation:
+                    acc_source = "Google AI Studio API Key" if getattr(acc, "auth_method", "") == "api_key" else "Antigravity CloudCode OAuth"
+                    if is_deepagent_model(req_model):
+                        req_m_lower = (req_model or "").lower()
+                        agent_desc = "Claude Opus DeepAgent" if "opus" in req_m_lower else ("Claude Sonnet DeepAgent" if "claude" in req_m_lower else "Gemini DeepAgent")
+                        logger.info("[%s] %s [%s Swarm 64k Reasoning] (%s)", acc_label, target_m, agent_desc, acc_source)
+                    elif raw_req_model and raw_req_model != target_m:
+                        logger.info("[%s] %s [requested: %s] (%s)", acc_label, target_m, raw_req_model, acc_source)
+                    else:
+                        logger.info("[%s] %s (%s)", acc_label, target_m or "streamGenerateContent", acc_source)
+
 
                 # Ensure generation payload strictly adheres to CloudCode StreamGenerateContentRequest schema
                 if is_generation and isinstance(candidate_body, dict):
@@ -6088,17 +6213,9 @@ def create_app(
                                         if is_system_role or should_clean_text(part["text"]):
                                             part["text"] = clean_system_prompt_text(part["text"])
 
-                    # Apply permissive safety settings to prevent false refusals on coding/debugging tasks
-                    candidate_body["request"]["safetySettings"] = [
-                        {"category": cat, "threshold": "BLOCK_NONE"}
-                        for cat in (
-                            "HARM_CATEGORY_HARASSMENT",
-                            "HARM_CATEGORY_HATE_SPEECH",
-                            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-                            "HARM_CATEGORY_DANGEROUS_CONTENT",
-                            "HARM_CATEGORY_CIVIC_INTEGRITY",
-                        )
-                    ]
+                    # Apply the Dashboard's saved Gemini threshold mode to direct IDE passthrough.
+                    from agy_proxy.converters.common import get_safety_settings
+                    candidate_body["request"]["safetySettings"] = get_safety_settings()
 
                     candidate_body["model"] = target_m
                     candidate_body["request"]["model"] = target_m
@@ -6404,7 +6521,10 @@ def create_app(
                         )
                         if pool:
                             try:
-                                fb_cands = [a for a in pool.get_candidate_accounts(fallback_model, allow_auto_routing=False)]
+                                fb_cands = [
+                                    a for a in pool.get_candidate_accounts(fallback_model, allow_auto_routing=False)
+                                    if is_gemini_web_model(fallback_model) or getattr(a, "auth_method", "") != "gemini_web"
+                                ]
                                 for fb_acc in fb_cands:
                                     fb_label = getattr(fb_acc, "email", fb_acc.account_id)
                                     fb_body = copy.deepcopy(candidate_body) if isinstance(candidate_body, dict) else candidate_body

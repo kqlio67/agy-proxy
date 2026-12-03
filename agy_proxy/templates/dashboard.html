@@ -738,7 +738,6 @@
                 <option value="gemini-4-hydrogen-xhigh">gemini-4-hydrogen-xhigh (Thinking XHigh · 256k · New)</option>
                 <option value="gemini-pro-orchestrator-neon">gemini-pro-orchestrator-neon (Orchestrator Neon · New)</option>
                 <option value="gemini-pro-orchestrator">gemini-pro-orchestrator (Orchestrator Carbon · New)</option>
-                <option value="gemini-pro-orchestrator-argon">gemini-pro-orchestrator-argon (Orchestrator Argon · New)</option>
                 <option value="gemini-3.8-flash-tiered">gemini-3.8-flash-tiered (1M Context)</option>
                 <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fast Lite)</option>
                 <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Zero Thinking)</option>
@@ -843,7 +842,35 @@
         </div>
 
         <!-- Chat Input Form -->
-        <div class="p-3 sm:p-4 border-t border-white/[0.08] bg-white/[0.02] backdrop-blur-md">
+        <div class="p-3 sm:p-4 border-t border-white/[0.08] bg-white/[0.02] backdrop-blur-md space-y-2">
+          <!-- Mode Switcher & Vision Attachment Bar -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex items-center rounded-xl bg-slate-900/70 border border-white/[0.08] p-0.5 text-[11px]">
+              <button type="button" id="pgModeText" onclick="setPlaygroundMode('text')" class="px-2.5 py-1 rounded-lg bg-indigo-500/30 text-indigo-200 font-medium transition flex items-center gap-1.5">
+                <i class="fa-solid fa-font text-[10px]"></i><span>Text</span>
+              </button>
+              <button type="button" id="pgModeVision" onclick="setPlaygroundMode('vision')" class="px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 font-medium transition flex items-center gap-1.5">
+                <i class="fa-solid fa-eye text-[10px]"></i><span>Vision</span>
+              </button>
+              <button type="button" id="pgModeImage" onclick="setPlaygroundMode('image')" class="px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 font-medium transition flex items-center gap-1.5">
+                <i class="fa-solid fa-image text-[10px]"></i><span>Image / GIF</span>
+              </button>
+            </div>
+            <div class="flex items-center gap-2">
+              <input type="file" id="playgroundImageInput" accept="image/*" class="hidden" onchange="handlePlaygroundImageSelect(event)" />
+              <button type="button" id="pgAttachImageBtn" onclick="document.getElementById('playgroundImageInput').click()" class="text-[11px] px-2.5 py-1 rounded-lg glass-pill hover:bg-indigo-500/20 text-slate-300 transition flex items-center gap-1.5" title="Attach image for Vision test">
+                <i class="fa-solid fa-paperclip text-[10px]"></i><span>Attach Image</span>
+              </button>
+            </div>
+          </div>
+          <!-- Attached Image Preview -->
+          <div id="playgroundImagePreviewBar" class="hidden flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-slate-900/70 border border-indigo-500/30">
+            <img id="playgroundImagePreviewThumb" src="" alt="Attached" class="w-10 h-10 object-cover rounded-lg border border-white/10" />
+            <span id="playgroundImagePreviewName" class="text-[11px] font-mono text-slate-300 truncate flex-1"></span>
+            <button type="button" onclick="clearPlaygroundImage()" class="text-xs text-slate-400 hover:text-rose-400 px-1.5 py-0.5" title="Remove image">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
           <form onsubmit="sendMessage(event)" class="flex space-x-2 sm:space-x-3">
             <textarea
               id="userInput"
@@ -1692,6 +1719,30 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       </div>
     </div>
 
+    <!-- Gemini Content Safety Mode -->
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-shield-halved mr-2 text-amber-400"></i> Gemini Safety Settings
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Select the safety threshold sent with Gemini generation requests (CloudCode OAuth, AI Studio, and Gemini Native).</p>
+        </div>
+        <span class="text-[10px] font-mono text-slate-400 glass-pill px-2.5 py-1 rounded-full">Persistent setting</span>
+      </div>
+      <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+        <label for="safetySettingsMode" class="text-xs text-slate-300 font-semibold">Threshold mode</label>
+        <select id="safetySettingsMode" onchange="updateSafetySettings()" class="bg-slate-900/80 border border-white/[0.1] focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none sm:min-w-[180px]">
+          <option value="BLOCK_NONE">BLOCK_NONE</option>
+          <option value="OFF">OFF</option>
+        </select>
+        <span id="safetySettingsStatus" class="text-[11px] text-slate-400">Loading...</span>
+      </div>
+      <p class="text-[11px] text-slate-500 leading-relaxed">
+        OFF disables this Gemini harm-category threshold setting. It does not disable Google's other platform-level safeguards or guarantee that a request will be accepted.
+      </p>
+    </div>
+
     <!-- Context Auto-Compactor & Summarizer Card -->
     <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
       <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
@@ -2151,13 +2202,13 @@ https://your-tunnel.trycloudflare.com/v1</pre>
     </div>
   </div>
 
-  <!-- Rename Account Modal -->
+  <!-- Edit Account / Provider Modal -->
   <div id="renameModal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4 hidden" onclick="if(event.target===this) closeRenameModal()">
-    <div class="glass-panel bg-[#090d16]/95 border border-white/[0.12] rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-[0_25px_70px_rgba(0,0,0,0.85)] max-h-[92vh] overflow-y-auto no-scrollbar relative">
+    <div class="glass-panel bg-[#090d16]/95 border border-white/[0.12] rounded-3xl max-w-sm w-full p-5 space-y-3.5 shadow-[0_25px_70px_rgba(0,0,0,0.85)] max-h-[92vh] overflow-y-auto no-scrollbar relative">
       <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
       <div class="flex items-center justify-between border-b border-white/[0.08] pb-3">
-        <h3 class="text-sm font-bold text-white flex items-center">
-          <i class="fa-solid fa-pen-to-square mr-2 text-indigo-400"></i> Rename Account / Key
+        <h3 id="renameModalTitle" class="text-sm font-bold text-white flex items-center">
+          <i class="fa-solid fa-pen-to-square mr-2 text-indigo-400"></i> Edit Account / Provider
         </h3>
         <button onclick="closeRenameModal()" class="w-7 h-7 rounded-lg glass-pill flex items-center justify-center text-slate-400 hover:text-white transition">
           <i class="fa-solid fa-xmark text-xs"></i>
@@ -2165,7 +2216,22 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       </div>
       <div>
         <label class="text-[11px] text-slate-400 block mb-1 font-medium">Display Name</label>
-        <input type="text" id="renameInput" class="w-full bg-slate-900/60 backdrop-blur-md border border-white/[0.08] focus:border-indigo-400 rounded-xl px-3 py-2 text-white text-xs focus:outline-none transition" placeholder="e.g. Personal Gemini Key" onkeydown="if(event.key==='Enter') submitRenameModal(); if(event.key==='Escape') closeRenameModal();">
+        <input type="text" id="renameInput" class="w-full bg-slate-900/60 backdrop-blur-md border border-white/[0.08] focus:border-indigo-400 rounded-xl px-3 py-2 text-white text-xs focus:outline-none transition" placeholder="e.g. Personal Account" onkeydown="if(event.key==='Enter') submitRenameModal(); if(event.key==='Escape') closeRenameModal();">
+      </div>
+
+      <div id="renameEmailGroup" class="hidden">
+        <label class="text-[11px] text-slate-400 block mb-1 font-medium">Email / Label</label>
+        <input type="text" id="renameEmailInput" class="w-full bg-slate-900/60 backdrop-blur-md border border-white/[0.08] focus:border-indigo-400 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none transition" placeholder="user@example.com" onkeydown="if(event.key==='Enter') submitRenameModal(); if(event.key==='Escape') closeRenameModal();">
+      </div>
+
+      <div id="renameBaseUrlGroup" class="hidden">
+        <label class="text-[11px] text-slate-400 block mb-1 font-medium">Base URL</label>
+        <input type="text" id="renameBaseUrlInput" class="w-full bg-slate-900/60 backdrop-blur-md border border-white/[0.08] focus:border-indigo-400 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none transition" placeholder="https://api.openai.com/v1" onkeydown="if(event.key==='Enter') submitRenameModal(); if(event.key==='Escape') closeRenameModal();">
+      </div>
+
+      <div id="renameApiKeyGroup" class="hidden">
+        <label class="text-[11px] text-slate-400 block mb-1 font-medium">API Key / Token <span class="text-slate-500 font-normal">(leave blank to keep current)</span></label>
+        <input type="password" id="renameApiKeyInput" class="w-full bg-slate-900/60 backdrop-blur-md border border-white/[0.08] focus:border-indigo-400 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none transition" placeholder="Paste new key / token (optional)" onkeydown="if(event.key==='Enter') submitRenameModal(); if(event.key==='Escape') closeRenameModal();">
       </div>
 
       <div>
@@ -4166,15 +4232,17 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         const qDetails = acc.quota_details || {};
         const geminiQ = qDetails.gemini || { percent: 100, fraction: 1.0 };
         const claudeQ = qDetails['3p'] || qDetails.claude || { percent: 100, fraction: 1.0 };
+        const claudeAvailable = claudeQ.available !== false && claudeQ.window !== 'n/a';
 
         const geminiPct = Math.round(geminiQ.percent ?? (geminiQ.fraction * 100));
-        const claudePct = Math.round(claudeQ.percent ?? (claudeQ.fraction * 100));
+        const claudePct = claudeAvailable ? Math.round(claudeQ.percent ?? (claudeQ.fraction * 100)) : 0;
 
         const geminiWindow = geminiQ.window || '5h';
         const claudeWindow = claudeQ.window || 'weekly';
 
         const gemini5h = geminiQ['5h'];
         const geminiWk = geminiQ['weekly'];
+        const hasGemini5h = !gemini5h || gemini5h.available !== false;
         const gemini5hPct = gemini5h ? Math.round(gemini5h.percent ?? (gemini5h.fraction * 100)) : geminiPct;
         const geminiWkPct = geminiWk ? Math.round(geminiWk.percent ?? (geminiWk.fraction * 100)) : geminiPct;
 
@@ -4190,7 +4258,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         const claudeWkReset = claudeWk?.reset_time || (claudeWindow === 'weekly' ? claudeQ.reset_time : null);
 
         const geminiCooldown = (acc.rate_limited_models && acc.rate_limited_models.gemini) ? acc.rate_limited_models.gemini : (geminiQ.cooldown_seconds || 0);
-        const claudeCooldown = (acc.rate_limited_models && (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude)) ? (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude) : (claudeQ.cooldown_seconds || 0);
+        const claudeCooldown = claudeAvailable ? ((acc.rate_limited_models && (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude)) ? (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude) : (claudeQ.cooldown_seconds || 0)) : 0;
         const maxCooldown = Math.max(
           acc.rate_limited_models && Object.keys(acc.rate_limited_models).length > 0
             ? Math.max(0, ...Object.values(acc.rate_limited_models))
@@ -4210,17 +4278,17 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           const m = Math.round((s % 3600) / 60);
           return m > 0 ? `${h}h ${m}m` : `${h}h`;
         };
-        const isRateLimited = (geminiCooldown > 0 && claudeCooldown > 0) || (Boolean(acc.rate_limited) && geminiPct <= 0 && claudePct <= 0);
-        const isExhausted = (geminiPct <= 0 && claudePct <= 0);
+        const isRateLimited = (geminiCooldown > 0 && (!claudeAvailable || claudeCooldown > 0)) || (Boolean(acc.rate_limited) && geminiPct <= 0 && (!claudeAvailable || claudePct <= 0));
+        const isExhausted = (geminiPct <= 0 && (!claudeAvailable || claudePct <= 0));
 
         let statusBadge = '';
         if (isExhausted) {
           statusBadge = '<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-red-500/10 text-red-400 border border-red-500/20">Exhausted</span>';
         } else if (isRateLimited) {
           statusBadge = `<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center gap-1"><i class="fa-solid fa-clock-rotate-left text-[9px]"></i>Cooldown (${formatCooldown(maxCooldown)})</span>`;
-        } else if (geminiPct > 20 && claudePct > 20) {
+        } else if (geminiPct > 20 && (!claudeAvailable || claudePct > 20)) {
           statusBadge = '<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Ready</span>';
-        } else if (geminiPct > 0 || claudePct > 0) {
+        } else if (geminiPct > 0 || (claudeAvailable && claudePct > 0)) {
           statusBadge = '<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">Active (Partial)</span>';
         } else {
           statusBadge = '<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">Constrained</span>';
@@ -4254,42 +4322,56 @@ https://your-tunnel.trycloudflare.com/v1</pre>
               <div class="w-full h-2 bg-black/40 rounded-full overflow-hidden mt-1 border border-white/[0.06] shadow-inner">
                 <div class="h-full ${geminiPct <= 0 ? 'bg-red-500' : (geminiPct > 30 ? 'bg-indigo-500' : 'bg-amber-500')} rounded-full transition-all" style="width: ${Math.max(0, Math.min(100, geminiPct))}%"></div>
               </div>
-              <div class="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-400 pt-0.5">
-                <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center">
-                  <span class="text-slate-500">5h: <b class="${gemini5hPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${gemini5hPct}%</b></span>
-                  <span class="text-[9px] text-slate-400">${formatResetBadge(gemini5hReset, gemini5hPct, '5h')}</span>
+              ${hasGemini5h ? `
+                <div class="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-400 pt-0.5">
+                  <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center">
+                    <span class="text-slate-500">5h: <b class="${gemini5hPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${gemini5hPct}%</b></span>
+                    <span class="text-[9px] text-slate-400">${formatResetBadge(gemini5hReset, gemini5hPct, '5h')}</span>
+                  </div>
+                  <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center">
+                    <span class="text-slate-500">Wk: <b class="${geminiWkPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${geminiWkPct}%</b></span>
+                    <span class="text-[9px] text-slate-400">${formatResetBadge(geminiWkReset, geminiWkPct, 'Wk')}</span>
+                  </div>
                 </div>
-                <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center">
-                  <span class="text-slate-500">Wk: <b class="${geminiWkPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${geminiWkPct}%</b></span>
+              ` : `
+                <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center text-[10px] font-mono text-slate-400">
+                  <span class="text-slate-500">Weekly: <b class="${geminiWkPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${geminiWkPct}%</b></span>
                   <span class="text-[9px] text-slate-400">${formatResetBadge(geminiWkReset, geminiWkPct, 'Wk')}</span>
                 </div>
-              </div>
+              `}
             </div>
 
             <!-- Claude & GPT 3P Dual Window Quota -->
-            <div class="space-y-1.5 pt-1">
-              <div class="flex justify-between text-xs text-slate-400">
-                <span class="flex items-center space-x-1.5">
-                  <i class="fa-solid fa-brain text-purple-400 text-[11px]"></i>
-                  <span class="font-medium text-slate-300">Claude & GPT</span>
-                  <span class="text-[9px] px-1.5 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08] text-purple-300 font-mono">${claudeWindow === '5h' ? '5h Window' : 'Weekly Cap'}</span>
-                </span>
-                <span class="font-bold font-mono ${claudePct <= 0 ? 'text-red-400' : (claudePct > 20 ? 'text-slate-200' : 'text-amber-400')}">${claudePct}%</span>
-              </div>
-              <div class="w-full h-2 bg-black/40 rounded-full overflow-hidden mt-1 border border-white/[0.06] shadow-inner">
-                <div class="h-full ${claudePct <= 0 ? 'bg-red-500' : (claudePct > 30 ? 'bg-purple-500' : 'bg-amber-500')} rounded-full transition-all" style="width: ${Math.max(0, Math.min(100, claudePct))}%"></div>
-              </div>
-              <div class="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-400 pt-0.5">
-                <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center">
-                  <span class="text-slate-500">5h: <b class="${claude5hPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${claude5hPct}%</b></span>
-                  <span class="text-[9px] text-slate-400">${formatResetBadge(claude5hReset, claude5hPct, '5h')}</span>
+            ${claudeAvailable ? `
+              <div class="space-y-1.5 pt-1">
+                <div class="flex justify-between text-xs text-slate-400">
+                  <span class="flex items-center space-x-1.5">
+                    <i class="fa-solid fa-brain text-purple-400 text-[11px]"></i>
+                    <span class="font-medium text-slate-300">Claude & GPT</span>
+                    <span class="text-[9px] px-1.5 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08] text-purple-300 font-mono">${claudeWindow === '5h' ? '5h Window' : 'Weekly Cap'}</span>
+                  </span>
+                  <span class="font-bold font-mono ${claudePct <= 0 ? 'text-red-400' : (claudePct > 20 ? 'text-slate-200' : 'text-amber-400')}">${claudePct}%</span>
                 </div>
-                <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center">
-                  <span class="text-slate-500">Wk: <b class="${claudeWkPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${claudeWkPct}%</b></span>
-                  <span class="text-[9px] text-slate-400">${formatResetBadge(claudeWkReset, claudeWkPct, 'Wk')}</span>
+                <div class="w-full h-2 bg-black/40 rounded-full overflow-hidden mt-1 border border-white/[0.06] shadow-inner">
+                  <div class="h-full ${claudePct <= 0 ? 'bg-red-500' : (claudePct > 30 ? 'bg-purple-500' : 'bg-amber-500')} rounded-full transition-all" style="width: ${Math.max(0, Math.min(100, claudePct))}%"></div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-400 pt-0.5">
+                  <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center">
+                    <span class="text-slate-500">5h: <b class="${claude5hPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${claude5hPct}%</b></span>
+                    <span class="text-[9px] text-slate-400">${formatResetBadge(claude5hReset, claude5hPct, '5h')}</span>
+                  </div>
+                  <div class="bg-black/30 px-2 py-1 rounded-lg border border-white/[0.05] flex justify-between items-center">
+                    <span class="text-slate-500">Wk: <b class="${claudeWkPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${claudeWkPct}%</b></span>
+                    <span class="text-[9px] text-slate-400">${formatResetBadge(claudeWkReset, claudeWkPct, 'Wk')}</span>
+                  </div>
                 </div>
               </div>
-            </div>
+            ` : `
+              <div class="pt-1 flex items-center justify-between text-[11px] text-slate-500 bg-black/20 px-2.5 py-1.5 rounded-lg border border-white/[0.04]">
+                <span class="flex items-center gap-1.5"><i class="fa-solid fa-brain text-slate-500 text-[10px]"></i><span>Claude & GPT</span></span>
+                <span class="font-mono text-[10px]">Not on Free Tier</span>
+              </div>
+            `}
           </div>
         `;
       });
@@ -4319,6 +4401,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       let sumGeminiPct = 0;
       let sumClaudePct = 0;
       let oauthWithQuotaCount = 0;
+      let oauthWithClaudeCount = 0;
 
       rawAccountsData.forEach(acc => {
         const isEnabled = acc.enabled !== false;
@@ -4329,8 +4412,9 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         const qDetails = acc.quota_details || {};
         const geminiQ = qDetails.gemini || { percent: 100, fraction: 1.0 };
         const claudeQ = qDetails['3p'] || qDetails.claude || { percent: 100, fraction: 1.0 };
+        const claudeAvailable = claudeQ.available !== false && claudeQ.window !== 'n/a';
         const geminiPct = Math.round(geminiQ.percent ?? (geminiQ.fraction * 100));
-        const claudePct = Math.round(claudeQ.percent ?? (claudeQ.fraction * 100));
+        const claudePct = claudeAvailable ? Math.round(claudeQ.percent ?? (claudeQ.fraction * 100)) : 0;
 
         if (isWeb) totalWeb++;
         else if (isApiKey) totalApiKey++;
@@ -4338,19 +4422,22 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           totalOAuth++;
           if (isEnabled) {
             sumGeminiPct += geminiPct;
-            sumClaudePct += claudePct;
             oauthWithQuotaCount++;
+            if (claudeAvailable) {
+              sumClaudePct += claudePct;
+              oauthWithClaudeCount++;
+            }
           }
         }
 
-        if (!isApiKey && !isWeb && (geminiPct <= 0 && claudePct <= 0)) {
+        if (!isApiKey && !isWeb && (geminiPct <= 0 && (!claudeAvailable || claudePct <= 0))) {
           totalExhausted++;
         }
       });
 
       // Update KPI overview stats
       const avgGeminiQuota = oauthWithQuotaCount > 0 ? Math.round(sumGeminiPct / oauthWithQuotaCount) : 100;
-      const avgClaudeQuota = oauthWithQuotaCount > 0 ? Math.round(sumClaudePct / oauthWithQuotaCount) : 100;
+      const avgClaudeQuota = oauthWithClaudeCount > 0 ? Math.round(sumClaudePct / oauthWithClaudeCount) : null;
       const kpiTotalReqs = document.getElementById('kpiTotalRequests');
       const kpiGeminiPool = document.getElementById('kpiPoolHealth');
       const kpiClaudePool = document.getElementById('kpiClaudePoolHealth');
@@ -4360,8 +4447,13 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         kpiGeminiPool.className = `text-base sm:text-xl font-bold font-mono mt-0.5 truncate ${avgGeminiQuota > 50 ? 'text-emerald-400' : (avgGeminiQuota > 20 ? 'text-amber-400' : 'text-red-400')}`;
       }
       if (kpiClaudePool) {
-        kpiClaudePool.innerText = `${avgClaudeQuota}%`;
-        kpiClaudePool.className = `text-base sm:text-xl font-bold font-mono mt-0.5 truncate ${avgClaudeQuota > 50 ? 'text-emerald-400' : (avgClaudeQuota > 20 ? 'text-amber-400' : 'text-red-400')}`;
+        if (avgClaudeQuota === null) {
+          kpiClaudePool.innerText = 'N/A';
+          kpiClaudePool.className = 'text-base sm:text-xl font-bold font-mono mt-0.5 truncate text-slate-400';
+        } else {
+          kpiClaudePool.innerText = `${avgClaudeQuota}%`;
+          kpiClaudePool.className = `text-base sm:text-xl font-bold font-mono mt-0.5 truncate ${avgClaudeQuota > 50 ? 'text-emerald-400' : (avgClaudeQuota > 20 ? 'text-amber-400' : 'text-red-400')}`;
+        }
       }
 
       // Partition external providers by company
@@ -4410,11 +4502,10 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           const qDetails = acc.quota_details || {};
           const geminiQ = qDetails.gemini || { percent: 100, fraction: 1.0 };
           const claudeQ = qDetails['3p'] || qDetails.claude || { percent: 100, fraction: 1.0 };
-          const argonQ = qDetails.argon || null;
+          const claudeAvailable = claudeQ.available !== false && claudeQ.window !== 'n/a';
           const geminiPct = Math.round(geminiQ.percent ?? (geminiQ.fraction * 100));
-          const claudePct = Math.round(claudeQ.percent ?? (claudeQ.fraction * 100));
-          const argonPct = (argonQ && argonQ.has_dedicated_bucket) ? Math.round(argonQ.percent ?? (argonQ.fraction * 100)) : 0;
-          if (geminiPct > 0 || claudePct > 0 || argonPct > 0) return false;
+          const claudePct = claudeAvailable ? Math.round(claudeQ.percent ?? (claudeQ.fraction * 100)) : 0;
+          if (geminiPct > 0 || (claudeAvailable && claudePct > 0)) return false;
         }
 
         if (searchQ) {
@@ -4437,8 +4528,10 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             const q = acc.quota_details || {};
             const gQ = q.gemini || {};
             const cQ = q['3p'] || q.claude || {};
+            const cAvail = cQ.available !== false && cQ.window !== 'n/a';
             const g5h = gQ['5h'] != null ? Math.round(gQ['5h'].percent ?? (gQ['5h'].fraction * 100)) : (gQ.percent ?? 100);
             const gWk = gQ['weekly'] != null ? Math.round(gQ['weekly'].percent ?? (gQ['weekly'].fraction * 100)) : (gQ.percent ?? 100);
+            if (!cAvail) return Math.min(g5h, gWk);
             const c5h = cQ['5h'] != null ? Math.round(cQ['5h'].percent ?? (cQ['5h'].fraction * 100)) : (cQ.percent ?? 100);
             const cWk = cQ['weekly'] != null ? Math.round(cQ['weekly'].percent ?? (cQ['weekly'].fraction * 100)) : (cQ.percent ?? 100);
             return (Math.min(g5h, gWk) + Math.min(c5h, cWk)) / 2;
@@ -5083,7 +5176,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           id: 'deepseek',
           url: 'https://api.deepseek.com',
           key: '',
-          models: 'deepseek-chat, deepseek-reasoner',
+          models: 'deepseek-flash, deepseek-v4-pro',
           showDiscover: false
         },
         groq: {
@@ -5466,6 +5559,9 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                 <div class="min-w-0">
                   <div class="flex items-center space-x-1.5 flex-wrap gap-y-0.5">
                     <h4 class="text-xs sm:text-sm font-bold text-white tracking-tight truncate">${safePName}</h4>
+                    <button onclick="openEditProviderModal('${safePidJs}')" class="text-slate-400 hover:text-indigo-400 p-0.5 transition shrink-0" title="Edit provider name / URL / key">
+                      <i class="fa-solid fa-pen-to-square text-[10px] sm:text-[11px]"></i>
+                    </button>
                     <span class="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-white/[0.05] text-slate-300 border border-white/[0.08]">${safePidHtml}</span>
                     ${categoryBadge}
                     ${!isEnabled ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full glass-pill text-slate-400 font-medium font-mono shrink-0">Paused</span>' : ''}
@@ -5554,8 +5650,9 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       return `
         <tr class="hover:bg-white/[0.03] transition border-b border-white/[0.05] ${!isEnabled ? 'opacity-50' : ''}">
           <td class="px-4 py-3.5">
-            <div class="font-bold text-white flex items-center gap-2">
+            <div class="font-bold text-white flex items-center gap-1.5">
               <span class="truncate max-w-[180px]">${escapeHtml(p.name || p.id)}</span>
+              <button onclick="openEditProviderModal('${safePidJs}')" class="text-slate-400 hover:text-indigo-400 transition shrink-0" title="Edit provider"><i class="fa-solid fa-pen-to-square text-[10px]"></i></button>
               <span class="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-white/[0.05] text-slate-300 border border-white/[0.08]">${safePidHtml}</span>
             </div>
             <div class="text-[10px] text-slate-400 font-mono truncate max-w-[260px] mt-0.5">${escapeHtml(p.base_url)}</div>
@@ -5956,32 +6053,34 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       const qDetails = acc.quota_details || {};
       const geminiQ = qDetails.gemini || { percent: 100, fraction: 1.0 };
       const claudeQ = qDetails['3p'] || qDetails.claude || { percent: 100, fraction: 1.0 };
+      const claudeAvailable = claudeQ.available !== false && claudeQ.window !== 'n/a';
       const geminiPct = Math.round(geminiQ.percent ?? (geminiQ.fraction * 100));
-      const claudePct = Math.round(claudeQ.percent ?? (claudeQ.fraction * 100));
+      const claudePct = claudeAvailable ? Math.round(claudeQ.percent ?? (claudeQ.fraction * 100)) : 0;
 
       const geminiWindow = geminiQ.window || '5h';
       const claudeWindow = claudeQ.window || 'weekly';
 
       const geminiWk = geminiQ['weekly'];
       const gemini5h = geminiQ['5h'];
+      const hasGemini5h = !gemini5h || gemini5h.available !== false;
       const claude5h = claudeQ['5h'];
       const claudeWk = claudeQ['weekly'];
 
-      const gemini5hPct = gemini5h != null ? Math.round(gemini5h.percent ?? (gemini5h.fraction * 100)) : (geminiWindow === '5h' ? geminiPct : 100);
-      const geminiWkPct = geminiWk != null ? Math.round(geminiWk.percent ?? (geminiWk.fraction * 100)) : (geminiWindow === 'weekly' ? geminiPct : 100);
-      const claude5hPct = claude5h != null ? Math.round(claude5h.percent ?? (claude5h.fraction * 100)) : (claudeWindow === '5h' ? claudePct : 100);
-      const claudeWkPct = claudeWk != null ? Math.round(claudeWk.percent ?? (claudeWk.fraction * 100)) : (claudeWindow === 'weekly' ? claudePct : 100);
+      const gemini5hPct = gemini5h ? Math.round(gemini5h.percent ?? (gemini5h.fraction * 100)) : (geminiWindow === '5h' ? geminiPct : 100);
+      const geminiWkPct = geminiWk ? Math.round(geminiWk.percent ?? (geminiWk.fraction * 100)) : (geminiWindow === 'weekly' ? geminiPct : 100);
+      const claude5hPct = claude5h ? Math.round(claude5h.percent ?? (claude5h.fraction * 100)) : (claudeWindow === '5h' ? claudePct : 100);
+      const claudeWkPct = claudeWk ? Math.round(claudeWk.percent ?? (claudeWk.fraction * 100)) : (claudeWindow === 'weekly' ? claudePct : 100);
 
       const geminiResetBadge = formatResetBadge(geminiQ.reset_time, geminiPct, geminiWindow === 'weekly' ? 'Wk' : '5h');
       const claudeResetBadge = formatResetBadge(claudeQ.reset_time, claudePct, claudeWindow === '5h' ? '5h' : 'Wk');
 
-      const geminiIsExhausted = (geminiWkPct <= 0 || gemini5hPct <= 0);
+      const geminiIsExhausted = hasGemini5h ? (geminiWkPct <= 0 || gemini5hPct <= 0) : (geminiWkPct <= 0);
       const geminiCooldown = (acc.rate_limited_models && acc.rate_limited_models.gemini) ? acc.rate_limited_models.gemini : (geminiQ.cooldown_seconds || 0);
       const geminiIsRateLimited = geminiCooldown > 0 || (Boolean(geminiQ.is_rate_limited) && !geminiIsExhausted);
 
-      const claudeIsExhausted = (claudeWkPct <= 0 || claude5hPct <= 0);
-      const claudeCooldown = (acc.rate_limited_models && (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude)) ? (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude) : (claudeQ.cooldown_seconds || 0);
-      const claudeIsRateLimited = claudeCooldown > 0 || (Boolean(claudeQ.is_rate_limited) && !claudeIsExhausted);
+      const claudeIsExhausted = claudeAvailable ? (claudeWkPct <= 0 || claude5hPct <= 0) : false;
+      const claudeCooldown = claudeAvailable ? ((acc.rate_limited_models && (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude)) ? (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude) : (claudeQ.cooldown_seconds || 0)) : 0;
+      const claudeIsRateLimited = claudeAvailable ? (claudeCooldown > 0 || (Boolean(claudeQ.is_rate_limited) && !claudeIsExhausted)) : false;
 
       const maxAccountCooldown = Math.max(
         acc.rate_limited_models && Object.keys(acc.rate_limited_models).length > 0 ? Math.max(0, ...Object.values(acc.rate_limited_models)) : 0,
@@ -6101,14 +6200,15 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         }
       } else {
         quotaSectionHtml = `
-          <div class="grid grid-cols-2 gap-2 text-xs pt-1">
+          <div class="grid ${claudeAvailable ? 'grid-cols-2' : 'grid-cols-1'} gap-2 text-xs pt-1">
             <!-- Gemini Models Box -->
-            <div class="p-3 rounded-xl glass-well space-y-2 flex flex-col justify-between" title="${esc(geminiQ.description || 'Gemini Models (Neon, Carbon, Argon, Hydrogen, Orchestrator, 3.8 Flash): Weekly + 5-Hour Limits')}">
+            <div class="p-3 rounded-xl glass-well space-y-2 flex flex-col justify-between" title="${esc(geminiQ.description || 'Gemini Models (Neon, Carbon, Hydrogen, Orchestrator, 3.8 Flash): Weekly / 5-Hour Limits')}">
               <div class="space-y-1.5">
                 <div class="flex justify-between text-[11px] items-center border-b border-white/[0.06] pb-1.5">
                   <span class="text-slate-200 font-semibold flex items-center gap-1.5">
                     <i class="fa-brands fa-google text-blue-400 text-[10px]"></i>
                     <span>Gemini</span>
+                    ${!claudeAvailable ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 border border-white/[0.06] font-mono">Free Tier · Gemini Only</span>' : ''}
                   </span>
                   <button onclick="openQuotaModal('${safeAccIdJs}')" class="text-[10px] text-blue-400 hover:text-blue-300 font-medium flex items-center gap-1 transition" title="View official agy Models & Quota">
                     <i class="fa-solid fa-chart-pie text-[9px]"></i><span>Quota</span>
@@ -6123,6 +6223,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                     <div class="h-full rounded-full transition-all duration-300 ${geminiWkPct <= 0 ? 'bg-red-500' : (geminiWkPct > 30 ? 'bg-gradient-to-r from-blue-500 to-indigo-500 shadow-[0_0_8px_rgba(59,130,246,0.35)]' : 'bg-gradient-to-r from-amber-500 to-yellow-400')}" style="width: ${Math.max(0, Math.min(100, geminiWkPct))}%"></div>
                   </div>
                 </div>
+                ${hasGemini5h ? `
                 <div>
                   <div class="flex justify-between text-[11px] items-center text-slate-400">
                     <span class="truncate">5-Hour Limit</span>
@@ -6132,6 +6233,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                     <div class="h-full rounded-full transition-all duration-300 ${gemini5hPct <= 0 ? 'bg-red-500' : (gemini5hPct > 30 ? 'bg-gradient-to-r from-cyan-400 to-teal-400 shadow-[0_0_8px_rgba(6,182,212,0.35)]' : 'bg-gradient-to-r from-amber-500 to-yellow-400')}" style="width: ${Math.max(0, Math.min(100, gemini5hPct))}%"></div>
                   </div>
                 </div>
+                ` : ''}
               </div>
               <div class="text-[10px] flex justify-between items-center text-slate-400 pt-1.5 border-t border-white/[0.06]">
                 <span class="text-[10px] text-slate-400 truncate">${
@@ -6145,6 +6247,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
               </div>
             </div>
 
+            ${claudeAvailable ? `
             <!-- Claude & GPT Models Box -->
             <div class="p-3 rounded-xl glass-well space-y-2 flex flex-col justify-between" title="${esc(claudeQ.description || 'Claude & GPT Models (Opus 5.5, Sonnet 5.5, GPT-OSS 120B): Weekly + 5-Hour Limits')}">
               <div class="space-y-1.5">
@@ -6187,6 +6290,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                 <span class="${claudeIsExhausted ? 'text-red-400 font-semibold' : (claudeCooldown > 0 ? 'text-amber-400' : 'text-slate-400')}">${esc(claudeResetBadge)}</span>
               </div>
             </div>
+            ` : ''}
           </div>
         `;
       }
@@ -6213,12 +6317,11 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       }
 
       // Tier / Subscription Badge
-      const hasArgon = Boolean(qDetails && qDetails.argon && qDetails.argon.has_dedicated_bucket);
       const tierDisplay = (acc.licenses && acc.licenses[0] && acc.licenses[0].tierDisplayName) || acc.tier_badge || acc.tier_name || '';
       let tid = acc.tier_id || (acc.tier_info ? acc.tier_info.id : (isApiKey ? 'api-key' : (isWeb ? 'gemini-web' : 'free-tier')));
       if (tid === 'free-tier' && !isApiKey && !isWeb) {
         if (tierDisplay.toLowerCase().includes('ultra')) tid = 'g1-ultra-tier';
-        else if (tierDisplay.toLowerCase().includes('pro') || hasArgon) tid = 'g1-pro-tier';
+        else if (tierDisplay.toLowerCase().includes('pro')) tid = 'g1-pro-tier';
         else if (tierDisplay.toLowerCase().includes('enterprise') || acc.is_gcp_tos) tid = 'standard-tier';
       }
 
@@ -6291,7 +6394,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                   ${gcpTosBadgeHtml}
                   ${aiCreditsBadgeHtml}
                   ${agyActiveCardBadge}
-                  ${(!isApiKey && !isWeb && geminiIsExhausted && claudeIsExhausted) ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 font-semibold border border-red-500/30 shrink-0">Exhausted</span>' : ''}
+                  ${(!isApiKey && !isWeb && geminiIsExhausted && (!claudeAvailable || claudeIsExhausted)) ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 font-semibold border border-red-500/30 shrink-0">Exhausted</span>' : ''}
                   ${!isEnabled ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full glass-pill text-slate-400 font-medium font-mono shrink-0">Paused</span>' : ''}
                 </div>
                 <div class="text-[11px] sm:text-xs text-slate-400 font-mono truncate flex items-center space-x-1.5 mt-0.5 cursor-pointer hover:text-slate-200" onclick="copySnippetText('${escJs(acc.email)}', 'Email copied!')" title="Click to copy email">
@@ -6311,18 +6414,18 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           ${quotaSectionHtml}
 
           ${!isWeb && !isApiKey ? `
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
-              <button onclick="openQuotaModal('${safeAccIdJs}')" class="py-1.5 px-2 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 font-medium text-[11px] transition border border-purple-500/25 flex items-center justify-center gap-1.5 shadow-sm" title="View official agy Models & Quota format">
-                <i class="fa-solid fa-chart-pie text-[10px]"></i><span>Quota</span>
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              <button onclick="openQuotaModal('${safeAccIdJs}')" class="flex-1 min-w-fit whitespace-nowrap py-1.5 px-2.5 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 font-medium text-[11px] transition border border-purple-500/25 flex items-center justify-center gap-1.5 shadow-sm" title="View official agy Models & Quota format">
+                <i class="fa-solid fa-chart-pie text-[10px] shrink-0"></i><span>Quota</span>
               </button>
-              <button onclick="openPlaygroundForAccount('${safeAccIdJs}')" class="py-1.5 px-2 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 font-medium text-[11px] transition border border-indigo-500/25 flex items-center justify-center gap-1.5 shadow-sm" title="Test in Playground">
-                <i class="fa-solid fa-terminal text-[10px]"></i><span>Playground</span>
+              <button onclick="openPlaygroundForAccount('${safeAccIdJs}')" class="flex-1 min-w-fit whitespace-nowrap py-1.5 px-2.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 font-medium text-[11px] transition border border-indigo-500/25 flex items-center justify-center gap-1.5 shadow-sm" title="Test in Playground">
+                <i class="fa-solid fa-terminal text-[10px] shrink-0"></i><span>Playground</span>
               </button>
-              <button onclick="testAccount('${safeAccIdJs}')" class="py-1.5 px-2 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-300 font-medium text-[11px] transition border border-teal-500/25 flex items-center justify-center gap-1.5 shadow-sm" title="Test connection">
-                <i class="fa-solid fa-vial-circle-check text-[10px]"></i><span>Test</span>
+              <button onclick="testAccount('${safeAccIdJs}')" class="flex-1 min-w-fit whitespace-nowrap py-1.5 px-2.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-300 font-medium text-[11px] transition border border-teal-500/25 flex items-center justify-center gap-1.5 shadow-sm" title="Test connection">
+                <i class="fa-solid fa-vial-circle-check text-[10px] shrink-0"></i><span>Test</span>
               </button>
-              <button onclick="openActivateSessionModal('${safeAccIdJs}')" class="py-1.5 px-2 rounded-xl ${isCliActive ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.2)]' : (isHubActive ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.2)]' : (isIdeActive ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 shadow-[0_0_12px_rgba(168,85,247,0.2)]' : 'bg-white/[0.03] hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 border-white/[0.08] hover:border-emerald-500/30'))} font-medium text-[11px] transition border flex items-center justify-center gap-1.5 shadow-sm" title="Activate this account in Antigravity (CLI / Hub / IDE)">
-                <i class="fa-solid ${isCliActive ? 'fa-terminal text-emerald-400' : (isHubActive ? 'fa-globe text-cyan-400' : (isIdeActive ? 'fa-code text-purple-400' : 'fa-user-check text-[10px]'))}"></i><span class="truncate">${agyActiveBadges.length > 0 ? ('In ' + agyActiveBadges.join('+')) : 'Activate'}</span>
+              <button onclick="openActivateSessionModal('${safeAccIdJs}')" class="flex-1 min-w-fit whitespace-nowrap py-1.5 px-2.5 rounded-xl ${isCliActive ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.2)]' : (isHubActive ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.2)]' : (isIdeActive ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 shadow-[0_0_12px_rgba(168,85,247,0.2)]' : 'bg-white/[0.03] hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 border-white/[0.08] hover:border-emerald-500/30'))} font-medium text-[11px] transition border flex items-center justify-center gap-1.5 shadow-sm" title="Activate this account in Antigravity (CLI / Hub / IDE)">
+                <i class="fa-solid shrink-0 ${isCliActive ? 'fa-terminal text-emerald-400' : (isHubActive ? 'fa-globe text-cyan-400' : (isIdeActive ? 'fa-code text-purple-400' : 'fa-user-check text-[10px]'))}"></i><span>${agyActiveBadges.length > 0 ? ('In ' + agyActiveBadges.join('+')) : 'Activate'}</span>
               </button>
             </div>
           ` : ''}
@@ -6351,29 +6454,31 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       const qDetails = acc.quota_details || {};
       const geminiQ = qDetails.gemini || { percent: 100, fraction: 1.0 };
       const claudeQ = qDetails['3p'] || qDetails.claude || { percent: 100, fraction: 1.0 };
+      const claudeAvailable = claudeQ.available !== false && claudeQ.window !== 'n/a';
       const geminiPct = Math.round(geminiQ.percent ?? (geminiQ.fraction * 100));
-      const claudePct = Math.round(claudeQ.percent ?? (claudeQ.fraction * 100));
+      const claudePct = claudeAvailable ? Math.round(claudeQ.percent ?? (claudeQ.fraction * 100)) : 0;
 
       const geminiWindow = geminiQ.window || '5h';
       const claudeWindow = claudeQ.window || 'weekly';
 
       const geminiWk = geminiQ['weekly'];
       const gemini5h = geminiQ['5h'];
+      const hasGemini5h = !gemini5h || gemini5h.available !== false;
       const claude5h = claudeQ['5h'];
       const claudeWk = claudeQ['weekly'];
 
-      const gemini5hPct = gemini5h != null ? Math.round(gemini5h.percent ?? (gemini5h.fraction * 100)) : (geminiWindow === '5h' ? geminiPct : 100);
-      const geminiWkPct = geminiWk != null ? Math.round(geminiWk.percent ?? (geminiWk.fraction * 100)) : (geminiWindow === 'weekly' ? geminiPct : 100);
-      const claude5hPct = claude5h != null ? Math.round(claude5h.percent ?? (claude5h.fraction * 100)) : (claudeWindow === '5h' ? claudePct : 100);
-      const claudeWkPct = claudeWk != null ? Math.round(claudeWk.percent ?? (claudeWk.fraction * 100)) : (claudeWindow === 'weekly' ? claudePct : 100);
+      const gemini5hPct = gemini5h ? Math.round(gemini5h.percent ?? (gemini5h.fraction * 100)) : (geminiWindow === '5h' ? geminiPct : 100);
+      const geminiWkPct = geminiWk ? Math.round(geminiWk.percent ?? (geminiWk.fraction * 100)) : (geminiWindow === 'weekly' ? geminiPct : 100);
+      const claude5hPct = claude5h ? Math.round(claude5h.percent ?? (claude5h.fraction * 100)) : (claudeWindow === '5h' ? claudePct : 100);
+      const claudeWkPct = claudeWk ? Math.round(claudeWk.percent ?? (claudeWk.fraction * 100)) : (claudeWindow === 'weekly' ? claudePct : 100);
 
       const geminiResetBadge = formatResetBadge(geminiQ.reset_time, geminiPct, geminiWindow === 'weekly' ? 'Wk' : '5h');
       const claudeResetBadge = formatResetBadge(claudeQ.reset_time, claudePct, claudeWindow === '5h' ? '5h' : 'Wk');
 
-      const geminiIsExhausted = (geminiWkPct <= 0 || gemini5hPct <= 0);
+      const geminiIsExhausted = hasGemini5h ? (geminiWkPct <= 0 || gemini5hPct <= 0) : (geminiWkPct <= 0);
       const geminiCooldown = (acc.rate_limited_models && acc.rate_limited_models.gemini) ? acc.rate_limited_models.gemini : (geminiQ.cooldown_seconds || 0);
-      const claudeIsExhausted = (claudeWkPct <= 0 || claude5hPct <= 0);
-      const claudeCooldown = (acc.rate_limited_models && (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude)) ? (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude) : (claudeQ.cooldown_seconds || 0);
+      const claudeIsExhausted = claudeAvailable ? (claudeWkPct <= 0 || claude5hPct <= 0) : false;
+      const claudeCooldown = claudeAvailable ? ((acc.rate_limited_models && (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude)) ? (acc.rate_limited_models['3p'] || acc.rate_limited_models.claude) : (claudeQ.cooldown_seconds || 0)) : 0;
       const maxAccountCooldown = Math.max(
         acc.rate_limited_models && Object.keys(acc.rate_limited_models).length > 0 ? Math.max(0, ...Object.values(acc.rate_limited_models)) : 0,
         geminiCooldown,
@@ -6412,7 +6517,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       const rowTid = acc.tier_id || (acc.tier_info ? acc.tier_info.id : (isApiKey ? 'api-key' : (isWeb ? 'gemini-web' : 'free-tier')));
       const rowTierDisplay = (acc.licenses && acc.licenses[0] && acc.licenses[0].tierDisplayName) || acc.tier_badge || acc.tier_name || '';
       const rowIsUltra = rowTid === 'g1-ultra-tier' || rowTierDisplay.toLowerCase().includes('ultra');
-      const rowIsPro = rowTid === 'g1-pro-tier' || rowTierDisplay.toLowerCase().includes('pro') || (Boolean(qDetails.argon && qDetails.argon.has_dedicated_bucket) && !isApiKey && !isWeb);
+      const rowIsPro = rowTid === 'g1-pro-tier' || rowTierDisplay.toLowerCase().includes('pro');
       const rowIsEnterprise = rowTid === 'standard-tier' || rowTierDisplay.toLowerCase().includes('enterprise');
 
       let tierBadgeHtml = '';
@@ -6480,7 +6585,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
               ${tierBadgeHtml}
               ${gcpTosBadgeHtml}
               ${aiCreditsBadgeHtml}
-              ${maxAccountCooldown > 0 ? `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono"><i class="fa-solid fa-clock-rotate-left mr-1 text-[8px]"></i>Cooldown (${formatCooldown(maxAccountCooldown)})</span>` : ((!isApiKey && !isWeb && geminiIsExhausted && claudeIsExhausted) ? '<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 border border-red-500/30 font-mono">Exhausted</span>' : '')}
+              ${maxAccountCooldown > 0 ? `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono"><i class="fa-solid fa-clock-rotate-left mr-1 text-[8px]"></i>Cooldown (${formatCooldown(maxAccountCooldown)})</span>` : ((!isApiKey && !isWeb && geminiIsExhausted && (!claudeAvailable || claudeIsExhausted)) ? '<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 border border-red-500/30 font-mono">Exhausted</span>' : '')}
               ${!isEnabled ? '<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full glass-pill text-slate-400 font-mono">Paused</span>' : ''}
             </div>
           </td>
@@ -6507,6 +6612,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                     <div class="h-full rounded-full ${geminiWkPct <= 0 ? 'bg-red-500' : (geminiWkPct > 30 ? 'bg-gradient-to-r from-blue-500 to-indigo-500' : 'bg-gradient-to-r from-amber-500 to-yellow-400')}" style="width: ${Math.max(0, Math.min(100, geminiWkPct))}%"></div>
                   </div>
                 </div>
+                ${hasGemini5h ? `
                 <div>
                   <div class="flex justify-between items-center text-[10px]">
                     <span class="text-slate-400">5h: <span class="font-bold font-mono ${gemini5hPct <= 0 ? 'text-red-400' : 'text-slate-300'}">${gemini5hPct}%</span></span>
@@ -6515,12 +6621,13 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                     <div class="h-full ${gemini5hPct <= 0 ? 'bg-red-500' : (gemini5hPct > 30 ? 'bg-cyan-500' : 'bg-amber-500')}" style="width: ${Math.max(0, Math.min(100, gemini5hPct))}%"></div>
                   </div>
                 </div>
+                ` : ''}
               </div>
             `)}
           </td>
 
           <td class="px-4 py-3 min-w-[150px]" title="${escapeHtml(claudeQ.description || 'Claude & GPT Models: Weekly + 5-Hour Limits')}">
-            ${(isApiKey || isWeb) ? '<span class="text-slate-500 text-[11px]">—</span>' : `
+            ${(isApiKey || isWeb) ? '<span class="text-slate-500 text-[11px]">—</span>' : (!claudeAvailable ? '<span class="text-slate-500 text-[11px] font-mono">N/A (Free Tier)</span>' : `
               <div class="space-y-1 cursor-pointer hover:opacity-90" onclick="openQuotaModal('${safeRowAccIdJs}')" title="Click to view official agy Models & Quota">
                 <div>
                   <div class="flex justify-between items-center text-[10px]">
@@ -6540,7 +6647,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
                   </div>
                 </div>
               </div>
-            `}
+            `)}
           </td>
 
           <td class="px-3 py-3 text-center">
@@ -6572,18 +6679,64 @@ https://your-tunnel.trycloudflare.com/v1</pre>
     }
 
     let currentRenameAccountId = null;
+    let currentRenameProviderId = null;
 
     function openRenameModal(accountId, currentName) {
       currentRenameAccountId = accountId;
+      currentRenameProviderId = null;
       const acc = (rawAccountsData || []).find(a => a.account_id === accountId);
+      const isApiKey = acc && acc.auth_method === 'api_key';
+      const titleEl = document.getElementById('renameModalTitle');
+      if (titleEl) {
+        titleEl.innerHTML = '<i class="fa-solid fa-pen-to-square mr-2 text-indigo-400"></i> Edit Account / Key';
+      }
       const inp = document.getElementById('renameInput');
+      const emailGroup = document.getElementById('renameEmailGroup');
+      const emailInp = document.getElementById('renameEmailInput');
+      const baseUrlGroup = document.getElementById('renameBaseUrlGroup');
+      const apiKeyGroup = document.getElementById('renameApiKeyGroup');
+      const apiKeyInp = document.getElementById('renameApiKeyInput');
       const proxyInp = document.getElementById('renameProxyUrlInput');
-      if (inp) {
-        inp.value = currentName || (acc ? (acc.name || acc.email) : '');
+
+      if (inp) inp.value = currentName || (acc ? (acc.name || acc.email) : '');
+      if (emailGroup) emailGroup.classList.remove('hidden');
+      if (emailInp) emailInp.value = (acc && acc.email) ? acc.email : '';
+      if (baseUrlGroup) baseUrlGroup.classList.add('hidden');
+      if (apiKeyGroup) apiKeyGroup.classList.toggle('hidden', !isApiKey);
+      if (apiKeyInp) apiKeyInp.value = '';
+      if (proxyInp) proxyInp.value = (acc && acc.proxy_url) ? acc.proxy_url : '';
+
+      document.getElementById('renameModal')?.classList.remove('hidden');
+      setTimeout(() => {
+        inp?.focus();
+        inp?.select();
+      }, 50);
+    }
+
+    function openEditProviderModal(providerId) {
+      currentRenameProviderId = providerId;
+      currentRenameAccountId = null;
+      const p = (rawProvidersData || []).find(item => item.id === providerId);
+      const titleEl = document.getElementById('renameModalTitle');
+      if (titleEl) {
+        titleEl.innerHTML = '<i class="fa-solid fa-pen-to-square mr-2 text-indigo-400"></i> Edit Provider';
       }
-      if (proxyInp) {
-        proxyInp.value = (acc && acc.proxy_url) ? acc.proxy_url : '';
-      }
+      const inp = document.getElementById('renameInput');
+      const emailGroup = document.getElementById('renameEmailGroup');
+      const baseUrlGroup = document.getElementById('renameBaseUrlGroup');
+      const baseUrlInp = document.getElementById('renameBaseUrlInput');
+      const apiKeyGroup = document.getElementById('renameApiKeyGroup');
+      const apiKeyInp = document.getElementById('renameApiKeyInput');
+      const proxyInp = document.getElementById('renameProxyUrlInput');
+
+      if (inp) inp.value = (p && (p.name || p.id)) || providerId;
+      if (emailGroup) emailGroup.classList.add('hidden');
+      if (baseUrlGroup) baseUrlGroup.classList.remove('hidden');
+      if (baseUrlInp) baseUrlInp.value = (p && p.base_url) ? p.base_url : '';
+      if (apiKeyGroup) apiKeyGroup.classList.remove('hidden');
+      if (apiKeyInp) apiKeyInp.value = '';
+      if (proxyInp) proxyInp.value = (p && p.proxy_url) ? p.proxy_url : '';
+
       document.getElementById('renameModal')?.classList.remove('hidden');
       setTimeout(() => {
         inp?.focus();
@@ -6593,30 +6746,67 @@ https://your-tunnel.trycloudflare.com/v1</pre>
 
     function closeRenameModal() {
       currentRenameAccountId = null;
+      currentRenameProviderId = null;
       document.getElementById('renameModal')?.classList.add('hidden');
     }
 
     async function submitRenameModal() {
-      if (!currentRenameAccountId) return;
       const newName = document.getElementById('renameInput')?.value?.trim();
       if (!newName) return;
       const proxyUrlVal = document.getElementById('renameProxyUrlInput')?.value?.trim();
+      const apiKeyVal = document.getElementById('renameApiKeyInput')?.value?.trim();
+
+      if (currentRenameProviderId) {
+        const baseUrlVal = document.getElementById('renameBaseUrlInput')?.value?.trim();
+        const payload = {
+          name: newName,
+          proxy_url: proxyUrlVal || '',
+        };
+        if (baseUrlVal) payload.base_url = baseUrlVal;
+        if (apiKeyVal) payload.api_key = apiKeyVal;
+        try {
+          const res = await fetch(`/api/providers/${encodeURIComponent(currentRenameProviderId)}/update`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) {
+            closeRenameModal();
+            showToast(`Provider updated: "${newName}"`, 'success');
+            await loadAccounts();
+          } else {
+            showToast('Failed to update provider', 'error');
+          }
+        } catch (err) {
+          showToast('Update error: ' + err.message, 'error');
+        }
+        return;
+      }
+
+      if (!currentRenameAccountId) return;
+      const emailVal = document.getElementById('renameEmailInput')?.value?.trim();
+      const payload = {
+        name: newName,
+        proxy_url: proxyUrlVal || '',
+      };
+      if (emailVal) payload.email = emailVal;
+      if (apiKeyVal) payload.api_key = apiKeyVal;
 
       try {
         const res = await fetch(`/api/accounts/${encodeURIComponent(currentRenameAccountId)}/rename`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: newName, proxy_url: proxyUrlVal || '' })
+          body: JSON.stringify(payload)
         });
         if (res.ok) {
           closeRenameModal();
-          showToast(`Account renamed to "${newName}"`, 'success');
+          showToast(`Account updated: "${newName}"`, 'success');
           await loadAccounts();
         } else {
-          showToast('Failed to rename account', 'error');
+          showToast('Failed to update account', 'error');
         }
       } catch (err) {
-        showToast('Rename error: ' + err.message, 'error');
+        showToast('Update error: ' + err.message, 'error');
       }
     }
 
@@ -6685,7 +6875,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           resetStr: formatResetTime(info.quotaInfo?.resetTime),
           maxTokens: info.maxTokens || 0,
           accounts: info.accounts || null,
-          supportsThinking: keyLower.includes('thinking') || keyLower.includes('argon') || keyLower.includes('hydrogen') || keyLower.includes('high') || keyLower.includes('medium') || keyLower.includes('low') || keyLower.includes('deepagent') || keyLower.includes('claude-') || keyLower.includes('5-5') || keyLower.includes('5.5'),
+          supportsThinking: keyLower.includes('thinking') || keyLower.includes('neon') || keyLower.includes('carbon') || keyLower.includes('hydrogen') || keyLower.includes('high') || keyLower.includes('medium') || keyLower.includes('low') || keyLower.includes('deepagent') || keyLower.includes('claude-') || keyLower.includes('5-5') || keyLower.includes('5.5'),
         });
       });
 
@@ -6693,9 +6883,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       const poolPriority = [
         'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-low', 'gemini-4-neon',
         'gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-low',
-        'gemini-4-argon-medium', 'gemini-4-argon-high', 'gemini-4-argon-low', 'gemini-4-argon',
         'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-low', 'gemini-4-hydrogen-sonar', 'gemini-4-hydrogen',
-        'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon', 'gemini-pro-orchestrator-g1-pro',
+        'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-g1-pro',
         'gemini-3.8-flash-medium', 'gemini-3.8-flash-high', 'gemini-3.8-flash-low',
         'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-opus-5-5-low', 'claude-opus-5-5-max',
         'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-max',
@@ -6725,26 +6914,49 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             resetStr: '',
             maxTokens: 1048576,
             accounts: null,
-            supportsThinking: m.id.includes('high') || m.id.includes('argon') || m.id.includes('pro'),
+            supportsThinking: m.id.includes('high') || m.id.includes('neon') || m.id.includes('carbon') || m.id.includes('pro'),
           });
         });
       }
 
       // 2. Enabled External Providers (ChatGPT Web, OpenAI, Anthropic, DeepSeek Web/API, Ollama, Gateways)
+      // Deduplicate models with the same (company, model_id) across multiple accounts/sessions
+      const extEntriesMap = new Map();
       activeExtProviders.forEach(p => {
         const comp = classifyProviderCompany(p);
         const isWeb = classifyProviderMethod(p) === 'web';
+        const isGuest = isWeb && (!p.api_key || p.api_key === 'zero-auth' || p.api_key === 'guest' || (p.id || '').toLowerCase().includes('guest'));
         const pModels = (p.models || []).filter(m => m.enabled !== false);
         pModels.forEach(m => {
-          entries.push({
-            uid: `provider:${p.id}|${m.id}`,
-            id: m.id,
-            displayName: m.name || m.display_name || m.id,
+          const modelId = String(m.id || '').trim();
+          if (!modelId) return;
+          const dedupeKey = `${comp}|${modelId.toLowerCase()}`;
+          const existing = extEntriesMap.get(dedupeKey);
+          if (existing) {
+            existing.sourceCount = (existing.sourceCount || 1) + 1;
+            if (existing.isGuest && !isGuest) {
+              existing.targetValue = `provider:${p.id}`;
+              existing.firstSourceLabel = p.name || p.id;
+              existing.isGuest = false;
+            }
+            existing.sourceLabel = `${existing.firstSourceLabel} (+${existing.sourceCount - 1})`;
+            existing.supportsThinking = existing.supportsThinking || Boolean(m.supports_thinking);
+            existing.maxTokens = Math.max(existing.maxTokens || 0, m.context_window || m.max_output_tokens || 131072);
+            return;
+          }
+          const srcName = p.name || p.id;
+          const entry = {
+            uid: `provider:${p.id}|${modelId}`,
+            id: modelId,
+            displayName: m.name || m.display_name || modelId,
             company: comp,
-            sourceLabel: p.name || p.id,
+            sourceLabel: srcName,
+            firstSourceLabel: srcName,
+            sourceCount: 1,
             targetValue: `provider:${p.id}`,
             isExternal: true,
             isWeb,
+            isGuest,
             poolQuota: 100,
             readyAccs: 1,
             totalAccs: 1,
@@ -6752,7 +6964,9 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             maxTokens: m.context_window || m.max_output_tokens || 131072,
             accounts: null,
             supportsThinking: Boolean(m.supports_thinking),
-          });
+          };
+          extEntriesMap.set(dedupeKey, entry);
+          entries.push(entry);
         });
       });
 
@@ -7028,22 +7242,21 @@ https://your-tunnel.trycloudflare.com/v1</pre>
     }
 
     const GEMINI_WEB_MODELS = [
-      { id: 'gemini-4-hydrogen-web-high', name: 'gemini-4-hydrogen-web-high (Flagship · High Thinking · 256k Output)' },
-      { id: 'gemini-4-hydrogen-web-medium', name: 'gemini-4-hydrogen-web-medium (Medium Thinking · 256k Output)' },
-      { id: 'gemini-4-hydrogen-web-low', name: 'gemini-4-hydrogen-web-low (Fast · 256k Output)' },
-      { id: 'gemini-4-hydrogen-web-xhigh', name: 'gemini-4-hydrogen-web-xhigh (Extra-High Thinking · 256k Output)' },
-      { id: 'gemini-4-hydrogen-web-spark', name: 'gemini-4-hydrogen-web-spark [Autonomous Spark Agent · 256k Output]' },
-      { id: 'gemini-4-argon-web-high', name: 'gemini-4-argon-web-high (Flagship · High Thinking)' },
-      { id: 'gemini-4-argon-web-medium', name: 'gemini-4-argon-web-medium (Medium Thinking)' },
-      { id: 'gemini-4-argon-web-low', name: 'gemini-4-argon-web-low (Fast)' },
-      { id: 'gemini-4-argon-web-spark', name: 'gemini-4-argon-web-spark [Autonomous Spark Agent]' },
-      { id: 'gemini-3.8-flash-web-high', name: 'gemini-3.8-flash-web-high (Flash High Thinking)' },
-      { id: 'gemini-3.8-flash-web-low', name: 'gemini-3.8-flash-web-low (Flash Fast)' },
-      { id: 'gemini-3.8-flash-web-spark', name: 'gemini-3.8-flash-web-spark [Autonomous Spark Agent]' },
-      { id: 'gemini-3.1-pro-web-high', name: 'gemini-3.1-pro-web-high (Pro High Thinking)' },
-      { id: 'gemini-3.5-flash-lite-web-high', name: 'gemini-3.5-flash-lite-web-high (Lite High Thinking)' },
-      { id: 'gemini-3.5-flash-lite-web-medium', name: 'gemini-3.5-flash-lite-web-medium (Lite Medium)' },
-      { id: 'gemini-3.5-flash-lite-web-low', name: 'gemini-3.5-flash-lite-web-low (Lite Ultra Fast)' },
+      { id: 'gemini-auto-web', name: 'gemini-auto-web (Auto · Adapts to your needs)' },
+      { id: 'gemini-4-hydrogen-web-high', name: 'gemini-4-hydrogen-web-high (4 Hydrogen · Thinking High · 256k)' },
+      { id: 'gemini-4-hydrogen-web-medium', name: 'gemini-4-hydrogen-web-medium (4 Hydrogen · Standard)' },
+      { id: 'gemini-4-hydrogen-web-low', name: 'gemini-4-hydrogen-web-low (4 Hydrogen · Fast)' },
+      { id: 'gemini-4-hydrogen-web-xhigh', name: 'gemini-4-hydrogen-web-xhigh (4 Hydrogen · XHigh Thinking)' },
+      { id: 'gemini-4-hydrogen-web-spark', name: 'gemini-4-hydrogen-web-spark [Autonomous Spark Agent]' },
+      { id: 'gemini-4-neon-web-high', name: 'gemini-4-neon-web-high (4 Neon · Thinking High)' },
+      { id: 'gemini-4-neon-web-medium', name: 'gemini-4-neon-web-medium (4 Neon · Thinking Medium)' },
+      { id: 'gemini-4-neon-web-low', name: 'gemini-4-neon-web-low (4 Neon · Low · Fast & efficient)' },
+      { id: 'gemini-4-neon-web-xhigh', name: 'gemini-4-neon-web-xhigh (4 Neon · XHigh Thinking)' },
+      { id: 'gemini-4-neon-web-spark', name: 'gemini-4-neon-web-spark [Autonomous Spark Agent]' },
+      { id: 'gemini-4-carbon-web-high', name: 'gemini-4-carbon-web-high (4 Carbon · Code & complex work)' },
+      { id: 'gemini-4-carbon-web-medium', name: 'gemini-4-carbon-web-medium (4 Carbon · Standard)' },
+      { id: 'gemini-4-carbon-web-low', name: 'gemini-4-carbon-web-low (4 Carbon · Fast)' },
+      { id: 'gemini-4-carbon-web-spark', name: 'gemini-4-carbon-web-spark [Autonomous Spark Agent]' },
     ];
 
     const API_KEY_MODELS = [
@@ -7070,7 +7283,6 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       { id: 'gemini-4-hydrogen-tiered-xhigh', name: 'gemini-4-hydrogen-tiered-xhigh (Tiered XHigh)' },
       { id: 'gemini-pro-orchestrator-neon', name: 'gemini-pro-orchestrator-neon (Orchestrator Neon · New)' },
       { id: 'gemini-pro-orchestrator', name: 'gemini-pro-orchestrator (Orchestrator Carbon · New)' },
-      { id: 'gemini-pro-orchestrator-argon', name: 'gemini-pro-orchestrator-argon (Orchestrator Argon · New)' },
       { id: 'gemini-3.8-flash-tiered', name: 'gemini-3.8-flash-tiered (Tiered)' },
       { id: 'claude-opus-5-5-medium', name: 'claude-opus-5-5-medium (Anthropic 3P Medium · New)' },
       { id: 'claude-opus-5-5-high', name: 'claude-opus-5-5-high (Anthropic 3P High · New)' },
@@ -7141,7 +7353,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             opt.innerText = `${m.id} — ${m.name}`;
             select.appendChild(opt);
           });
-          select.value = GEMINI_WEB_MODELS.some(m => m.id === prevVal) ? prevVal : 'gemini-4-argon-web-high';
+          select.value = GEMINI_WEB_MODELS.some(m => m.id === prevVal) ? prevVal : 'gemini-4-neon-web-high';
         }
       } else if (acc && acc.auth_method === 'api_key') {
         let list = API_KEY_MODELS;
@@ -7172,9 +7384,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             const priorityOrder = [
               'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-low', 'gemini-4-neon',
               'gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-low',
-              'gemini-4-argon-medium', 'gemini-4-argon-high', 'gemini-4-argon-low', 'gemini-4-argon',
               'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-low', 'gemini-4-hydrogen-sonar', 'gemini-4-hydrogen',
-              'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon', 'gemini-pro-orchestrator-g1-pro',
+              'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-g1-pro',
               'gemini-3.8-flash-medium', 'gemini-3.8-flash-high', 'gemini-3.8-flash-low',
               'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-opus-5-5-low', 'claude-opus-5-5-max',
               'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-max',
@@ -7529,7 +7740,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       if (acc && acc.auth_method === 'gemini_web') {
         const isGuest = acc.is_guest || (acc.account_id && acc.account_id.startsWith('gw_guest'));
         const modelSel = document.getElementById('modelSelect');
-        const targetM = isGuest ? 'gemini-2.0-flash-lite' : 'gemini-4-argon-web-high';
+        const targetM = isGuest ? 'gemini-2.0-flash-lite' : 'gemini-4-neon-web-high';
         if (modelSel) {
           modelSel.value = targetM;
           const activeM = document.getElementById('activeModelBadge');
@@ -8697,13 +8908,97 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       document.getElementById('tokenUsageBadge').innerText = '';
     }
 
+    let playgroundMode = 'text';
+    let playgroundAttachedImageDataUrl = null;
+    let playgroundAttachedImageName = '';
+
+    function setPlaygroundMode(mode) {
+      playgroundMode = mode;
+      const modes = {
+        text: document.getElementById('pgModeText'),
+        vision: document.getElementById('pgModeVision'),
+        image: document.getElementById('pgModeImage'),
+      };
+      Object.entries(modes).forEach(([k, btn]) => {
+        if (!btn) return;
+        if (k === mode) {
+          btn.className = 'px-2.5 py-1 rounded-lg bg-indigo-500/30 text-indigo-200 font-medium transition flex items-center gap-1.5';
+        } else {
+          btn.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 font-medium transition flex items-center gap-1.5';
+        }
+      });
+      const input = document.getElementById('userInput');
+      if (input) {
+        if (mode === 'vision') {
+          input.placeholder = 'Attach an image and ask what is on it (Enter to send)...';
+          if (!playgroundAttachedImageDataUrl) {
+            document.getElementById('playgroundImageInput')?.click();
+          }
+        } else if (mode === 'image') {
+          input.placeholder = 'Describe the image or animated GIF to generate (e.g. "Generate a neon cyberpunk cat")...';
+        } else {
+          input.placeholder = 'Ask anything or request code (Enter to send, Shift+Enter for newline)...';
+        }
+      }
+    }
+
+    function handlePlaygroundImageSelect(event) {
+      const file = event?.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        playgroundAttachedImageDataUrl = reader.result;
+        playgroundAttachedImageName = file.name || 'image';
+        const bar = document.getElementById('playgroundImagePreviewBar');
+        const thumb = document.getElementById('playgroundImagePreviewThumb');
+        const nameEl = document.getElementById('playgroundImagePreviewName');
+        if (thumb) thumb.src = playgroundAttachedImageDataUrl;
+        if (nameEl) nameEl.innerText = `${playgroundAttachedImageName} (${Math.round(file.size / 1024)} KB)`;
+        if (bar) bar.classList.remove('hidden');
+        if (playgroundMode === 'text') setPlaygroundMode('vision');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearPlaygroundImage() {
+      playgroundAttachedImageDataUrl = null;
+      playgroundAttachedImageName = '';
+      const bar = document.getElementById('playgroundImagePreviewBar');
+      const input = document.getElementById('playgroundImageInput');
+      if (bar) bar.classList.add('hidden');
+      if (input) input.value = '';
+    }
+
+    function enhancePlaygroundImages(container) {
+      if (!container) return;
+      const imgs = container.querySelectorAll('img');
+      imgs.forEach((img, idx) => {
+        if (img.dataset.agyDownloadBound) return;
+        img.dataset.agyDownloadBound = '1';
+        img.classList.add('max-w-full', 'max-h-[420px]', 'rounded-xl', 'border', 'border-white/10', 'my-2', 'shadow-lg');
+        const src = img.getAttribute('src') || '';
+        let ext = 'png';
+        if (src.startsWith('data:image/gif') || src.toLowerCase().includes('.gif')) ext = 'gif';
+        else if (src.startsWith('data:image/jpeg') || src.toLowerCase().includes('.jpg')) ext = 'jpg';
+        else if (src.startsWith('data:image/webp') || src.toLowerCase().includes('.webp')) ext = 'webp';
+        const dlBtn = document.createElement('a');
+        dlBtn.href = src;
+        dlBtn.download = `generated_${Date.now()}_${idx + 1}.${ext}`;
+        dlBtn.target = '_blank';
+        dlBtn.rel = 'noopener noreferrer';
+        dlBtn.className = 'inline-flex items-center gap-1.5 mt-1 mb-2 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-medium transition';
+        dlBtn.innerHTML = `<i class="fa-solid fa-download text-[11px]"></i><span>Download ${ext.toUpperCase()}</span>`;
+        img.insertAdjacentElement('afterend', dlBtn);
+      });
+    }
+
     async function sendMessage(e) {
       if (e) e.preventDefault();
       if (isGenerating) return;
 
       const input = document.getElementById('userInput');
       const text = input.value.trim();
-      if (!text) return;
+      if (!text && !playgroundAttachedImageDataUrl) return;
 
       input.value = '';
 
@@ -8714,8 +9009,23 @@ https://your-tunnel.trycloudflare.com/v1</pre>
 
       // Add user message (tracked for rollback on request failure)
       const userTurnIndex = messagesHistory.length;
-      messagesHistory.push({ role: 'user', content: text });
-      appendMessageUI('user', text);
+      const attachedImg = playgroundAttachedImageDataUrl;
+      const attachedName = playgroundAttachedImageName;
+      if (attachedImg) {
+        const promptText = text || 'Describe this image.';
+        messagesHistory.push({
+          role: 'user',
+          content: [
+            { type: 'text', text: promptText },
+            { type: 'image_url', image_url: { url: attachedImg } }
+          ]
+        });
+        appendMessageUI('user', `${promptText}\n\n![${attachedName}](${attachedImg})`);
+        clearPlaygroundImage();
+      } else {
+        messagesHistory.push({ role: 'user', content: text });
+        appendMessageUI('user', text);
+      }
 
       const rollbackUserTurn = () => {
         if (messagesHistory.length > userTurnIndex) {
@@ -8799,6 +9109,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         }
         if (fullText) {
           contentElem.innerHTML = formatMarkdownAndMath(fullText);
+          enhancePlaygroundImages(contentElem);
         }
         if (chatContainerEl) {
           chatContainerEl.scrollTop = chatContainerEl.scrollHeight;
@@ -9196,6 +9507,42 @@ ${data.stderr || data.stdout || data.error || data.detail || res.statusText}`;
           }
         }
       } catch (e) {}
+    }
+
+    async function loadSafetySettings() {
+      const select = document.getElementById('safetySettingsMode');
+      const status = document.getElementById('safetySettingsStatus');
+      try {
+        const res = await fetch('/api/safety/settings');
+        if (!res.ok) throw new Error('Could not load safety settings');
+        const data = await res.json();
+        if (select) select.value = data.mode || 'BLOCK_NONE';
+        if (status) status.textContent = 'Saved: ' + (data.mode || 'BLOCK_NONE');
+      } catch (e) {
+        if (status) status.textContent = 'Failed to load setting';
+      }
+    }
+
+    async function updateSafetySettings() {
+      const select = document.getElementById('safetySettingsMode');
+      const status = document.getElementById('safetySettingsStatus');
+      const mode = select ? select.value : 'BLOCK_NONE';
+      if (status) status.textContent = 'Saving...';
+      try {
+        const res = await fetch('/api/safety/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Could not save safety settings');
+        if (status) status.textContent = 'Saved: ' + data.mode;
+        showToast('Gemini safety threshold set to ' + data.mode, 'success');
+      } catch (e) {
+        if (status) status.textContent = 'Save failed';
+        showToast('Failed to save safety setting: ' + e.message, 'error');
+        await loadSafetySettings();
+      }
     }
 
     let currentCompactorModel = 'gemini-4-hydrogen-low';
@@ -10056,6 +10403,7 @@ ${data.stderr || data.stdout || data.error || data.detail || res.statusText}`;
       loadModels();
     });
     loadCompactorSettings();
+    loadSafetySettings();
     initAutoRefresh();
     checkForSoftwareUpdates();
     updateCacheStats();

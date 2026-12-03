@@ -51,9 +51,9 @@ _CLIENT_PROFILES: dict[str, dict[str, Any]] = {
     "web": {
         "user_agent": (
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
         ),
-        "sec_ch_ua": '"Google Chrome";v="137", "Chromium";v="137", "Not/A)Brand";v="24"',
+        "sec_ch_ua": '"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"',
         "sec_ch_ua_mobile": "?0",
         "sec_ch_ua_platform": '"Linux"',
         "x_client_platform": "web",
@@ -122,6 +122,14 @@ def _is_valid_shumei_device_id(val: Any) -> bool:
         return False
     s = val.strip()
     return len(s) >= 8 and s[0] in ("B", "D") and not any(c.isspace() for c in s)
+
+
+def _is_invalid_token_message(msg: Any) -> bool:
+    """Detects DeepSeek invalid/expired/revoked token messages regardless of casing."""
+    if not msg:
+        return False
+    low = str(msg).lower()
+    return any(p in low for p in ("invalid_token", "invalid token", "authorization failed", "unauthorized"))
 
 
 def _get_local_timezone_offset() -> str:
@@ -451,6 +459,8 @@ class DeepSeekWebProvider(BaseExternalProvider):
         self.config.api_key = clean
         if hasattr(self, "_api_key"):
             self._api_key = clean
+        if clean and clean != self._last_rejected_token:
+            self._last_rejected_token = None
 
     def _ensure_device_id(self) -> str:
         """Returns hydrated device ID or a stable UUIDv5 derived from the active token."""
@@ -681,14 +691,27 @@ class DeepSeekWebProvider(BaseExternalProvider):
         json_body: dict[str, Any],
         error_prefix: str,
     ) -> dict[str, Any]:
-        """Posts JSON to DeepSeek API, refreshing via CDP once if INVALID_TOKEN is returned."""
+        """Posts JSON to DeepSeek API, refreshing via CDP once if token is invalid, and failing fast if already rejected."""
+        tok = self.token
+        if self._last_rejected_token and tok and tok == self._last_rejected_token:
+            if not await self._attempt_cdp_token_refresh():
+                raise RuntimeError(
+                    "DeepSeek Web Authorization Failed (invalid token): token already rejected; "
+                    "re-login or Sync CDP/HAR before retrying."
+                )
+
         headers = self.get_auth_headers()
         resp = await client.post(url, headers=headers, json=json_body, timeout=10.0)
+        if resp.status_code == 401:
+            self._last_rejected_token = self.token
+            if await self._attempt_cdp_token_refresh():
+                headers = self.get_auth_headers()
+                resp = await client.post(url, headers=headers, json=json_body, timeout=10.0)
         if resp.status_code != 200:
             raise RuntimeError(f"{error_prefix} ({resp.status_code}): {resp.text}")
         data = resp.json()
 
-        if data.get("code") != 0 and data.get("msg") == "INVALID_TOKEN":
+        if data.get("code") != 0 and _is_invalid_token_message(data.get("msg")):
             self._last_rejected_token = self.token
             if await self._attempt_cdp_token_refresh():
                 headers = self.get_auth_headers()
@@ -746,6 +769,124 @@ class DeepSeekWebProvider(BaseExternalProvider):
             "target_path": target_path,
         }
         return base64.b64encode(json.dumps(pow_dict).encode("utf-8")).decode("utf-8")
+
+    @staticmethod
+    def _extract_attachments_from_messages(messages: list[dict[str, Any]]) -> list[tuple[bytes, str, str]]:
+        """Extracts (bytes, filename, mime_type) from OpenAI image_url / input_image / file content parts."""
+        attachments: list[tuple[bytes, str, str]] = []
+        idx = 0
+        for msg in messages:
+            content = msg.get("content")
+            if not isinstance(content, list):
+                continue
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                itype = item.get("type")
+                if itype in ("image_url", "input_image"):
+                    raw_img = item.get("image_url")
+                    img_url = raw_img.get("url", "") if isinstance(raw_img, dict) else (raw_img if isinstance(raw_img, str) else "")
+                    if isinstance(img_url, str) and img_url.startswith("data:") and "," in img_url:
+                        try:
+                            header, b64_data = img_url.split(",", 1)
+                            mime = header.split(";")[0].replace("data:", "").strip() or "image/jpeg"
+                            ext = mime.split("/")[-1].split("+")[0] or "jpg"
+                            if ext == "jpeg":
+                                ext = "jpg"
+                            attachments.append((base64.b64decode(b64_data), f"image_{idx}.{ext}", mime))
+                            idx += 1
+                        except Exception:
+                            pass
+                elif itype == "file":
+                    fobj = item.get("file") or {}
+                    if not isinstance(fobj, dict):
+                        continue
+                    file_data = fobj.get("file_data") or ""
+                    filename = str(fobj.get("filename") or f"file_{idx}.bin")
+                    if isinstance(file_data, str) and file_data:
+                        try:
+                            if file_data.startswith("data:") and "," in file_data:
+                                header, b64_data = file_data.split(",", 1)
+                                mime = header.split(";")[0].replace("data:", "").strip() or "application/octet-stream"
+                            else:
+                                b64_data = file_data
+                                mime = "application/octet-stream"
+                            attachments.append((base64.b64decode(b64_data), filename, mime))
+                            idx += 1
+                        except Exception:
+                            pass
+        return attachments
+
+    async def _upload_file(
+        self,
+        client: httpx.AsyncClient,
+        file_bytes: bytes,
+        filename: str,
+        mime_type: str,
+        is_reasoning: bool = False,
+    ) -> str | None:
+        """
+        Uploads an image or file to DeepSeek Web (/api/v0/file/upload_file) with PoW,
+        then polls /api/v0/file/fetch_files until parsing completes (SUCCESS).
+        """
+        if not hasattr(client, "post"):
+            return None
+        try:
+            pow_header = await self._solve_pow_challenge(client, target_path="/api/v0/file/upload_file")
+            headers = self.get_auth_headers(referer="https://chat.deepseek.com/")
+            headers.pop("Content-Type", None)
+            headers["x-ds-pow-response"] = pow_header
+            headers["x-file-size"] = str(len(file_bytes))
+            headers["x-model-type"] = "default"
+            headers["x-thinking-enabled"] = "1" if is_reasoning else "0"
+
+            resp = await client.post(
+                f"{self.base_url}/file/upload_file",
+                headers=headers,
+                files={"file": (filename, file_bytes, mime_type)},
+                timeout=60.0,
+            )
+            if resp.status_code != 200:
+                logger.warning("[DeepSeek Web] File upload failed (%s): %s", resp.status_code, resp.text[:200])
+                return None
+
+            data = resp.json()
+            if data.get("code") != 0:
+                logger.warning("[DeepSeek Web] File upload API error: %s", data.get("msg") or data)
+                return None
+
+            biz = (data.get("data") or {}).get("biz_data") or {}
+            file_id = biz.get("id")
+            status = biz.get("status")
+            if not file_id:
+                return None
+
+            if status not in ("SUCCESS", "FAILED") and hasattr(client, "get"):
+                poll_headers = self.get_auth_headers(referer="https://chat.deepseek.com/")
+                poll_headers.pop("Content-Type", None)
+                for _ in range(20):
+                    await asyncio.sleep(0.5)
+                    poll_resp = await client.get(
+                        f"{self.base_url}/file/fetch_files",
+                        params={"file_ids": file_id},
+                        headers=poll_headers,
+                        timeout=10.0,
+                    )
+                    if poll_resp.status_code != 200:
+                        continue
+                    files = ((poll_resp.json().get("data") or {}).get("biz_data") or {}).get("files") or []
+                    if files and isinstance(files[0], dict):
+                        status = files[0].get("status")
+                        if status in ("SUCCESS", "FAILED"):
+                            break
+
+            if status == "FAILED":
+                logger.warning("[DeepSeek Web] Uploaded file %s failed parsing", file_id)
+                return None
+            return str(file_id)
+        except Exception as e:
+            logger.warning("[DeepSeek Web] File upload exception: %s", e)
+            return None
 
     async def _create_chat_session(self, client: httpx.AsyncClient) -> str:
         """Creates a new ephemeral chat session ID on DeepSeek Web."""
@@ -848,24 +989,24 @@ class DeepSeekWebProvider(BaseExternalProvider):
             }
 
     async def discover_models(self) -> list[ExternalModelConfig]:
-        """Returns the native models supported by DeepSeek Web."""
+        """Returns the native 2026 models supported by DeepSeek Web."""
         return [
             ExternalModelConfig(
-                id="deepseek-chat",
-                display_name="DeepSeek V3 (Web Free)",
-                context_window=65536,
-                max_output_tokens=8192,
+                id="deepseek-flash",
+                display_name="DeepSeek-V4.1-Flash (Web · Instant)",
+                context_window=1048576,
+                max_output_tokens=393216,
                 supports_tools=True,
                 supports_thinking=False,
-                supports_vision=False,
+                supports_vision=True,
                 is_fallback=True,
                 enabled=True,
             ),
             ExternalModelConfig(
-                id="deepseek-reasoner",
-                display_name="DeepSeek R1 (Web Free Thinking)",
-                context_window=65536,
-                max_output_tokens=8192,
+                id="deepseek-v4-pro",
+                display_name="DeepSeek-V4-Pro (Web · Expert / DeepThink)",
+                context_window=1048576,
+                max_output_tokens=393216,
                 supports_tools=True,
                 supports_thinking=True,
                 supports_vision=False,
@@ -937,10 +1078,14 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
         client = await self.get_http_client()
         req_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-        model = payload.get("model", "deepseek-chat")
+        model = payload.get("model", "deepseek-flash")
+        m_lower = model.lower()
         is_reasoning = (
-            "reasoner" in model.lower()
-            or "r1" in model.lower()
+            "reasoner" in m_lower
+            or "r1" in m_lower
+            or "pro" in m_lower
+            or "expert" in m_lower
+            or "deepthink" in m_lower
             or bool(payload.get("thinking_enabled"))
             or payload.get("reasoning_effort") is not None
         )
@@ -1006,6 +1151,8 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
         prompt_char_budget = 100_000
         last_stream_error: str | None = None
+        uploaded_file_ids_by_mode: dict[bool, list[str]] = {}
+        explicit_ref_ids = [str(fid) for fid in (payload.get("ref_file_ids") or []) if fid]
         for attempt in range(3):
             use_continuation = can_continue and attempt == 0
             if use_continuation and cached_session:
@@ -1018,9 +1165,21 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 sess_id = await self._create_chat_session(client)
                 parent_msg_id = None
                 accumulated_tokens = 0
-                model_type = "deepseek-reasoner" if is_reasoning else "default"
+                model_type = "default"
                 prompt_text = self._format_prompt(messages, tools=tools or None, max_prompt_chars=prompt_char_budget)
             last_prompt_chars = len(prompt_text)
+
+            if use_continuation not in uploaded_file_ids_by_mode:
+                source_msgs = latest_msgs if use_continuation else messages
+                extracted = self._extract_attachments_from_messages(source_msgs)
+                uploaded_ids: list[str] = []
+                for f_bytes, f_name, f_mime in extracted:
+                    fid = await self._upload_file(client, f_bytes, f_name, f_mime, is_reasoning=is_reasoning)
+                    if fid:
+                        uploaded_ids.append(fid)
+                uploaded_file_ids_by_mode[use_continuation] = uploaded_ids
+
+            ref_file_ids = list(dict.fromkeys([*explicit_ref_ids, *uploaded_file_ids_by_mode[use_continuation]]))
 
             pow_header = await self._solve_pow_challenge(client, target_path="/api/v0/chat/completion")
             headers = self.get_auth_headers(referer=f"https://chat.deepseek.com/a/chat/s/{sess_id}")
@@ -1033,7 +1192,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 "parent_message_id": parent_msg_id,
                 "model_type": model_type,
                 "prompt": prompt_text,
-                "ref_file_ids": [],
+                "ref_file_ids": ref_file_ids,
                 "thinking_enabled": is_reasoning,
                 "search_enabled": bool(payload.get("search_enabled", False)),
                 "action": None,
@@ -1116,7 +1275,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                                 err_obj = json.loads(line)
                                 if err_obj.get("code") not in (None, 0):
                                     err_msg = str(err_obj.get("msg") or err_obj.get("message") or err_obj)
-                                    if "INVALID_TOKEN" in err_msg.upper() and not getattr(self, "_auto_heal_tried", False):
+                                    if _is_invalid_token_message(err_msg) and not getattr(self, "_auto_heal_tried", False):
                                         self._last_rejected_token = self.token
                                         logger.warning("[DeepSeek Web] SSE returned INVALID_TOKEN. Attempting auto-heal via CDP...")
                                         if await self._attempt_cdp_token_refresh():
@@ -1193,13 +1352,21 @@ class DeepSeekWebProvider(BaseExternalProvider):
                         logger.warning("DeepSeek Web stream error event: %s", err_msg)
                         break
 
-                    if ev.get("p") == "response" and ev.get("o") == "BATCH" and isinstance(ev.get("v"), list):
-                        for patch in ev["v"]:
-                            if isinstance(patch, dict) and patch.get("p") == "accumulated_token_usage" and isinstance(patch.get("v"), (int, float)):
-                                accumulated_tokens = int(patch["v"])
-
                     frags_to_process: list[dict[str, Any]] = []
                     finished = False
+                    batch_deltas: list[str] = []
+
+                    if ev.get("p") == "response" and ev.get("o") == "BATCH" and isinstance(ev.get("v"), list):
+                        for patch in ev["v"]:
+                            if not isinstance(patch, dict):
+                                continue
+                            if patch.get("p") == "accumulated_token_usage" and isinstance(patch.get("v"), (int, float)):
+                                accumulated_tokens = int(patch["v"])
+                            elif patch.get("p") == "fragments" and isinstance(patch.get("v"), list):
+                                frags_to_process.extend(patch["v"])
+                            elif patch.get("p") == "status" and patch.get("v") == "FINISHED":
+                                finished = True
+
                     if "v" in ev and isinstance(ev["v"], dict) and "response" in ev["v"]:
                         r_obj = ev["v"]["response"]
                         if r_obj.get("message_id") is not None:
@@ -1212,6 +1379,18 @@ class DeepSeekWebProvider(BaseExternalProvider):
                         frags_to_process = ev["v"]
                     elif ev.get("p") == "response/status" and ev.get("v") == "FINISHED":
                         finished = True
+                    elif (
+                        (ev.get("p") == "response/fragments/-1" and ev.get("o") == "BATCH")
+                        or ("p" not in ev and isinstance(ev.get("v"), list))
+                    ) and isinstance(ev.get("v"), list):
+                        for patch in ev["v"]:
+                            if (
+                                isinstance(patch, dict)
+                                and patch.get("p") == "content"
+                                and patch.get("o") == "APPEND"
+                                and isinstance(patch.get("v"), str)
+                            ):
+                                batch_deltas.append(patch["v"])
 
                     for f in frags_to_process:
                         fid = f.get("id")
@@ -1231,6 +1410,8 @@ class DeepSeekWebProvider(BaseExternalProvider):
                         token_delta = ev["v"]
                     elif "p" not in ev and "v" in ev and isinstance(ev["v"], str):
                         token_delta = ev["v"]
+                    elif batch_deltas:
+                        token_delta = "".join(batch_deltas)
 
                     if token_delta:
                         for chunk in _emit_fragment_text(current_fragment_type, token_delta):

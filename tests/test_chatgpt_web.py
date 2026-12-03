@@ -108,11 +108,11 @@ async def test_chatgpt_web_models():
     prov = ChatGPTWebProvider(cfg)
     models = await prov.discover_models()
     model_ids = [m.id for m in models]
-    assert "gpt-4o" in model_ids
-    assert "gpt-4o-mini" in model_ids
-    assert "o3-mini" in model_ids
-    o3 = next(m for m in models if m.id == "o3-mini")
-    assert o3.supports_thinking is True
+    assert "auto" in model_ids
+    assert "gpt-6-luna" in model_ids
+    assert "gpt-5-thinking-mini" in model_ids
+    think_m = next(m for m in models if m.id == "gpt-5-thinking-mini")
+    assert think_m.supports_thinking is True
     await prov.close()
 
 

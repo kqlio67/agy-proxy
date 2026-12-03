@@ -446,26 +446,6 @@ class AntigravityOAuthSession(AccountSession):
             logger.debug("[%s] fetchAvailableModels error: %s", self.email, e)
         return self.available_models
 
-    def _has_argon_quota_group(self) -> bool:
-        """Checks whether quota_summary contains an active dedicated Gemini 4 Argon or Hydrogen bucket."""
-        qs = getattr(self, "quota_summary", None)
-        if not qs or not isinstance(qs, dict):
-            return False
-        for group in qs.get("groups", []):
-            g_name = str(group.get("displayName") or "").lower()
-            g_desc = str(group.get("description") or "").lower()
-            buckets = group.get("buckets", []) or []
-            has_match = (
-                any(kw in g_name for kw in ("argon", "carbon", "hydrogen"))
-                or any(kw in g_desc for kw in ("gemini 4 neon", "gemini 4 carbon", "gemini 4 argon", "gemini 4 hydrogen"))
-                or any(any(kw in str(b.get("bucketId", "")).lower() for kw in ("argon", "carbon", "hydrogen")) for b in buckets)
-            )
-            if has_match:
-                if buckets and all(bool(b.get("disabled", False)) for b in buckets):
-                    continue
-                return True
-        return False
-
     def is_model_supported(self, model_name: str) -> bool:
         """
         Determines if this account supports the given model.
@@ -502,10 +482,16 @@ class AntigravityOAuthSession(AccountSession):
         if unsupported and (model_name in unsupported or norm in unsupported):
             return False
 
-        # 2. Determine if this account supports Claude 5.5
+        # 2. Determine if this account supports Claude 5.5 / 3P
         flag_5_5 = getattr(self, "supports_claude_5_5", False)
         avail = getattr(self, "available_models", None) or {}
         has_5_5 = flag_5_5 or (bool(avail) and any(is_claude_5_5_model(m) for m in avail.keys()))
+        qs = getattr(self, "quota_summary", None)
+        qs_groups = qs.get("groups", []) if isinstance(qs, dict) else []
+        qs_has_3p = any(
+            any(sub in (g.get("displayName") or "").lower() for sub in ("claude", "gpt", "3p", "anthropic", "sonnet", "opus"))
+            for g in qs_groups
+        )
 
         # 3. If model is a Claude 5.5 variant
         if is_claude_5_5_model(norm):
@@ -513,16 +499,30 @@ class AntigravityOAuthSession(AccountSession):
                 return True
             if avail:
                 return norm in avail or any(is_claude_5_5_model(m) for m in avail.keys())
+            if qs_groups and not qs_has_3p:
+                return False
             # For unconfirmed accounts with no catalog fetched yet: allow trying unless marked unsupported
             return True
 
         # 4. If model is a Claude 4.6 variant
         if is_claude_4_6_model(norm):
-            if avail and (norm in avail or any(is_claude_4_6_model(m) for m in avail.keys())):
-                return True
+            if avail:
+                if norm in avail or any(is_claude_4_6_model(m) for m in avail.keys()):
+                    return True
+                if not any(is_3p_model(m) for m in avail.keys()):
+                    return False
             if has_5_5:
                 return False
+            if qs_groups and not qs_has_3p:
+                return False
             return True
+
+        # 4b. Other 3P/Claude models when catalog or quota summary explicitly shows Gemini-only (e.g. free tier)
+        if is_3p_model(norm):
+            if avail and norm not in avail and not any(is_3p_model(m) for m in avail.keys()):
+                return False
+            if qs_groups and not qs_has_3p:
+                return False
 
         # 5a. Gemini 4 Hydrogen models: first-class flagship model available across all Antigravity OAuth accounts
         if is_hydrogen_model(norm):
@@ -545,10 +545,9 @@ class AntigravityOAuthSession(AccountSession):
             # When catalog is not yet populated: allow trying by default (consumer and enterprise accounts support Hydrogen)
             return True
 
-        # 5b. Gemini 4 Argon, Neon & Carbon models: supported if explicitly available & enabled in CloudCode, or has dedicated quota bucket
-        if is_argon_model(norm):
+        # 5b. Gemini 4 Neon & Carbon models: first-class CloudCode models (allow trying when catalog is empty or lacks family entries)
+        if is_neon_model(norm) or is_carbon_model(norm):
             if str(model_name).strip().lower() in (
-                "gemini-4-argon-disabled",
                 "gemini-4-neon-disabled",
                 "gemini-4-carbon-disabled",
             ):
@@ -559,33 +558,39 @@ class AntigravityOAuthSession(AccountSession):
                 resolved = resolve_cloudcode_argon_model(norm)
                 if resolved in avail:
                     return not bool(avail[resolved].get("disabled", False))
-                if is_neon_model(norm):
-                    return any(
-                        m in avail and not bool(avail[m].get("disabled", False))
-                        for m in (
-                            "gemini-4-neon-high",
-                            "gemini-4-neon-medium",
-                            "gemini-4-neon-low",
-                            "gemini-4-neon-xhigh",
-                            "gemini-4-neon",
-                        )
+                variants = (
+                    (
+                        "gemini-4-neon-high",
+                        "gemini-4-neon-medium",
+                        "gemini-4-neon-low",
+                        "gemini-4-neon-xhigh",
+                        "gemini-4-neon",
+                        "gemini-pro-orchestrator-neon",
                     )
-                if is_carbon_model(norm):
-                    return any(
-                        m in avail and not bool(avail[m].get("disabled", False))
-                        for m in (
-                            "gemini-4-carbon-high",
-                            "gemini-4-carbon-medium",
-                            "gemini-4-carbon-low",
-                            "gemini-4-carbon-xhigh",
-                            "gemini-4-carbon",
-                        )
+                    if is_neon_model(norm)
+                    else (
+                        "gemini-4-carbon-high",
+                        "gemini-4-carbon-medium",
+                        "gemini-4-carbon-low",
+                        "gemini-4-carbon-xhigh",
+                        "gemini-4-carbon",
                     )
-                return any(
-                    m in avail and not bool(avail[m].get("disabled", False))
-                    for m in ("gemini-4-argon-high", "gemini-4-argon-medium", "gemini-4-argon-low", "gemini-4-argon")
                 )
-            return self._has_argon_quota_group()
+                present = [m for m in variants if m in avail]
+                if present:
+                    return any(not bool(avail[m].get("disabled", False)) for m in present)
+            return True
+
+        # 5c. Removed Gemini 4 Argon models (retired in Antigravity v2.37.0):
+        # Only allow if explicitly present and enabled in this account's available_models catalog.
+        if is_argon_model(norm):
+            if avail:
+                if norm in avail:
+                    return not bool(avail[norm].get("disabled", False))
+                resolved = resolve_cloudcode_argon_model(norm)
+                if resolved in avail:
+                    return not bool(avail[resolved].get("disabled", False))
+            return False
 
         # 6. Native Gemini or other models: check catalog if populated
         if avail and norm in avail:
@@ -653,19 +658,23 @@ class AntigravityOAuthSession(AccountSession):
         }
 
         qs = getattr(self, "quota_summary", None)
+        found_3p = False
+        qs_groups = qs.get("groups", []) if isinstance(qs, dict) else []
         if qs and isinstance(qs, dict):
-            for group in qs.get("groups", []):
+            for group in qs_groups:
                 g_name = (group.get("displayName") or "").lower()
                 buckets = group.get("buckets", [])
                 is_argon_grp = (
-                    any(kw in g_name for kw in ("argon", "carbon", "hydrogen"))
-                    or any(any(kw in str(b.get("bucketId", "")).lower() for kw in ("argon", "carbon", "hydrogen")) for b in buckets)
+                    "argon" in g_name
+                    or any("argon" in str(b.get("bucketId", "")).lower() for b in buckets)
                 )
                 if is_argon_grp:
                     key = "argon"
                     res["argon"]["has_dedicated_bucket"] = True
                 elif any(sub in g_name for sub in ("claude", "gpt", "3p", "anthropic", "sonnet", "opus")):
                     key = "3p"
+                    found_3p = True
+                    res["3p"]["available"] = True
                 else:
                     key = "gemini"
 
@@ -709,6 +718,7 @@ class AntigravityOAuthSession(AccountSession):
                         "percent": round(f_5h * 100, 2),
                         "reset_time": b_5h.get("resetTime"),
                         "description": b_5h.get("description", ""),
+                        "available": True,
                     }
                 if b_wk:
                     f_wk = max(0.0, min(1.0, float(b_wk.get("remainingFraction", 1.0))))
@@ -717,7 +727,12 @@ class AntigravityOAuthSession(AccountSession):
                         "percent": round(f_wk * 100, 2),
                         "reset_time": b_wk.get("resetTime"),
                         "description": b_wk.get("description", ""),
+                        "available": True,
                     }
+                if b_wk and not b_5h:
+                    res[key]["5h"] = {**res[key]["weekly"], "available": False}
+                elif b_5h and not b_wk:
+                    res[key]["weekly"] = {**res[key]["5h"], "available": False}
 
                 active_buckets = [b for b in buckets if not b.get("disabled", False)] or buckets
                 if active_buckets:
@@ -756,6 +771,23 @@ class AntigravityOAuthSession(AccountSession):
                     }
                     res[key]["5h"] = dict(win_payload)
                     res[key]["weekly"] = dict(win_payload)
+
+        avail = getattr(self, "available_models", None) or {}
+        has_3p_in_avail = any(is_3p_model(m) for m in avail.keys()) if avail else False
+        no_3p_in_qs = bool(qs_groups) and not found_3p
+        no_3p_in_avail = bool(avail) and not has_3p_in_avail and not getattr(self, "supports_claude_5_5", False)
+        if no_3p_in_qs or (not qs_groups and no_3p_in_avail):
+            res["3p"] = {
+                "fraction": 0.0,
+                "percent": 0.0,
+                "reset_time": None,
+                "window": "n/a",
+                "description": "Claude / 3P models are not available on this tier",
+                "available": False,
+                "is_rate_limited": False,
+                "5h": {"fraction": 0.0, "percent": 0.0, "reset_time": None, "description": "", "available": False},
+                "weekly": {"fraction": 0.0, "percent": 0.0, "reset_time": None, "description": "", "available": False},
+            }
 
         from agy_proxy.models import is_argon_model, normalize_model_name, resolve_cloudcode_argon_model
         now = time.time()
