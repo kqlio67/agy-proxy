@@ -2355,10 +2355,10 @@ def create_app(
             proxy_url=req.proxy_url,
             enabled=True,
             models=[
-                ExternalModelConfig(id="gpt-4o", display_name="GPT-4o (Web Free)"),
-                ExternalModelConfig(id="gpt-4o-mini", display_name="GPT-4o mini (Web Free)"),
-                ExternalModelConfig(id="o3-mini", display_name="o3-mini (Web Free Reasoning)", supports_thinking=True),
-                ExternalModelConfig(id="chatgpt-4o-latest", display_name="ChatGPT-4o Latest (Web Free)"),
+                ExternalModelConfig(id="gpt-4o", display_name="GPT-4o (Web)"),
+                ExternalModelConfig(id="gpt-4o-mini", display_name="GPT-4o mini (Web)"),
+                ExternalModelConfig(id="o3-mini", display_name="o3-mini (Web Reasoning)", supports_thinking=True),
+                ExternalModelConfig(id="chatgpt-4o-latest", display_name="ChatGPT-4o Latest (Web)"),
             ]
         )
         external_provider_manager.add_or_update_provider(cfg)
@@ -2384,10 +2384,10 @@ def create_app(
                 api_key="zero-auth",
                 enabled=True,
                 models=[
-                    ExternalModelConfig(id="gpt-4o", display_name="GPT-4o (Web Free)"),
-                    ExternalModelConfig(id="gpt-4o-mini", display_name="GPT-4o mini (Web Free)"),
-                    ExternalModelConfig(id="o3-mini", display_name="o3-mini (Web Free Reasoning)", supports_thinking=True),
-                    ExternalModelConfig(id="chatgpt-4o-latest", display_name="ChatGPT-4o Latest (Web Free)"),
+                    ExternalModelConfig(id="gpt-4o", display_name="GPT-4o (Web)"),
+                    ExternalModelConfig(id="gpt-4o-mini", display_name="GPT-4o mini (Web)"),
+                    ExternalModelConfig(id="o3-mini", display_name="o3-mini (Web Reasoning)", supports_thinking=True),
+                    ExternalModelConfig(id="chatgpt-4o-latest", display_name="ChatGPT-4o Latest (Web)"),
                 ],
             )
             external_provider_manager.add_or_update_provider(cfg)

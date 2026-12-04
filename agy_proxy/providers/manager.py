@@ -41,6 +41,13 @@ def _create_provider_instance(config: ExternalProviderConfig) -> BaseExternalPro
         from agy_proxy.providers.deepseek_web import DeepSeekWebProvider
         return DeepSeekWebProvider(config)
     if (
+        p_type in ("mistral_web", "mistral-web")
+        or p_id.startswith("mistral-web")
+        or p_id.startswith("mistral_web")
+    ):
+        from agy_proxy.providers.mistral_web import MistralWebProvider
+        return MistralWebProvider(config)
+    if (
         p_type in ("chatgpt_web", "chatgpt-web")
         or p_id.startswith("chatgpt-web")
         or p_id.startswith("chatgpt_web")
@@ -329,6 +336,7 @@ PROVIDER_ORDER: tuple[tuple[str, ...], ...] = (
     ("anthropic", "claude"),
     ("openai", "gpt"),
     ("deepseek",),
+    ("mistral",),
     ("ollama", "lmstudio", "localai", "local"),
     ("openrouter",),
     ("groq",),

@@ -401,6 +401,35 @@ async def extract_claude_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str, 
     }
 
 
+async def extract_mistral_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str, Any]:
+    """Extracts chat.mistral.ai session cookies (ory_session_...) via Chrome CDP."""
+    ws_url = await get_browser_ws_url(cdp_port)
+    cookies = await get_all_cookies(ws_url)
+    cookie_pairs: dict[str, str] = {}
+    has_auth = False
+    for c in cookies:
+        domain = (c.get("domain") or "").lower()
+        name = c.get("name") or ""
+        val = c.get("value") or ""
+        if "mistral.ai" in domain and name and val:
+            cookie_pairs[name] = val
+            if "ory_session" in name.lower() or "session" in name.lower() or "auth" in name.lower():
+                has_auth = True
+
+    if not cookie_pairs or not has_auth:
+        raise RuntimeError(
+            "Mistral session cookies (ory_session_...) not found in browser. "
+            "Please make sure you are logged into https://chat.mistral.ai in Chrome."
+        )
+
+    cookie_header = "; ".join(f"{k}={v}" for k, v in cookie_pairs.items())
+    return {
+        "ok": True,
+        "token": cookie_header,
+        "name": "Mistral (Web)",
+    }
+
+
 async def extract_gemini_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str, Any]:
     """Extracts Google/Gemini session cookies and live tokens via Chrome CDP."""
     ws_url = await get_browser_ws_url(cdp_port)

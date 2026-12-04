@@ -2,7 +2,7 @@
 ChatGPT Web (chatgpt.com) provider adapter.
 Reverse-engineered from chatgpt.com HAR captures, session auth, and sentinel requirements:
 - Auth: Bearer accessToken or session token (from chatgpt.com/api/auth/session or browser cookies)
-- Guest: 100% Free Zero-Auth Guest mode via /unauth-mweb/ conduit pipeline
+- Guest: Zero-Auth Guest mode via /unauth-mweb/ conduit pipeline
 - PoW: OpenAI Sentinel Proof-of-Work challenge solver via SHA3-512 (13 & 25 element arrays)
 - 2-Phase Protocol: /backend-api/f/conversation/prepare -> conduit_token -> /backend-api/f/conversation
 - Stream Format: RFC 6902 JSON patch delta encoding ('v1') & classic cumulative SSE diffing
@@ -258,7 +258,7 @@ class ChatGPTWebProvider(BaseExternalProvider):
     """
     ChatGPT Web provider supporting:
     1. Authenticated session mode via 2-phase conduit protocol (/backend-api/f/conversation/prepare + conversation)
-    2. 100% Free Zero-Auth Guest mode via Octane pipeline (/unauth-mweb/)
+    2. Zero-Auth Guest mode via Octane pipeline (/unauth-mweb/)
     """
 
     def __init__(self, config: Any):
@@ -320,7 +320,7 @@ class ChatGPTWebProvider(BaseExternalProvider):
         return self.get_auth_headers()
 
     async def discover_models(self) -> list[ExternalModelConfig]:
-        """Discovers live ChatGPT Web models (if authenticated) or returns current 2026 Web Free defaults."""
+        """Discovers live ChatGPT Web models (if authenticated) or returns current 2026 Web defaults."""
         if not self.is_anonymous and (self.config.api_key or "").strip():
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
@@ -356,9 +356,9 @@ class ChatGPTWebProvider(BaseExternalProvider):
                 logger.debug("[ChatGPT Web] Live /models discovery skipped: %s", e)
 
         base_free = [
-            ExternalModelConfig(id="auto", display_name="Auto (Web Free · Default)"),
-            ExternalModelConfig(id="gpt-6-luna", display_name="GPT-6 Luna (Web Free)"),
-            ExternalModelConfig(id="gpt-5-thinking-mini", display_name="GPT-5 Thinking Mini (Web Free Reasoning)", supports_thinking=True),
+            ExternalModelConfig(id="auto", display_name="Auto (Web · Default)"),
+            ExternalModelConfig(id="gpt-6-luna", display_name="GPT-6 Luna (Web)"),
+            ExternalModelConfig(id="gpt-5-thinking-mini", display_name="GPT-5 Thinking Mini (Web Reasoning)", supports_thinking=True),
         ]
         if not self.is_anonymous:
             base_free.extend([
@@ -779,7 +779,7 @@ class ChatGPTWebProvider(BaseExternalProvider):
             use_modern_f = conduit_token is not None
 
             # Upload any attached images via upload_reservations
-            raw_images = self._extract_images_from_messages(messages)
+            raw_images = self._extract_images_from_messages(payload.get("messages") or [])
             uploaded_attachments: list[dict[str, Any]] = []
             image_parts_payload: list[dict[str, Any]] = []
             for img_bytes, img_mime in raw_images:
@@ -1164,7 +1164,7 @@ class ChatGPTWebProvider(BaseExternalProvider):
         self, payload: dict[str, Any]
     ) -> AsyncGenerator[dict[str, Any], None]:
         """
-        Executes a 100% Free Zero-Auth Guest chat completion via /unauth-mweb/ pipeline.
+        Executes a Zero-Auth Guest chat completion via /unauth-mweb/ pipeline.
         No user accounts, cookies, or API keys required. Supports Web Search and Image Uploads.
         """
         model_name = payload.get("model", "gpt-4o")

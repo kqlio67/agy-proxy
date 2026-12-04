@@ -219,7 +219,7 @@ class GeminiGuestProvider(BaseExternalProvider):
             ),
             ExternalModelConfig(
                 id="gemini-flash-lite",
-                display_name="Gemini Flash-Lite (Web Free)",
+                display_name="Gemini Flash-Lite (Web)",
                 context_window=1000000,
                 max_output_tokens=8192,
                 supports_tools=False,

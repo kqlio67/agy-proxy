@@ -925,7 +925,7 @@ class GeminiWebSession(AccountSession):
         if self.is_guest:
             self.available_models = {
                 "gemini-2.0-flash-lite": {"displayName": "Gemini 2.0 Flash-Lite (Zero-Auth Guest)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
-                "gemini-flash-lite": {"displayName": "Gemini Flash-Lite (Web Free)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
+                "gemini-flash-lite": {"displayName": "Gemini Flash-Lite (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             }
         self.quota_summary: dict[str, Any] = {}
         self.tier_info: dict[str, Any] = {"name": "Gemini Web (Zero-Auth Guest)" if self.is_guest else "Gemini Web (Browser)"}
