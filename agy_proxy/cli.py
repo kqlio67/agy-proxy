@@ -2608,6 +2608,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Force restart Antigravity Web UI if already running when using --web",
     )
+    parser.add_argument(
+        "--dashboard-user",
+        type=str,
+        default=None,
+        help="Optional username for Web Dashboard HTTP Basic Auth (or set AGY_DASHBOARD_USER; if omitted, any username is accepted)",
+    )
+    parser.add_argument(
+        "--dashboard-password",
+        type=str,
+        default=None,
+        help="Optional password to protect the Web Dashboard (/ and /api/*) via HTTP Basic Auth (or set AGY_DASHBOARD_PASSWORD)",
+    )
     return parser
 
 
@@ -3069,7 +3081,12 @@ def _run_main():
     pool.load_accounts()
 
     # Create FastAPI app
-    app = create_app(account_pool=pool, api_key=args.api_key)
+    app = create_app(
+        account_pool=pool,
+        api_key=args.api_key,
+        dashboard_password=getattr(args, "dashboard_password", None),
+        dashboard_user=getattr(args, "dashboard_user", None),
+    )
 
     # Check for updates using instant local cache; refresh in background if cache is missing/stale
     update_info = None

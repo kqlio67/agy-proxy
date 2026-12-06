@@ -88,6 +88,7 @@ from agy_proxy.monitoring_block import (
     block_claude_auxiliary_or_passthrough as _block_claude_auxiliary,
     block_or_passthrough as _block_monitoring,
     is_agent_monitoring as _is_agent_monitoring,
+    is_conversation_title_request as _is_conversation_title_request,
 )
 
 logger = logging.getLogger("agy_proxy.server")
@@ -810,6 +811,8 @@ def create_app(
     account_pool: AccountPool | None = None,
     api_key: str | None = None,
     allowed_origins: list[str] | None = None,
+    dashboard_password: str | None = None,
+    dashboard_user: str | None = None,
 ) -> FastAPI:
     """Creates and configures the FastAPI application."""
 
@@ -823,6 +826,14 @@ def create_app(
         or os.environ.get("AGY_PROXY_API_KEY")
         or os.environ.get("PROXY_API_KEY")
         or os.environ.get("API_KEY")
+    )
+    effective_dashboard_password = (
+        dashboard_password
+        or os.environ.get("AGY_DASHBOARD_PASSWORD")
+    )
+    effective_dashboard_user = (
+        dashboard_user
+        or os.environ.get("AGY_DASHBOARD_USER")
     )
 
     if account_pool:
@@ -960,6 +971,43 @@ def create_app(
 
     # Clean cancellation and shutdown handling for HTTP, WebSockets, and lifespan events
     app.add_middleware(GracefulCancellationMiddleware)
+
+    # Optional HTTP Basic Auth for Web Dashboard (/ and /api/*) when --dashboard-password or AGY_DASHBOARD_PASSWORD is set
+    if effective_dashboard_password:
+        import base64
+        import secrets
+
+        @app.middleware("http")
+        async def _dashboard_auth_middleware(request: Request, call_next):
+            path = request.url.path or "/"
+            is_dashboard_path = (
+                path == "/"
+                or path == "/dashboard"
+                or path.startswith("/api/")
+            )
+            if is_dashboard_path and request.method != "OPTIONS":
+                auth_header = request.headers.get("authorization") or ""
+                authorized = False
+                if auth_header.lower().startswith("basic "):
+                    try:
+                        decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8", errors="ignore")
+                        if ":" in decoded:
+                            usr, pwd = decoded.split(":", 1)
+                            user_ok = (
+                                not effective_dashboard_user
+                                or secrets.compare_digest(usr, effective_dashboard_user)
+                            )
+                            if user_ok and secrets.compare_digest(pwd, effective_dashboard_password):
+                                authorized = True
+                    except Exception:
+                        authorized = False
+                if not authorized:
+                    return Response(
+                        content="Authentication required",
+                        status_code=401,
+                        headers={"WWW-Authenticate": 'Basic realm="Antigravity Proxy Dashboard"'},
+                    )
+            return await call_next(request)
 
     def verify_api_key(
         authorization: str | None = None,
@@ -2793,17 +2841,14 @@ def create_app(
             create_new = bool(payload.pop("create_new", False))
             cfg = ExternalProviderConfig(**payload)
             if create_new and cfg.id in external_provider_manager.providers:
-                existing = external_provider_manager.providers[cfg.id]
-                same_credentials = (
-                    (cfg.api_key or "").strip() == (existing.api_key or "").strip()
-                    and (cfg.base_url or "").strip().rstrip("/") == (existing.base_url or "").strip().rstrip("/")
-                )
-                if not same_credentials:
-                    base_id = cfg.id
-                    n = 2
-                    while f"{base_id}-{n}" in external_provider_manager.providers:
-                        n += 1
-                    cfg.id = f"{base_id}-{n}"
+                # Never overwrite an existing provider on "add": always generate a new unique id.
+                base_id = cfg.id
+                n = 2
+                while f"{base_id}-{n}" in external_provider_manager.providers:
+                    n += 1
+                cfg.id = f"{base_id}-{n}"
+                if cfg.name and cfg.name == external_provider_manager.providers[base_id].name:
+                    cfg.name = f"{cfg.name} #{n}"
             external_provider_manager.add_or_update_provider(cfg)
             _sync_bundle_proxy_mode_safe()
             return {"status": "ok", "provider": cfg.model_dump()}
@@ -2869,6 +2914,37 @@ def create_app(
             instance = _create_provider_instance(cfg)
         test_result = await instance.test_connection()
         return test_result
+
+    @app.post("/api/providers/{provider_id}/models")
+    async def add_provider_model(provider_id: str, body: dict[str, Any]):
+        from agy_proxy.providers import external_provider_manager
+        from agy_proxy.providers.models import ExternalModelConfig
+        cfg = external_provider_manager.providers.get(provider_id)
+        if not cfg:
+            raise HTTPException(status_code=404, detail="Provider not found")
+        mid = str(body.get("id") or "").strip()
+        if not mid:
+            raise HTTPException(status_code=400, detail="Model id is required")
+        if any(m.id == mid for m in cfg.models):
+            raise HTTPException(status_code=409, detail="Model already exists")
+        cfg.models.append(ExternalModelConfig(**{**body, "id": mid}))
+        external_provider_manager.add_or_update_provider(cfg)
+        _sync_bundle_proxy_mode_safe()
+        return {"status": "ok", "models": [m.model_dump() for m in cfg.models]}
+
+    @app.delete("/api/providers/{provider_id}/models")
+    async def delete_provider_model(provider_id: str, model_id: str):
+        from agy_proxy.providers import external_provider_manager
+        cfg = external_provider_manager.providers.get(provider_id)
+        if not cfg:
+            raise HTTPException(status_code=404, detail="Provider not found")
+        before = len(cfg.models)
+        cfg.models = [m for m in cfg.models if m.id != model_id]
+        if len(cfg.models) == before:
+            raise HTTPException(status_code=404, detail="Model not found")
+        external_provider_manager.add_or_update_provider(cfg)
+        _sync_bundle_proxy_mode_safe()
+        return {"status": "ok", "models": [m.model_dump() for m in cfg.models]}
 
     @app.post("/api/providers/{provider_id}/discover")
     async def discover_provider_models(provider_id: str):
@@ -3600,6 +3676,10 @@ def create_app(
             provider, upstream_model_id, _ = ext_target
             logger.info("[%s] Routing OpenAI chat completion -> %s (External %s)", raw_req_model, upstream_model_id, provider.name)
             ext_payload = req.model_dump(exclude_none=True)
+            # Strip proxy-internal fields (e.g. sent by the dashboard playground)
+            # that upstream providers reject as unsupported parameters.
+            for _k in ("account_id", "specific_account_id", "session_id"):
+                ext_payload.pop(_k, None)
             ext_payload["model"] = upstream_model_id
             t0_ext = time.time()
 
@@ -5268,13 +5348,14 @@ def create_app(
         )
         is_count_tokens = action in ("countTokens",) or (bool(action_path) and "countTokens" in action_path)
 
-        # ---- Block agent_monitoring BEFORE any account / quota / network work ----
-        if is_count_tokens and _is_agent_monitoring(body):
+        # ---- Block background requests (agent_monitoring & title generator) BEFORE any account / quota / network work ----
+        if is_count_tokens and (_is_agent_monitoring(body) or _is_conversation_title_request(body)):
             return JSONResponse({"totalTokens": len(json.dumps(body)) // 4})
-        _monitor_reply = _block_monitoring(body)
+        _is_sse_req = "alt=sse" in str(request.url.query) or "stream" in (action or action_path or "").lower()
+        _monitor_reply = _block_monitoring(body, stream=_is_sse_req)
         if _monitor_reply is not None:
             return _monitor_reply
-        # -------------------------------------------------------------------------
+        # -----------------------------------------------------------------------------------------------------------------
 
         def _record_cloudcode_traffic(
             acc_obj,

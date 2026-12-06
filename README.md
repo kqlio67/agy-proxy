@@ -92,6 +92,9 @@ agy-proxy --web -P -f --web-open
 # All-in-One with custom Proxy port (--port) and Web UI port (--web-port):
 agy-proxy --port 8080 --web -P --web-port 44742
 
+# Remote / VPS deployment with optional API key & Dashboard password protection:
+agy-proxy --host 0.0.0.0 --api-key my-secret-key --dashboard-password my-admin-pass
+
 # Or run Web Hub separately (if proxy is already running):
 agy-proxy web --patched
 
