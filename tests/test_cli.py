@@ -101,6 +101,24 @@ class TestCliStartup(unittest.TestCase):
                 kwargs = mock_pool_cls.call_args[1]
                 self.assertEqual(kwargs.get("routing_strategy"), "round_robin")
 
+    def test_cli_combined_web_flags_parsing(self):
+        parser = cli.build_parser()
+        args = parser.parse_args(["--web", "-P", "-f", "--web-port", "44745", "--web-open", "--web-restart"])
+        self.assertTrue(args.web)
+        self.assertTrue(args.patched)
+        self.assertTrue(args.force_patch)
+        self.assertEqual(args.web_port, 44745)
+        self.assertTrue(args.web_open)
+        self.assertTrue(args.web_restart)
+
+    def test_cli_combined_web_flag_default_false(self):
+        parser = cli.build_parser()
+        args = parser.parse_args([])
+        self.assertFalse(args.web)
+        self.assertFalse(args.patched)
+        self.assertFalse(args.force_patch)
+        self.assertEqual(args.web_port, 44741)
+
 
 class TestCliAuthCommands(unittest.TestCase):
     def setUp(self):

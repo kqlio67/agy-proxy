@@ -83,14 +83,17 @@ Open **`http://127.0.0.1:8000`** in your browser to:
 ### 1. 🚀 Antigravity Web Hub (Zero Electron)
 Run Google Antigravity 2.0 in your browser, saving RAM (works even on headless VPS servers):
 ```bash
-# Standard Web Hub (RAM freed, no Electron):
-agy-proxy web
+# All-in-One: Start Proxy + Patched Web Hub in a single terminal (Ctrl+C stops both):
+agy-proxy --web -P
 
-# Patched Web Hub (Unlocks Web Terminal, File Explorer, Battle Mode):
+# All-in-One with force re-patch (-f) and auto-open browser (--web-open):
+agy-proxy --web -P -f --web-open
+
+# Or run Web Hub separately (if proxy is already running):
 agy-proxy web --patched
 
-# Open browser explicitly (-o) and clean up Electron (-k):
-agy-proxy web --patched -k -o
+# Standard Web Hub (RAM freed, no Electron):
+agy-proxy web
 
 # Headless server setup (download official binary without Electron):
 agy-proxy web --download-server

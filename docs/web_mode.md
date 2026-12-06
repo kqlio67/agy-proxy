@@ -52,10 +52,24 @@ agy-proxy web --download-server
 > - Your current workspace directory is automatically preserved via `AGY_WEB_CWD` / `AGY_CALLER_CWD` (exported by `start_proxy.sh`), so launching Antigravity Web from any project directory opens directly in that workspace.
 
 ### Combined One-Command Launch (Proxy + Web together)
+You no longer need two separate terminals to run both the proxy and Antigravity Web UI:
 ```bash
-# Starts agy-proxy and launches Antigravity Web simultaneously:
+# Start agy-proxy AND Antigravity Web UI in a single terminal (Ctrl+C stops both):
+agy-proxy --web
+
+# Start Proxy + Patched Web Hub (recommended):
+agy-proxy --web -P
+
+# Start Proxy + Patched Web Hub with force re-patch and browser auto-open:
+agy-proxy --web -P -f --web-open
+
+# Custom Web port or force restart of an existing Web UI instance:
+agy-proxy --web -P --web-port 44742 --web-restart
+
+# Legacy shell wrapper (still supported):
 ./start_proxy.sh --web
 ```
+*(Running plain `agy-proxy` without `--web` starts only the proxy server, exactly as before.)*
 
 > [!NOTE]
 > **Local SSL Certificate**: Because Antigravity serves local HTTPS with self-signed certificates, your browser will prompt to accept the certificate on first access. Simply click **Advanced** -> **Proceed to 127.0.0.1**.
@@ -98,6 +112,7 @@ Using `agy-proxy web --patched` (or `agy-proxy web -P`) automatically extracts t
 ### 🌟 Unlocked Features
 
 - 🔓 **Web Terminal Unlocked**: Completely bypasses the corporate domain lock (`restrictToCorpDomain: false`), allowing full bash terminal sessions directly within your browser.
+- 🔑 **Gemini API Keys (BYOK) UI Unlocked**: Unlocks the **API Keys → Gemini API Key** section in *Settings → Models & Usage* for Standalone Web Mode (normally gated to Electron only), wired directly to `language_server`'s `GetGeminiApiKeyStatus` / `SetGeminiApiKey` RPCs.
 - 📁 **File Explorer & Tabs**: Enables the native file tree and file browser side panel (`enable-file-explorer-tab`).
 - ⚔️ **Battle Mode & Split View**: Enables multi-model side-by-side comparison and split chat layouts.
 - 🤖 **Autonomous Mode**: Enables the autonomous execution toggle (`labs-autonomous-mode`) without repeated permission prompts.
