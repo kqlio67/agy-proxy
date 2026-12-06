@@ -9740,18 +9740,19 @@ ${data.stderr || data.stdout || data.error || data.detail || res.statusText}`;
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'agy_accounts_backup.json';
+        a.download = 'agy_proxy_full_backup.json';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        showToast('Accounts exported successfully', 'success');
+        const cfgCount = data.configs ? Object.keys(data.configs).length : 0;
+        showToast(`Full backup exported (${(data.accounts || []).length} accounts, ${cfgCount} configs)`, 'success');
       } catch (err) {
         showToast('Export failed: ' + err.message, 'error');
       }
     }
 
-    // Import Accounts
+    // Import Accounts & Settings
     async function importAccounts(event) {
       const file = event.target.files[0];
       if (!file) return;
@@ -9766,8 +9767,10 @@ ${data.stderr || data.stdout || data.error || data.detail || res.statusText}`;
           });
           if (!res.ok) throw new Error('Failed to import');
           const data = await res.json();
-          const count = data.imported_count || data.imported || 'accounts';
-          showToast(`Imported ${count} successfully`, 'success');
+          const count = data.imported_count ?? data.imported ?? 0;
+          const cfgs = Array.isArray(data.restored_configs) ? data.restored_configs.length : 0;
+          const summary = cfgs > 0 ? `${count} account(s) + ${cfgs} config(s)` : `${count} account(s)`;
+          showToast(`Imported ${summary} successfully`, 'success');
           loadAccounts();
         } catch (err) {
           showToast('Import failed: ' + err.message, 'error');

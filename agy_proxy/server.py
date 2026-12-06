@@ -1819,7 +1819,33 @@ def create_app(
                 entry["cookies"] = getattr(acc, "_cookies", {})
                 entry["auth_user"] = getattr(acc, "auth_user", 0)
             accounts_data.append(entry)
-        return Response(content=json.dumps({"accounts": accounts_data}, indent=2), media_type="application/json")
+
+        # Include all proxy configuration files for a complete portable backup
+        config_dir = pool.accounts_file.parent
+        backup_config_names = (
+            "config.json",
+            "external_providers.json",
+            "routing_settings.json",
+            "experiments.json",
+            "compactor_config.json",
+        )
+        configs_data: dict[str, Any] = {}
+        for cfg_name in backup_config_names:
+            cfg_path = config_dir / cfg_name
+            if cfg_path.is_file():
+                try:
+                    configs_data[cfg_name] = json.loads(cfg_path.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+
+        full_backup = {
+            "backup_version": 2,
+            "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "routing_strategy": getattr(pool, "routing_strategy", "primary"),
+            "accounts": accounts_data,
+            "configs": configs_data,
+        }
+        return Response(content=json.dumps(full_backup, indent=2), media_type="application/json")
 
     @app.post("/api/accounts/import")
     async def import_accounts(request: Request):
@@ -1903,8 +1929,54 @@ def create_app(
                 acc.last_used_timestamp = item.get("last_used_timestamp", 0.0)
                 acc.last_used_model = item.get("last_used_model")
                 pool.accounts[acc_id] = acc
+
+            if isinstance(body, dict) and isinstance(body.get("routing_strategy"), str) and body["routing_strategy"]:
+                pool.routing_strategy = body["routing_strategy"]
             pool.save_accounts()
-            return {"status": "ok", "imported": len(imported), "imported_count": len(imported)}
+
+            # Restore whitelisted configuration files when present in a full backup
+            restored_configs: list[str] = []
+            allowed_configs = {
+                "config.json",
+                "external_providers.json",
+                "routing_settings.json",
+                "experiments.json",
+                "compactor_config.json",
+            }
+            if isinstance(body, dict) and isinstance(body.get("configs"), dict):
+                config_dir = pool.accounts_file.parent
+                config_dir.mkdir(parents=True, exist_ok=True)
+                for cfg_name, cfg_val in body["configs"].items():
+                    if cfg_name not in allowed_configs or not isinstance(cfg_val, (dict, list)):
+                        continue
+                    try:
+                        cfg_path = config_dir / cfg_name
+                        cfg_path.write_text(json.dumps(cfg_val, indent=2), encoding="utf-8")
+                        restored_configs.append(cfg_name)
+                    except Exception:
+                        pass
+                # Best-effort in-memory reload for restored settings
+                if "external_providers.json" in restored_configs:
+                    try:
+                        from agy_proxy.providers.manager import external_provider_manager
+                        if hasattr(external_provider_manager, "reload"):
+                            external_provider_manager.reload()
+                    except Exception:
+                        pass
+                if "compactor_config.json" in restored_configs:
+                    try:
+                        from agy_proxy.compactor import compactor_settings
+                        if hasattr(compactor_settings, "load"):
+                            compactor_settings.load()
+                    except Exception:
+                        pass
+
+            return {
+                "status": "ok",
+                "imported": len(imported),
+                "imported_count": len(imported),
+                "restored_configs": restored_configs,
+            }
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
 
