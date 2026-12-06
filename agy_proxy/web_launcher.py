@@ -1222,8 +1222,15 @@ def kill_standalone_instances(port: Optional[int] = None) -> List[int]:
     for ls in instances.get("language_server_details", []):
         if ls.get("standalone"):
             pid = ls.get("pid")
-            if pid and pid != my_pid and pid not in pids_to_kill:
-                pids_to_kill.append(pid)
+            if not pid or pid == my_pid or pid in pids_to_kill:
+                continue
+            if port is not None:
+                # Only kill standalone instances bound to the target port so we never
+                # kill Electron Desktop's own language_server running on a dynamic port.
+                cmdline_str = " ".join(str(x) for x in (ls.get("cmdline") or []))
+                if f"--server_port={port}" not in cmdline_str and f"--server_port {port}" not in cmdline_str and str(port) not in cmdline_str:
+                    continue
+            pids_to_kill.append(pid)
 
     # Also check if any process is listening on the specific web port
     if port:
@@ -2458,11 +2465,20 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     with open(index_html_path, "w", encoding="utf-8") as f:
         f.write(html)
 
-    # 3. Write .patched completion marker
+    # 3. Write .patched completion marker with O(1) fast-path metadata
+    st = main_js_path.stat()
     with open(bundle_dir / ".patched", "w", encoding="utf-8") as f:
-        f.write("patched=true\n")
+        f.write(
+            f"patched=true\n"
+            f"patch_version={WEB_BUNDLE_PATCH_VERSION}\n"
+            f"main_js_size={st.st_size}\n"
+            f"main_js_mtime_ns={st.st_mtime_ns}\n"
+        )
 
     return True
+
+
+WEB_BUNDLE_PATCH_VERSION = "2026-12-06-apikeys-v1"
 
 
 def is_bundle_patched(bundle_dir: Path) -> bool:
@@ -2475,6 +2491,15 @@ def is_bundle_patched(bundle_dir: Path) -> bool:
     if not (marker.is_file() and main_js.is_file() and index_html.is_file()):
         return False
     try:
+        # O(1) fast-path: avoid reading the 13+ MB main.js when marker version & file stat match
+        marker_text = marker.read_text(encoding="utf-8", errors="ignore")
+        if f"patch_version={WEB_BUNDLE_PATCH_VERSION}" in marker_text:
+            st = main_js.stat()
+            if (
+                f"main_js_size={st.st_size}" in marker_text
+                and f"main_js_mtime_ns={st.st_mtime_ns}" in marker_text
+            ):
+                return True
         content = main_js.read_text(encoding="utf-8", errors="ignore")
         return (
             "restrictToCorpDomain:!1" in content
@@ -3261,6 +3286,7 @@ def launch_antigravity_web(
     bundle_dir: Optional[str | Path] = None,
     use_hub: bool = False,
     workdir: Optional[str | Path] = None,
+    quiet: bool = False,
 ) -> int:
     """
     Main entry point for starting Antigravity in browser Web Mode.
@@ -3303,7 +3329,7 @@ def launch_antigravity_web(
             killed = kill_electron_instances()
             killed_any = len(killed) > 0
             console.print(f"[bold green]✓ Stopped {len(killed)} Electron process(es).[/bold green]")
-        else:
+        elif not quiet:
             console.print("[bold yellow]⚠️  Notice: Running Electron Antigravity instance detected.[/bold yellow]")
             console.print("Closing the Electron window will free RAM. You can use [bold cyan]--kill-electron[/bold cyan] to do this automatically.")
 
@@ -3415,18 +3441,19 @@ def launch_antigravity_web(
             exit_on_stdin_close=not detach,
         )
 
-    print_web_banner(
-        url=url,
-        port=port,
-        csrf_token=token,
-        proxy_url=effective_proxy_url,
-        proxy_active=proxy_alive,
-        ls_path=resolved_ls,
-        killed_electron=killed_any,
-        log_path=effective_log_path if not verbose else None,
-        direct=direct,
-        web_bundle_path=target_bundle,
-    )
+    if not quiet:
+        print_web_banner(
+            url=url,
+            port=port,
+            csrf_token=token,
+            proxy_url=effective_proxy_url,
+            proxy_active=proxy_alive,
+            ls_path=resolved_ls,
+            killed_electron=killed_any,
+            log_path=effective_log_path if not verbose else None,
+            direct=direct,
+            web_bundle_path=target_bundle,
+        )
 
     # Launch browser after delay only if requested
     if should_open:
@@ -3531,7 +3558,8 @@ def launch_antigravity_web(
 
     try:
         if detach:
-            console.print("[bold green]🚀 Running Antigravity Web in background daemon mode...[/bold green]")
+            if not quiet:
+                console.print("[bold green]🚀 Running Antigravity Web in background daemon mode...[/bold green]")
             if not verbose:
                 log_out = open(effective_log_path, "a", encoding="utf-8")
                 target_out = log_out
@@ -3548,7 +3576,8 @@ def launch_antigravity_web(
                 env=proc_env,
                 cwd=proc_cwd,
             )
-            console.print(f"Server started with PID: [bold cyan]{proc.pid}[/bold cyan]")
+            if not quiet:
+                console.print(f"Server started with PID: [bold cyan]{proc.pid}[/bold cyan]")
             return 0
 
         # Foreground mode: forward signals gracefully

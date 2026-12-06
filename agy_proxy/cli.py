@@ -27,7 +27,16 @@ from agy_proxy.server import create_app
 console = Console()
 
 
-def print_banner(host: str, port: int, pool: AccountPool, api_key: str = None, update_info: dict = None):
+def print_banner(
+    host: str,
+    port: int,
+    pool: AccountPool,
+    api_key: str = None,
+    update_info: dict = None,
+    web_enabled: bool = False,
+    web_port: int = 44741,
+    web_patched: bool = False,
+):
     try:
         term_cols, term_lines = shutil.get_terminal_size(fallback=(80, 24))
     except Exception:
@@ -52,12 +61,16 @@ def print_banner(host: str, port: int, pool: AccountPool, api_key: str = None, u
     table.add_row("Web Dashboard:", f"[bold green]{url}[/bold green]")
     try:
         from agy_proxy.web_launcher import get_web_status
-        web_st = get_web_status()
-        if web_st.get("status") == "running":
+        web_st = get_web_status(port=web_port)
+        if web_enabled:
+            web_url = f"https://127.0.0.1:{web_port}/"
+            web_label = "Patched Web Hub" if web_patched else "Standalone Web"
+            table.add_row("Antigravity Web:", f"[bold green]{web_url}[/bold green] [dim]({web_label} · Auto-start)[/dim]")
+        elif web_st.get("status") == "running":
             mode_suffix = " [dim](Active · No-Electron)[/dim]" if not is_compact else " [dim](Active)[/dim]"
             table.add_row("Antigravity Web:", f"[bold green]{web_st['url']}[/bold green]{mode_suffix}")
         else:
-            hint = " [dim](run: agy-proxy web)[/dim]" if not is_compact else ""
+            hint = " [dim](run: agy-proxy --web -P)[/dim]" if not is_compact else ""
             table.add_row("Antigravity Web:", f"[dim]{web_st['url']}{hint}[/dim]")
     except Exception:
         pass
@@ -3058,13 +3071,21 @@ def _run_main():
     # Create FastAPI app
     app = create_app(account_pool=pool, api_key=args.api_key)
 
-    # Check for updates (check cache first, fallback to fast non-blocking timeout)
+    # Check for updates using instant local cache; refresh in background if cache is missing/stale
     update_info = None
     try:
         from agy_proxy.updater import get_cached_update_info, check_for_updates
         update_info = get_cached_update_info()
         if update_info is None:
-            update_info = asyncio.run(check_for_updates(timeout=0.6))
+            import threading
+
+            def _bg_update_check():
+                try:
+                    asyncio.run(check_for_updates(timeout=1.5))
+                except Exception:
+                    pass
+
+            threading.Thread(target=_bg_update_check, daemon=True, name="agy-update-check").start()
     except Exception:
         pass
 
@@ -3075,6 +3096,9 @@ def _run_main():
         pool=pool,
         api_key=args.api_key,
         update_info=update_info,
+        web_enabled=bool(getattr(args, "web", False)),
+        web_port=int(getattr(args, "web_port", 44741)),
+        web_patched=bool(getattr(args, "patched", False)),
     )
 
     # Run Uvicorn with graceful shutdown handling
@@ -3118,6 +3142,7 @@ def _run_main():
     web_started_here = False
     if getattr(args, "web", False):
         import threading
+        import time
 
         def _launch_web_when_ready():
             nonlocal web_started_here
@@ -3134,24 +3159,52 @@ def _run_main():
 
                 local_host = _normalize_local_host(args.host)
                 proxy_url = f"http://{local_host}:{int(args.port)}"
+                web_port_val = getattr(args, "web_port", 44741)
+                web_patched_val = getattr(args, "patched", False)
                 code = launch_antigravity_web(
-                    port=getattr(args, "web_port", 44741),
+                    port=web_port_val,
                     host="127.0.0.1",
                     proxy_url=proxy_url,
                     proxy_port=int(args.port),
                     open_browser=getattr(args, "web_open", False),
                     detach=True,
                     restart=getattr(args, "web_restart", False),
-                    patched=getattr(args, "patched", False),
+                    patched=web_patched_val,
                     force_patch=getattr(args, "force_patch", False),
                     verbose=bool(args.debug),
+                    quiet=True,
                 )
                 if code == 0:
                     web_started_here = True
+                    mode_lbl = "Patched Web Hub" if web_patched_val else "Standalone Web"
+                    console.print(
+                        f"[bold green]✓ Antigravity Web UI ready:[/bold green] "
+                        f"[bold cyan]https://127.0.0.1:{web_port_val}/[/bold cyan] [dim]({mode_lbl})[/dim]"
+                    )
             except Exception as e:
                 console.print(f"[bold red]Failed to launch Antigravity Web UI:[/bold red] {e}")
 
         threading.Thread(target=_launch_web_when_ready, daemon=True, name="agy-web-autolaunch").start()
+
+        # Uvicorn re-raises SIGINT with SIG_DFL on exit (bypassing Python finally: blocks),
+        # so also hook server.handle_exit to guarantee Web UI cleanup on Ctrl+C / SIGTERM.
+        _orig_handle_exit = server.handle_exit
+
+        def _handle_exit_with_web(sig, frame):
+            nonlocal web_started_here
+            if web_started_here:
+                web_started_here = False
+                try:
+                    from agy_proxy.web_launcher import kill_standalone_instances
+
+                    killed = kill_standalone_instances(port=getattr(args, "web_port", 44741))
+                    if killed and not args.debug:
+                        console.print(f"[dim]Stopped Antigravity Web UI ({len(killed)} process(es)).[/dim]")
+                except Exception:
+                    pass
+            return _orig_handle_exit(sig, frame)
+
+        server.handle_exit = _handle_exit_with_web
 
     try:
         server.run()
@@ -3165,13 +3218,11 @@ def _run_main():
     finally:
         if web_started_here:
             try:
-                from agy_proxy.web_launcher import get_web_status
-                import signal
+                from agy_proxy.web_launcher import kill_standalone_instances
 
-                web_st = get_web_status(port=getattr(args, "web_port", 44741))
-                web_pid = web_st.get("pid")
-                if web_pid and web_pid != os.getpid():
-                    os.kill(int(web_pid), signal.SIGTERM)
+                killed = kill_standalone_instances(port=getattr(args, "web_port", 44741))
+                if killed and not args.debug:
+                    console.print(f"[dim]Stopped Antigravity Web UI ({len(killed)} process(es)).[/dim]")
             except Exception:
                 pass
         if clear_proxy_runtime_state is not None:

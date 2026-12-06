@@ -978,17 +978,25 @@ class AccountPool:
                                 return
                         except Exception:
                             pass
-                    tmp_path = path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
                     payload_data = {disk_key: entries}
                     if disk_key == "accounts":
                         payload_data["routing_strategy"] = self.routing_strategy
+                    serialized = json.dumps(payload_data, indent=2)
+                    last_saved = getattr(self, "_last_saved_payloads", None)
+                    if last_saved is None:
+                        last_saved = {}
+                        self._last_saved_payloads = last_saved
+                    if not force and path.exists() and last_saved.get(path) == serialized:
+                        return
+                    tmp_path = path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
                     with open(tmp_path, "w", encoding="utf-8") as f:
-                        json.dump(payload_data, f, indent=2)
+                        f.write(serialized)
                     try:
                         os.chmod(tmp_path, 0o600)
                     except Exception:
                         pass
                     os.replace(tmp_path, path)
+                    last_saved[path] = serialized
                 except Exception as e:
                     logger.error("Failed to save %s: %s", path.name, e)
                     try:
