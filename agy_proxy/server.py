@@ -972,42 +972,63 @@ def create_app(
     # Clean cancellation and shutdown handling for HTTP, WebSockets, and lifespan events
     app.add_middleware(GracefulCancellationMiddleware)
 
-    # Optional HTTP Basic Auth for Web Dashboard (/ and /api/*) when --dashboard-password or AGY_DASHBOARD_PASSWORD is set
+    # Optional HTTP Basic Auth for Web Dashboard (/ and /api/*) when --dashboard-password or AGY_DASHBOARD_PASSWORD is set.
+    # Implemented as pure ASGI middleware (not BaseHTTPMiddleware) so SSE streams like /api/traffic/stream
+    # have zero buffering overhead and shut down cleanly without CancelledError tracebacks on Ctrl+C.
     if effective_dashboard_password:
         import base64
         import secrets
 
-        @app.middleware("http")
-        async def _dashboard_auth_middleware(request: Request, call_next):
-            path = request.url.path or "/"
-            is_dashboard_path = (
-                path == "/"
-                or path == "/dashboard"
-                or path.startswith("/api/")
-            )
-            if is_dashboard_path and request.method != "OPTIONS":
-                auth_header = request.headers.get("authorization") or ""
-                authorized = False
-                if auth_header.lower().startswith("basic "):
-                    try:
-                        decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8", errors="ignore")
-                        if ":" in decoded:
-                            usr, pwd = decoded.split(":", 1)
-                            user_ok = (
-                                not effective_dashboard_user
-                                or secrets.compare_digest(usr, effective_dashboard_user)
-                            )
-                            if user_ok and secrets.compare_digest(pwd, effective_dashboard_password):
-                                authorized = True
-                    except Exception:
-                        authorized = False
-                if not authorized:
-                    return Response(
-                        content="Authentication required",
-                        status_code=401,
-                        headers={"WWW-Authenticate": 'Basic realm="Antigravity Proxy Dashboard"'},
+        class _DashboardAuthMiddleware:
+            def __init__(self, asgi_app):
+                self.app = asgi_app
+
+            async def __call__(self, scope, receive, send):
+                if scope.get("type") == "http":
+                    path = scope.get("path") or "/"
+                    method = scope.get("method") or "GET"
+                    is_dashboard_path = (
+                        path == "/"
+                        or path == "/dashboard"
+                        or path.startswith("/api/")
                     )
-            return await call_next(request)
+                    if is_dashboard_path and method != "OPTIONS":
+                        auth_header = ""
+                        for k, v in scope.get("headers") or ():
+                            if k.lower() == b"authorization":
+                                auth_header = v.decode("latin-1", errors="ignore")
+                                break
+                        authorized = False
+                        if auth_header.lower().startswith("basic "):
+                            try:
+                                decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8", errors="ignore")
+                                if ":" in decoded:
+                                    usr, pwd = decoded.split(":", 1)
+                                    user_ok = (
+                                        not effective_dashboard_user
+                                        or secrets.compare_digest(usr, effective_dashboard_user)
+                                    )
+                                    if user_ok and secrets.compare_digest(pwd, effective_dashboard_password):
+                                        authorized = True
+                            except Exception:
+                                authorized = False
+                        if not authorized:
+                            await send({
+                                "type": "http.response.start",
+                                "status": 401,
+                                "headers": [
+                                    (b"content-type", b"text/plain; charset=utf-8"),
+                                    (b"www-authenticate", b'Basic realm="Antigravity Proxy Dashboard"'),
+                                ],
+                            })
+                            await send({
+                                "type": "http.response.body",
+                                "body": b"Authentication required",
+                            })
+                            return
+                await self.app(scope, receive, send)
+
+        app.add_middleware(_DashboardAuthMiddleware)
 
     def verify_api_key(
         authorization: str | None = None,
