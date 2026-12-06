@@ -46,7 +46,7 @@ console = Console()
 DEFAULT_WEB_PORT = 44741
 DEFAULT_PROXY_PORT = 8000
 DEFAULT_PROXY_URL = f"http://127.0.0.1:{DEFAULT_PROXY_PORT}"
-DEFAULT_IDE_VERSION = "2.37.0"
+DEFAULT_IDE_VERSION = "2.38.0"
 DEFAULT_BUNDLE_DIR = Path.home() / ".config" / "agy-proxy" / "web_ui"
 DEFAULT_BIN_DIR = Path.home() / ".config" / "agy-proxy" / "bin"
 
@@ -2064,6 +2064,34 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     if perm_count:
         logger.info("Patched getPermissionSettings: Guarded against 403 PERMISSION_DENIED for remote agents")
 
+    # Guard listRemotePlugins against failed_precondition ("cloud conversations are not enabled for this user")
+    rem_plug_pat = re.compile(
+        r'listRemotePlugins:async ([A-Za-z0-9_$]+)=>([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)=>\s*'
+        r'\3\.listRemotePlugins\(([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+),\1\)\)\)'
+    )
+    js, rem_plug_count = rem_plug_pat.subn(
+        r'listRemotePlugins:async \1=>\2(\3=>\3.listRemotePlugins(\4(\5,\1)).catch(err=>{if(String(err).includes("cloud conversations")||String(err).includes("failed_precondition"))return{plugins:[]};throw err}))',
+        js,
+    )
+    if rem_plug_count:
+        logger.info("Patched listRemotePlugins: Guarded against failed_precondition when cloud conversations are disabled")
+
+    # Suppress non-displayed [trajectory_not_found] console errors for background/stale conversations
+    traj_nf_pat = re.compile(
+        r'([;,{])([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)\.TRAJECTORY_NOT_FOUND,`Trajectory not found \(\$\{([A-Za-z0-9_$]+)\?"displayed":"not displayed"\}\)\.`\);'
+    )
+    js, traj_nf_count = traj_nf_pat.subn(
+        r'\1\4&&\2(\3.TRAJECTORY_NOT_FOUND,`Trajectory not found (${\4?"displayed":"not displayed"}).`);',
+        js,
+    )
+    if traj_nf_count:
+        logger.info("Patched MYc: Suppressed non-displayed trajectory_not_found console errors")
+
+    # Reduce streaming update overhead by disabling per-update latency telemetry
+    if "enableLatencyTelemetry:!0" in js:
+        js = js.replace("enableLatencyTelemetry:!0", "enableLatencyTelemetry:!1")
+        logger.info("Patched main.js: Disabled per-update latency telemetry for smoother UI")
+
     # Disable client-side enable-enterprise-remote-ai runtime gate (Rbe)
     ent_gate_pat = re.compile(
         r'(\{runtimeGating:\{\.\.\.[A-Za-z0-9_$]+,customFlag:"enable-enterprise-remote-ai"\},feature:\{enterprise:)!0(\}\})'
@@ -2109,6 +2137,25 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     if "microphone; fullscreen; bluetooth; autoplay;" in js:
         js = js.replace("microphone; fullscreen; bluetooth; autoplay;", "microphone; fullscreen; autoplay;")
         logger.info("Patched fMc: Removed deprecated 'bluetooth' from iframe allow attribute")
+
+    # 1.19b Unlock Gemini API Keys (BYOK) UI in Standalone Web Mode
+    # Antigravity gates geminiApiKeys to Electron only and hardcodes enabled:!1 in Web Hub configs,
+    # even though GetGeminiApiKeyStatus / SetGeminiApiKey RPCs are already wired to language_server.
+    js, api_keys_web_count = re.subn(
+        r"geminiApiKeys:\{feature:\{enabled:!1\}\}",
+        "geminiApiKeys:{feature:{enabled:!0}}",
+        js,
+    )
+    js, api_keys_default_count = re.subn(
+        r"(geminiApiKeys:\{feature:\{enabled:)!1(\},applyAll:\[\{runtimeGating:\{host:\[[A-Za-z0-9_$]+\.Electron\]\},feature:\{enabled:!0\}\}\])",
+        r"\1!0\2",
+        js,
+    )
+    if api_keys_web_count or api_keys_default_count:
+        logger.info(
+            f"Patched main.js: Unlocked Gemini API Keys UI in Web Mode "
+            f"(web overrides: {api_keys_web_count}, default gate: {api_keys_default_count})"
+        )
 
     # 1.20 Auto-recover from stale draft cascadeId ("conversation with ID ... already exists")
     # Also rotate the stored draft cascadeId during rollback when an ID collision occurs.
@@ -2333,6 +2380,12 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "cortex-snapshot-recording": true,
           "cortex-snapshot-revert": true,
           "enable-composer-connectors": true,
+          "markdown-virtualize-long-documents": true,
+          "enable-holiday-frost": false,
+          "enable-hats-survey": false,
+          "enable-proactive": false,
+          "shadow-call-aicode-model-quota": false,
+          "enable-remote-conversation-sidecars": false,
           "enable-enterprise-remote-ai": false,
           "enable-remote-ai": false,
           "enable-conversation-scoped-permissions": false
@@ -2385,10 +2438,15 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         console.warn("Auto-provision flags failed:", e);
       }
     </script>
+    <style id="agy-perf-lite">
+      [data-testid="holiday-frost-overlay"] { display: none !important; }
+      [class*="backdrop-blur"] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+      *, *::before, *::after { scroll-behavior: auto !important; }
+    </style>
   </head>'''
 
     existing_script_pat = re.compile(
-        r"\s*<script>\s*// Antigravity Web Hub: Auto-unlock Developer[\s\S]*?</script>\s*</head>",
+        r"\s*<script>\s*// Antigravity Web Hub: Auto-unlock Developer[\s\S]*?</script>(?:\s*<style id=\"agy-perf-lite\">[\s\S]*?</style>)?\s*</head>",
         re.IGNORECASE,
     )
     if existing_script_pat.search(html):
@@ -2428,6 +2486,16 @@ def is_bundle_patched(bundle_dir: Path) -> bool:
             and "Missing LS CSRF token cookie" not in content
             and 'customFlag:"enable-enterprise-remote-ai"},feature:{enterprise:!0}' not in content
             and "projectUpdatesStream({backend:3}" not in content
+            and "geminiApiKeys:{feature:{enabled:!1}}" not in content
+            and not re.search(
+                r'listRemotePlugins:async ([A-Za-z0-9_$]+)=>[A-Za-z0-9_$]+\(([A-Za-z0-9_$]+)=>\s*'
+                r'\2\.listRemotePlugins\([A-Za-z0-9_$]+\([A-Za-z0-9_$]+,\1\)\)\)',
+                content,
+            )
+            and not re.search(
+                r'[;,{][A-Za-z0-9_$]+\([A-Za-z0-9_$]+\.TRAJECTORY_NOT_FOUND,`Trajectory not found \(\$\{[A-Za-z0-9_$]+\?"displayed":"not displayed"\}\)\.`\);',
+                content,
+            )
         )
     except Exception:
         return False
