@@ -89,6 +89,9 @@ agy-proxy --web -P
 # All-in-One with force re-patch (-f) and auto-open browser (--web-open):
 agy-proxy --web -P -f --web-open
 
+# All-in-One with custom Proxy port (--port) and Web UI port (--web-port):
+agy-proxy --port 8080 --web -P --web-port 44742
+
 # Or run Web Hub separately (if proxy is already running):
 agy-proxy web --patched
 

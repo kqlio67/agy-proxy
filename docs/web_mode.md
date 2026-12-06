@@ -63,6 +63,9 @@ agy-proxy --web -P
 # Start Proxy + Patched Web Hub with force re-patch and browser auto-open:
 agy-proxy --web -P -f --web-open
 
+# Custom Proxy port AND custom Web UI port together:
+agy-proxy --port 8080 --web -P --web-port 44742
+
 # Custom Web port or force restart of an existing Web UI instance:
 agy-proxy --web -P --web-port 44742 --web-restart
 
