@@ -1476,12 +1476,14 @@ class AccountPool:
             auth_priority = {"consumer": 0, "api_key": 1, "gemini_web": 2}
 
         # If preferred sticky account is valid and healthy in available pool, place it FIRST
-        # Guard: a pinned gemini_web session must not hijack standard non-web API models if OAuth accounts are healthy
+        # Guard: a pinned gemini_web or api_key account must not hijack standard non-web API models when OAuth accounts are healthy
         allow_web_preferred = is_web
+        has_healthy_oauth = any(getattr(a, "auth_method", "") == "consumer" for a in available)
         if (
             preferred_account_id
             and any(a.account_id == preferred_account_id for a in available)
             and (allow_web_preferred or not any(getattr(a, "auth_method", "") == "gemini_web" and a.account_id == preferred_account_id for a in available))
+            and (not has_healthy_oauth or not any(getattr(a, "auth_method", "") == "api_key" and a.account_id == preferred_account_id for a in available))
         ):
             preferred = [a for a in available if a.account_id == preferred_account_id]
             rest = [a for a in available if a.account_id != preferred_account_id]
@@ -1524,12 +1526,13 @@ class AccountPool:
             ))
             return available
 
-        # Default "primary" mode: Sort by primary account first, then auth priority (OAuth -> API key -> Web),
-        # and stable pool order so secondary failover remains sticky to one account instead of ping-ponging across accounts.
+        # Default "primary" mode: Sort by auth priority first (OAuth -> API key -> Web for standard models,
+        # Web -> OAuth -> API key for web models), then primary account, then stable pool order.
+        # Putting auth_priority before is_primary ensures an enabled AI Studio API key never hijacks OAuth traffic.
         account_order = {acc_id: i for i, acc_id in enumerate(self.accounts.keys())}
         available.sort(key=lambda a: (
-            0 if (is_web and getattr(a, "auth_method", "") == "gemini_web") else (0 if getattr(a, "is_primary", False) else 1),
             auth_priority.get(getattr(a, "auth_method", ""), 99),
+            0 if getattr(a, "is_primary", False) else 1,
             account_order.get(a.account_id, 999),
         ))
         return available

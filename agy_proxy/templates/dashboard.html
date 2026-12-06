@@ -4806,7 +4806,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       }
     }
 
-    function renderSubGroupHeader({ title, icon, iconColor, badgeColor, desc, addTab, addLabel, count }) {
+    function renderSubGroupHeader({ id, title, icon, iconColor, badgeColor, desc, addTab, addLabel, count }) {
       return `
         <div class="flex items-center justify-between gap-3 pt-3 pb-1.5 border-b border-white/[0.06] mb-3">
           <div class="flex items-center space-x-2.5 min-w-0">
@@ -4817,12 +4817,24 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${badgeColor || 'bg-white/[0.08] text-slate-300 border-white/[0.06]'} border shrink-0">${count}</span>
             ${desc ? `<span class="text-[10px] text-slate-400 font-mono hidden md:inline truncate">· ${desc}</span>` : ''}
           </div>
-          ${addTab ? `
-          <button type="button" onclick="openAddAccountModal('${addTab}')" class="text-[10px] font-semibold px-2.5 py-1 rounded-xl glass-pill hover:bg-white/[0.08] text-slate-300 border border-white/[0.08] transition flex items-center space-x-1 shrink-0 active:scale-95 shadow-sm">
-            <i class="fa-solid fa-plus text-[9px] text-slate-400"></i>
-            <span>${addLabel || 'Add'}</span>
-          </button>
-          ` : ''}
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${id ? `
+            <button type="button" onclick="toggleSectionAccounts('${id}', true)" class="text-[10px] px-2 py-1 rounded-xl glass-pill hover:bg-emerald-500/20 hover:text-emerald-300 text-slate-300 font-medium transition flex items-center space-x-1" title="Enable all ${title}">
+              <i class="fa-solid fa-play text-emerald-400 text-[8px]"></i>
+              <span>Enable</span>
+            </button>
+            <button type="button" onclick="toggleSectionAccounts('${id}', false)" class="text-[10px] px-2 py-1 rounded-xl glass-pill hover:bg-amber-500/20 hover:text-amber-300 text-slate-300 font-medium transition flex items-center space-x-1" title="Disable all ${title}">
+              <i class="fa-solid fa-pause text-amber-400 text-[8px]"></i>
+              <span>Disable</span>
+            </button>
+            ` : ''}
+            ${addTab ? `
+            <button type="button" onclick="openAddAccountModal('${addTab}')" class="text-[10px] font-semibold px-2.5 py-1 rounded-xl glass-pill hover:bg-white/[0.08] text-slate-300 border border-white/[0.08] transition flex items-center space-x-1 shrink-0 active:scale-95 shadow-sm">
+              <i class="fa-solid fa-plus text-[9px] text-slate-400"></i>
+              <span>${addLabel || 'Add'}</span>
+            </button>
+            ` : ''}
+          </div>
         </div>
       `;
     }
@@ -5435,6 +5447,36 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       }
     }
 
+    async function addProviderModel(providerId) {
+      const id = (prompt('Model ID (as expected by the upstream API):') || '').trim();
+      if (!id) return;
+      try {
+        const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/models`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ id })
+        });
+        if (!res.ok) throw new Error(await res.text());
+        showToast(`Added model "${id}"`, 'success');
+        await loadAccounts();
+        await loadModels();
+      } catch (err) {
+        showToast(`Failed to add model: ${err.message}`, 'error');
+      }
+    }
+
+    async function removeProviderModel(providerId, modelId) {
+      if (!confirm(`Remove model "${modelId}"?`)) return;
+      try {
+        const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/models?model_id=${encodeURIComponent(modelId)}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error(await res.text());
+        showToast(`Removed model "${modelId}"`, 'success');
+        await loadAccounts();
+        await loadModels();
+      } catch (err) {
+        showToast(`Failed to remove model: ${err.message}`, 'error');
+      }
+    }
+
     async function discoverProvider(providerId) {
       showToast(`Auto-discovering models for "${providerId}"...`, 'info');
       try {
@@ -5603,6 +5645,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           <span class="inline-flex items-center gap-1.5 text-[10px] font-mono px-2.5 py-1 rounded-lg glass-well border border-white/[0.06] text-slate-300 hover:border-white/[0.15] transition" title="Model: ${esc(p.id)}/${esc(m.id)}">
             ${m.supports_thinking ? '<i class="fa-solid fa-brain text-purple-400 text-[9px]" title="Thinking / CoT"></i>' : ''}
             <span class="whitespace-normal leading-tight font-medium">${esc(m.name || m.id)}</span>
+            <button onclick="removeProviderModel('${escJs(p.id)}','${escJs(m.id)}')" class="text-slate-500 hover:text-red-400 transition" title="Remove model"><i class="fa-solid fa-xmark text-[9px]"></i></button>
           </span>
         `).join('');
       } else {
@@ -5659,6 +5702,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             <div class="pt-2.5">
               <div class="flex items-center justify-between mb-1.5">
                 <span class="text-[10px] font-semibold tracking-wider uppercase text-slate-400 font-mono">Active Models (${modelsCount})</span>
+                <button onclick="addProviderModel('${safePidJs}')" class="text-[10px] text-indigo-300 hover:text-white flex items-center gap-1" title="Add model"><i class="fa-solid fa-plus text-[9px]"></i> Add</button>
               </div>
               <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scrollbar">
                 ${modelsBadgesHtml}
