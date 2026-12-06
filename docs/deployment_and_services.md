@@ -27,6 +27,11 @@ services:
       - "8000:8000"
     volumes:
       - agy_data:/root/.config/agy-proxy
+    environment:
+      # Optional: protect remote/VPS deployments (leave unset for open local access)
+      - AGY_PROXY_API_KEY=my-secret-key
+      - AGY_DASHBOARD_USER=admin
+      - AGY_DASHBOARD_PASSWORD=my-admin-pass
 
 volumes:
   agy_data:
