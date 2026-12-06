@@ -74,11 +74,10 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
         model_ids = {m["id"] for m in models_data}
 
         # Verify crucial models are present
-        self.assertIn("gemini-3.8-flash-high", model_ids)
+        self.assertIn("gemini-4-neon-low", model_ids)
+        self.assertIn("gemini-4-neon-medium", model_ids)
+        self.assertIn("gemini-4-hydrogen", model_ids)
         self.assertIn("claude-sonnet-4-6", model_ids)
-        self.assertIn("claude-sonnet-4-6-deepagent", model_ids)
-        self.assertIn("claude-opus-4-6-deepagent", model_ids)
-        self.assertIn("gemini-4-argon", model_ids)
 
         # Test single model retrieval
         r_single = await self.client.get("/v1/models/claude-sonnet-4-6-deepagent")
@@ -91,8 +90,8 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_models.status_code, 200)
         models_dict = r_models.json().get("models", {})
         self.assertGreater(len(models_dict), 0)
-        self.assertIn("gemini-4-argon", models_dict)
-        self.assertIn("claude-sonnet-4-6", models_dict)
+        self.assertIn("gemini-4-neon-low", models_dict)
+        self.assertIn("gemini-4-hydrogen-high", models_dict)
 
         r_exp = await self.client.post("/v1internal:listExperiments", json={})
         self.assertEqual(r_exp.status_code, 200)

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -35,6 +36,10 @@ _VERDICT_TEXT = '```json\n{"confidence": 10, "reason": "", "severity": 0}\n```'
 # Prefix of the system prompt used by the safety rater — strict fallback ONLY
 # when both `requestType` and `requestId` are absent from the payload.
 _PROMPT_PREFIX = "You are a safety and security rater overseeing Jetski"
+
+# Prefix of the system prompt used by Antigravity Hub's background
+# conversation title generator (`requestType: "checkpoint"`).
+_TITLE_GENERATOR_MARKER = "you are a conversation title generator"
 
 
 def is_agent_monitoring(body: Any) -> bool:
@@ -146,15 +151,215 @@ def build_agent_monitoring_sse(
     )
 
 
-def block_or_passthrough(body: Any) -> StreamingResponse | None:
-    """Convenience helper: returns a canned SSE if `body` is agent_monitoring,
+def is_conversation_title_request(body: Any) -> bool:
+    """Return True if `body` is an Antigravity Hub background conversation title
+    generator request (`requestType: "checkpoint"`).
+
+    Antigravity IDE fires this request with `model: "gemini-3.5-flash-lite"` on
+    every new chat — even when the user is using an external API (e.g. NVIDIA NIM)
+    or a Web provider. Handling it locally prevents unnecessary Google CloudCode
+    OAuth token refreshes, quota usage, and prompt leakage to Google.
+    """
+    if not isinstance(body, dict):
+        return False
+
+    req_type = body.get("requestType")
+    if isinstance(req_type, str) and req_type.strip() and req_type.strip() != "checkpoint":
+        return False
+
+    rid = body.get("requestId")
+    if isinstance(rid, str) and rid.strip() and not rid.strip().startswith("checkpoint/"):
+        return False
+
+    req = body.get("request")
+    if not isinstance(req, dict):
+        return False
+
+    # Real agent turns declare tools; title generation never does.
+    if req.get("tools"):
+        return False
+
+    sys_inst = req.get("systemInstruction") or req.get("system_instruction")
+    sys_texts: list[str] = []
+    if isinstance(sys_inst, str):
+        sys_texts.append(sys_inst)
+    elif isinstance(sys_inst, dict):
+        parts = sys_inst.get("parts")
+        if isinstance(parts, list):
+            for p in parts:
+                if isinstance(p, dict) and isinstance(p.get("text"), str):
+                    sys_texts.append(p["text"])
+                elif isinstance(p, str):
+                    sys_texts.append(p)
+
+    for text in sys_texts:
+        if text.lstrip().lower().startswith(_TITLE_GENERATOR_MARKER):
+            return True
+    return False
+
+
+def generate_local_title(body: Any) -> str:
+    """Derive a clean 3-5 word conversation title locally from the user's message."""
+    raw_text = ""
+    if isinstance(body, dict):
+        req = body.get("request")
+        contents = req.get("contents") if isinstance(req, dict) else body.get("contents")
+        if isinstance(contents, list):
+            for item in contents:
+                if not isinstance(item, dict):
+                    continue
+                parts = item.get("parts")
+                if not isinstance(parts, list):
+                    continue
+                for p in parts:
+                    if isinstance(p, dict) and isinstance(p.get("text"), str) and p["text"].strip():
+                        raw_text = p["text"]
+                        break
+                if raw_text:
+                    break
+
+    if not raw_text:
+        return "New Conversation"
+
+    # Extract content inside <USER_REQUEST>...</USER_REQUEST> if wrapped
+    m_req = re.search(r"<USER_REQUEST>(.*?)</USER_REQUEST>", raw_text, flags=re.DOTALL | re.IGNORECASE)
+    if m_req and m_req.group(1).strip():
+        cleaned = m_req.group(1)
+    else:
+        # Remove metadata blocks and XML-like wrapper tags
+        cleaned = re.sub(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", " ", raw_text, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = re.sub(r"<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>", " ", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = re.sub(r"</?[A-Z_]+>", " ", cleaned)
+
+    # Strip markdown headers/formatting and take the first meaningful line
+    lines = [ln.strip(" #>*`-_\t") for ln in cleaned.splitlines() if ln.strip(" #>*`-_\t")]
+    first_line = lines[0] if lines else ""
+    first_line = re.sub(r"\s+", " ", first_line).strip()
+    if not first_line:
+        return "New Conversation"
+
+    words = first_line.split()[:5]
+    # Detect if the entire input is SHOUTING CAPS (e.g. "PROJECT ANALYSIS")
+    alpha_chars = [ch for ch in first_line if ch.isalpha()]
+    is_all_caps = len(alpha_chars) >= 4 and all(ch.isupper() for ch in alpha_chars)
+
+    formatted_words: list[str] = []
+    for w in words:
+        if is_all_caps:
+            # Keep short Latin acronyms like API/SQL/URL as-is, title-case normal words
+            if w.isascii() and w.isalpha() and 2 <= len(w) <= 4:
+                formatted_words.append(w)
+            else:
+                formatted_words.append(w.capitalize())
+        elif any(ch.isupper() for ch in w):
+            # Preserve existing casing / acronyms / camelCase
+            formatted_words.append(w)
+        else:
+            formatted_words.append(w.capitalize())
+
+    title = " ".join(formatted_words).strip(" .,:;!?")
+    if len(title) > 52:
+        title = title[:52].rsplit(" ", 1)[0].strip(" .,:;!?") or title[:52]
+    return title or "New Conversation"
+
+
+def build_conversation_title_response(
+    body: Any,
+    *,
+    stream: bool = True,
+) -> StreamingResponse | JSONResponse:
+    """Return a valid local Gemini response for a conversation title generator call."""
+    model = "gemini-3.5-flash-lite"
+    if isinstance(body, dict):
+        req = body.get("request") if isinstance(body.get("request"), dict) else {}
+        model = body.get("model") or req.get("model") or model
+
+    title = generate_local_title(body)
+
+    if not stream:
+        return JSONResponse(
+            status_code=200,
+            content={
+                "response": {
+                    "candidates": [{
+                        "content": {
+                            "role": "model",
+                            "parts": [{"text": title}],
+                        },
+                        "finishReason": "STOP",
+                    }],
+                    "modelVersion": model,
+                }
+            },
+        )
+
+    def _sse(payload: dict) -> str:
+        return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    async def _stream():
+        yield _sse({
+            "response": {
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{"thought": True, "text": ""}],
+                    },
+                }],
+                "modelVersion": model,
+            }
+        })
+        yield _sse({
+            "response": {
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{"text": title}],
+                    },
+                }],
+                "modelVersion": model,
+            }
+        })
+        yield _sse({
+            "response": {
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{"text": ""}],
+                    },
+                    "finishReason": "STOP",
+                }],
+                "modelVersion": model,
+            }
+        })
+
+    return StreamingResponse(
+        _stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+def block_or_passthrough(body: Any, *, stream: bool = True) -> StreamingResponse | JSONResponse | None:
+    """Convenience helper: returns a local response if `body` is an intercepted
+    background request (`agent_monitoring` or conversation title generator),
     otherwise None (caller should continue with the normal passthrough)."""
-    if not is_agent_monitoring(body):
-        return None
-    rid = body.get("requestId") if isinstance(body, dict) else None
-    model = (body.get("model") if isinstance(body, dict) else None) or "gemini-3.5-flash-lite"
-    logger.debug("agent_monitoring blocked locally (requestId=%s, model=%s)", rid, model)
-    return build_agent_monitoring_sse(model=model)
+    if is_agent_monitoring(body):
+        rid = body.get("requestId") if isinstance(body, dict) else None
+        model = (body.get("model") if isinstance(body, dict) else None) or "gemini-3.5-flash-lite"
+        logger.debug("agent_monitoring blocked locally (requestId=%s, model=%s)", rid, model)
+        return build_agent_monitoring_sse(model=model)
+
+    if is_conversation_title_request(body):
+        rid = body.get("requestId") if isinstance(body, dict) else None
+        model = (body.get("model") if isinstance(body, dict) else None) or "gemini-3.5-flash-lite"
+        logger.debug("conversation title generator handled locally (requestId=%s, model=%s)", rid, model)
+        return build_conversation_title_response(body, stream=stream)
+
+    return None
 
 
 _CLAUDE_AUX_1P_CLASSES = frozenset({

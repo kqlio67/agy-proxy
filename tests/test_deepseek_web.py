@@ -1380,7 +1380,7 @@ async def test_deepseek_web_uploads_image_and_file_attachments(monkeypatch):
         "messages": [{
             "role": "user",
             "content": [
-                {"type": "text", "text": "аналіз"},
+                {"type": "text", "text": "analyze"},
                 {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{img_b64}"}},
                 {"type": "file", "file": {"filename": "uv.lock", "file_data": doc_b64}},
             ],
