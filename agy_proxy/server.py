@@ -990,7 +990,7 @@ def create_app(
                     is_dashboard_path = (
                         path == "/"
                         or path == "/dashboard"
-                        or path.startswith("/api/")
+                        or (path.startswith("/api/") and path not in ("/api/models", "/api/providers"))
                     )
                     if is_dashboard_path and method != "OPTIONS":
                         auth_header = ""
