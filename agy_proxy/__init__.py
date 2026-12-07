@@ -2,7 +2,7 @@
 Antigravity Proxy - A versatile proxy for Google Antigravity / Gemini Code Assist.
 """
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 
 import os as _os
 import sys as _sys
