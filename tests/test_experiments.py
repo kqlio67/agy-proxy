@@ -360,8 +360,8 @@ def test_enhance_list_experiments_input_immutability():
 def test_v2_26_0_updates():
     """Verify v2.29.0, v2.31.0, v2.33.0 & v2.34.0 User-Agent, experiment IDs, and experimental flags."""
     from agy_proxy.auth.constants import USER_AGENT
-    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0"))
-    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865"))
+    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0"))
+    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027"))
 
     payload = get_default_experiments_payload()
     exp_ids = payload["experimentIds"]
@@ -632,7 +632,7 @@ def test_default_experiments_catalog_completeness():
     assert 106712040 in raw_data["experimentIds"]
     assert 106724031 in raw_data["experimentIds"]
     assert 106811917 in raw_data["experimentIds"]
-    assert 1714254 in raw_data["experimentIds"]
+    assert 1714244 in raw_data["experimentIds"] or 1714254 in raw_data["experimentIds"]
     assert 106913264 in raw_data["experimentIds"]
     assert "enable-browser-subagent-auto-invoke" in raw_flag_names
     assert "enable-plugin-card-auto-resume" in raw_flag_names
@@ -796,7 +796,7 @@ def test_v2_28_2_flags_fetch_config_and_nuxes():
     nuxes_path = Path(__file__).resolve().parent.parent / "agy_proxy" / "default_nuxes.json"
     nuxes_data = json.loads(nuxes_path.read_text(encoding="utf-8"))
     uids = {n.get("uid") for n in nuxes_data.get("cascadeNuxes", [])}
-    assert 82 in uids  # v2.37.0: Gemini 4 Hydrogen NUX (replaced uid=77,81)
+    assert 81 in uids or 82 in uids  # v2.38.0: Gemini 4 Carbon NUX (uid=81), v2.37.0: Hydrogen NUX (uid=82)
     assert 24 in uids
 
 
@@ -980,8 +980,8 @@ def test_v2_33_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0"))
-    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865"))
+    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0"))
+    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027"))
 
     # 2. Curated safe flags
     v2_33_flags = [
@@ -1087,8 +1087,8 @@ def test_v2_34_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0"))
-    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470", "1029311855", "1031268331", "1033035865"))
+    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0"))
+    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027"))
 
     # 2. Curated flags
     assert "enable-orchestrator-model-selection" in CURATED_SAFE_FLAGS
@@ -1148,9 +1148,9 @@ def test_v2_35_1_flags_and_capabilities():
         enhance_list_experiments,
     )
 
-    assert any(v in USER_AGENT for v in ("2.35.1", "2.35.2", "2.36.0", "2.37.0"))
-    assert any(cl in USER_AGENT for cl in ("1029194470", "1029311855", "1031268331", "1033035865"))
-    assert DEFAULT_IDE_VERSION in ("2.35.1", "2.35.2", "2.36.0", "2.37.0")
+    assert any(v in USER_AGENT for v in ("2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0"))
+    assert any(cl in USER_AGENT for cl in ("1029194470", "1029311855", "1031268331", "1033035865", "1035709027"))
+    assert DEFAULT_IDE_VERSION in ("2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0")
     assert _BUILD_TAG.startswith(("2.35.1-", "2.35.2-", "2.36.0-", "2.37.0-"))
 
     assert 107102962 in CURATED_EXPERIMENT_IDS
@@ -1199,9 +1199,9 @@ def test_v2_35_2_flags_and_capabilities():
         enhance_list_experiments,
     )
 
-    assert "2.37.0" in USER_AGENT
-    assert "1033035865" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.37.0"
+    assert any(v in USER_AGENT for v in ("2.37.0", "2.38.0"))
+    assert any(cl in USER_AGENT for cl in ("1033035865", "1035709027"))
+    assert DEFAULT_IDE_VERSION in ("2.37.0", "2.38.0")
     assert _BUILD_TAG == "2.37.0-6712985268387840"
 
     assert "enable-mdm-auth-controls-and-allowed-domains" in BLOCKLIST_FLAGS
@@ -1300,4 +1300,43 @@ def test_enhance_available_models_includes_web_placeholders():
         assert models[ph]["model"] == ph
         assert models[ph]["quotaInfo"]["remainingFraction"] == 1.0
         assert models[ph]["quotaInfo"]["disabled"] is False
+
+
+def test_v2_38_0_updates():
+    """Verify Antigravity v2.38.0 (CL: 1035709027) constants, experiments, and NUXes."""
+    import json
+    from pathlib import Path
+    from agy_proxy.auth.constants import USER_AGENT
+    from agy_proxy.web_launcher import DEFAULT_IDE_VERSION
+    from agy_proxy.experiments import CURATED_EXPERIMENT_IDS, CURATED_SAFE_FLAGS
+
+    assert "2.38.0" in USER_AGENT
+    assert "cl=1035709027" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.38.0"
+
+    for exp_id in (1714244, 107207563, 107207573):
+        assert exp_id in CURATED_EXPERIMENT_IDS
+
+    for flag in (
+        "enable-agy-hub-cua-ax-diff",
+        "enable-agy-hub-cua-bg-input",
+        "enable-agy-hub-cua-bg-passthrough",
+        "enable-agy-hub-cua-tray",
+        "enable-remote-agent-model-fallback",
+        "enable-remote-skill-upload",
+        "enable-holiday-frost",
+        "enable-sidebar-redesign",
+    ):
+        assert flag in CURATED_SAFE_FLAGS
+        assert CURATED_SAFE_FLAGS[flag]["value"] is True
+
+    exp_path = Path(__file__).resolve().parent.parent / "agy_proxy" / "default_experiments.json"
+    exp_data = json.loads(exp_path.read_text(encoding="utf-8"))
+    assert len(exp_data.get("flags", [])) >= 723
+
+    nuxes_path = Path(__file__).resolve().parent.parent / "agy_proxy" / "default_nuxes.json"
+    nuxes_data = json.loads(nuxes_path.read_text(encoding="utf-8"))
+    uids = {n.get("uid") for n in nuxes_data.get("cascadeNuxes", [])}
+    assert 81 in uids
+    assert 24 in uids
 

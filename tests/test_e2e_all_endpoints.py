@@ -35,6 +35,10 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.aclose()
 
+    def _require_live_accounts(self):
+        if not any(getattr(a, "enabled", True) for a in self.auth.pool.accounts.values()):
+            self.skipTest("No active accounts in local pool (skipping live E2E test)")
+
     async def test_01_health_and_dashboard(self):
         """Test health check and dashboard web UI."""
         r_health = await self.client.get("/health")
@@ -49,6 +53,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
 
     async def test_02_auth_and_accounts(self):
         """Test accounts pool inspection, toggle, and status."""
+        self._require_live_accounts()
         r = await self.client.get("/api/accounts")
         self.assertEqual(r.status_code, 200)
         data = r.json()
@@ -101,6 +106,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
 
     async def test_05_openai_chat_completion_non_streaming(self):
         """Test POST /v1/chat/completions (OpenAI format, non-streaming) with reasoning calculation."""
+        self._require_live_accounts()
         req = {
             "model": "gemini-3.8-flash-high",
             "messages": [
@@ -125,6 +131,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
 
     async def test_06_openai_chat_completion_streaming(self):
         """Test POST /v1/chat/completions (OpenAI format, SSE streaming)."""
+        self._require_live_accounts()
         req = {
             "model": "gemini-3.8-flash-high",
             "messages": [
@@ -150,6 +157,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
 
     async def test_07_anthropic_messages_non_streaming(self):
         """Test POST /v1/messages (Anthropic format, non-streaming)."""
+        self._require_live_accounts()
         req = {
             "model": "claude-sonnet-4-6",
             "messages": [
@@ -171,6 +179,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
 
     async def test_08_anthropic_messages_streaming(self):
         """Test POST /v1/messages (Anthropic SSE streaming protocol)."""
+        self._require_live_accounts()
         req = {
             "model": "claude-sonnet-4-6",
             "messages": [
@@ -190,6 +199,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
 
     async def test_09_deepagent_preset_handling(self):
         """Test that Claude Sonnet 4.6 DeepAgent handles max_tokens gracefully without Vertex 400 error."""
+        self._require_live_accounts()
         # Verified fix: max_tokens was 100 while thinkingBudget was 64000
         req = {
             "model": "claude-sonnet-4-6-deepagent",
@@ -206,6 +216,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
 
     async def test_10_tool_calling_openai(self):
         """Test function / tool calling via OpenAI format."""
+        self._require_live_accounts()
         tool_req = {
             "model": "gemini-3.8-flash-high",
             "messages": [
@@ -280,6 +291,7 @@ class TestE2EAllEndpoints(unittest.IsolatedAsyncioTestCase):
 
     async def test_14_concurrent_requests_stability(self):
         """Test proxy stability and non-blocking behavior under concurrent load."""
+        self._require_live_accounts()
         async def single_call(i):
             req = {
                 "model": "gemini-3.8-flash-high",

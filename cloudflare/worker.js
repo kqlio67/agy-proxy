@@ -13,7 +13,7 @@
  */
 
 const DEFAULT_USER_AGENT =
-  "antigravity/hub/2.37.0 (aidev_client; os_type=linux; arch=amd64; cl=1033035865)";
+  "antigravity/hub/2.38.0 (aidev_client; os_type=linux; arch=amd64; cl=1035709027)";
 
 const DEFAULT_MODEL = "gemini-4-hydrogen-high";
 

@@ -1356,8 +1356,8 @@ def _discover_proxy_ports_from_processes() -> list[int]:
                 low = line.lower()
                 if "agy-proxy" not in low and "agy_proxy" not in low:
                     continue
-                # Skip subcommands like `agy-proxy web --port 44741`
-                if re.search(r"\bagy[-_]proxy\b.*\b(web|antigravity-web|web-mode|doctor|patch|claude|codex|tunnel)\b", low):
+                # Skip subcommands like `agy-proxy web --port 44741` (but NOT flags like `--web`)
+                if re.search(r"\bagy[-_]proxy\b.*(?<!-)\b(web|antigravity-web|web-mode|doctor|patch|claude|codex|tunnel)\b", low):
                     continue
                 m = re.search(r"(?:--port|-p)(?:=|\s+)(\d{2,5})\b", line)
                 if m:
@@ -1371,25 +1371,66 @@ def _discover_proxy_ports_from_processes() -> list[int]:
     return ports
 
 
+def _is_agy_proxy_health_payload(data: object) -> bool:
+    """Verifies that a /health JSON payload actually belongs to agy-proxy."""
+    return (
+        isinstance(data, dict)
+        and data.get("status") == "ok"
+        and (data.get("service") == "agy-proxy" or "accounts_count" in data)
+    )
+
+
+def _is_agy_proxy_info_payload(data: object) -> bool:
+    """Verifies that a /api/info JSON payload actually belongs to agy-proxy."""
+    return (
+        isinstance(data, dict)
+        and "total_accounts" in data
+        and "routing_strategy" in data
+    )
+
+
 def check_proxy_alive(proxy_url: str = DEFAULT_PROXY_URL, timeout: float = 1.0) -> bool:
-    """Checks if agy-proxy is reachable at the given URL."""
+    """Checks if an actual agy-proxy instance (not another service) is reachable at the given URL."""
+    base = proxy_url.rstrip("/")
     try:
         import httpx
         with httpx.Client(timeout=timeout) as client:
-            resp = client.get(f"{proxy_url.rstrip('/')}/health")
+            resp = client.get(f"{base}/health")
             if resp.status_code == 200:
-                return True
-            resp2 = client.get(f"{proxy_url.rstrip('/')}/api/info")
-            return resp2.status_code == 200
+                try:
+                    if _is_agy_proxy_health_payload(resp.json()):
+                        return True
+                except Exception:
+                    pass
+            resp2 = client.get(f"{base}/api/info")
+            if resp2.status_code == 200:
+                try:
+                    return _is_agy_proxy_info_payload(resp2.json())
+                except Exception:
+                    return False
+            return False
     except Exception:
         # Fallback using urllib
         try:
             import urllib.request
-            req = urllib.request.Request(f"{proxy_url.rstrip('/')}/health")
+            req = urllib.request.Request(f"{base}/health")
             with urllib.request.urlopen(req, timeout=timeout) as response:
-                return response.status == 200
+                if response.status == 200:
+                    data = json.loads(response.read().decode("utf-8", errors="ignore"))
+                    if _is_agy_proxy_health_payload(data):
+                        return True
         except Exception:
-            return False
+            pass
+        try:
+            import urllib.request
+            req2 = urllib.request.Request(f"{base}/api/info")
+            with urllib.request.urlopen(req2, timeout=timeout) as response2:
+                if response2.status == 200:
+                    data2 = json.loads(response2.read().decode("utf-8", errors="ignore"))
+                    return _is_agy_proxy_info_payload(data2)
+        except Exception:
+            pass
+        return False
 
 
 def discover_running_proxy_url(
@@ -1399,9 +1440,9 @@ def discover_running_proxy_url(
     """
     Auto-discovers a live agy-proxy instance across custom ports.
     Order:
-      1. Explicit preferred_url (if provided)
+      1. Explicit non-default preferred_url (if provided)
       2. AGY_PROXY_URL environment variable
-      3. Persisted ~/.config/agy-proxy/runtime.json (handles any custom port, e.g. 8002)
+      3. Persisted ~/.config/agy-proxy/runtime.json (handles any custom port, e.g. 8082)
       4. Running agy-proxy process `--port` flags
       5. Default http://127.0.0.1:8000 and common local ports (8001-8010)
     """
@@ -1421,11 +1462,10 @@ def discover_running_proxy_url(
     explicit_non_default = bool(
         preferred_url and preferred_url.strip().rstrip("/") != DEFAULT_PROXY_URL.rstrip("/")
     )
-    if preferred_url:
-        _add(preferred_url)
 
     # If user explicitly requested a non-default URL, test it first; if alive return immediately
     if explicit_non_default:
+        _add(preferred_url)
         if check_proxy_alive(candidates[0], timeout=timeout):
             return candidates[0]
         return None
@@ -2810,7 +2850,7 @@ def sync_bundle_proxy_mode(
             f'    var pUrl = window.__AGY_PROXY_URL__ || "{effective_proxy_url}";\n'
             f'    function _syncModels() {{\n'
             f'      if (!window.__AGY_PROXY_ACTIVE__) return;\n'
-            f'      fetch(pUrl + "/api/providers").then(function(r) {{ return r.json(); }}).then(function(d) {{\n'
+            f'      fetch(pUrl + "/api/providers").then(function(r) {{ if (!r.ok) throw new Error(r.status); return r.json(); }}).then(function(d) {{\n'
             f'        if (d && Array.isArray(d.active_models)) {{\n'
             f'          var em = d.active_models.map(function(m) {{ return {{ label: m.display_name + " [" + m.provider_name + "]", alias: m.id }}; }});\n'
             f'          window.__AGY_EXTERNAL_MODELS__ = em;\n'
@@ -2821,7 +2861,7 @@ def sync_bundle_proxy_mode(
             f'          try {{ localStorage.setItem("agy.modelEnumMap", JSON.stringify(window.__AGY_MODEL_ENUM_MAP__)); }} catch(e) {{}}\n'
             f'        }}\n'
             f'      }}).catch(function() {{}});\n'
-            f'      fetch(pUrl + "/api/models").then(function(r) {{ return r.json(); }}).then(function(d) {{\n'
+            f'      fetch(pUrl + "/api/models").then(function(r) {{ if (!r.ok) throw new Error(r.status); return r.json(); }}).then(function(d) {{\n'
             f'        if (d && d.models) {{\n'
             f'          var wm = [];\n'
             f'          for (var id in d.models) {{\n'

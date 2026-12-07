@@ -18,9 +18,9 @@ from agy_proxy.web_launcher import DEFAULT_IDE_VERSION, _BUILD_TAG
 
 
 def test_v237_hub_constants_and_removed_38_flash():
-    assert "2.37.0" in USER_AGENT
-    assert "cl=1033035865" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.37.0"
+    assert any(v in USER_AGENT for v in ("2.37.0", "2.38.0"))
+    assert any(cl in USER_AGENT for cl in ("cl=1033035865", "cl=1035709027"))
+    assert DEFAULT_IDE_VERSION in ("2.37.0", "2.38.0")
     assert _BUILD_TAG == "2.37.0-6712985268387840"
 
     assert "gemini-3.8-flash-high" not in VALID_CLOUDCODE_MODELS
@@ -293,6 +293,43 @@ def test_v237_web_proxy_auto_discovery_custom_port(tmp_path, monkeypatch):
     assert "if (!window.__AGY_PROXY_ACTIVE__) return;" in rendered
     assert "window.__AGY_PROXY_ACTIVE__ = true;" in rendered
     web_launcher.clear_proxy_runtime_state(pid=state["pid"])
+
+
+def test_web_proxy_discovery_ignores_foreign_port_8000_and_handles_web_flag(tmp_path, monkeypatch):
+    """Verify foreign servers on port 8000 are not misidentified and --web flag is not skipped."""
+    from agy_proxy import web_launcher
+
+    # 1. Payload identity checks reject non-agy-proxy servers
+    assert web_launcher._is_agy_proxy_health_payload({"status": "ok", "accounts_count": 2}) is True
+    assert web_launcher._is_agy_proxy_health_payload({"status": "ok", "service": "agy-proxy"}) is True
+    assert web_launcher._is_agy_proxy_health_payload({"status": "ok"}) is False
+    assert web_launcher._is_agy_proxy_health_payload("OK") is False
+    assert web_launcher._is_agy_proxy_info_payload({"total_accounts": 1, "routing_strategy": "primary"}) is True
+    assert web_launcher._is_agy_proxy_info_payload({"version": "1.0"}) is False
+
+    # 2. _discover_proxy_ports_from_processes keeps `agy-proxy --port 8082 --web -P -f`
+    #    and still skips `agy-proxy web --port 44741`
+    fake_ps = (
+        "COMMAND\n"
+        "python3 /usr/local/bin/agy-proxy --port 8082 --web -P -f\n"
+        "python3 /usr/local/bin/agy-proxy web --port 44741\n"
+    )
+    monkeypatch.setattr(web_launcher.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(web_launcher.subprocess, "check_output", lambda *a, **kw: fake_ps)
+    assert web_launcher._discover_proxy_ports_from_processes() == [8082]
+
+    # 3. runtime.json port (8082) takes priority over default 8000 when preferred_url is default
+    rt_file = tmp_path / "runtime.json"
+    monkeypatch.setattr(web_launcher, "PROXY_RUNTIME_FILE", rt_file)
+    monkeypatch.delenv("AGY_PROXY_URL", raising=False)
+    web_launcher.write_proxy_runtime_state("127.0.0.1", 8082)
+    monkeypatch.setattr(web_launcher, "_discover_proxy_ports_from_processes", lambda: [])
+    monkeypatch.setattr(
+        web_launcher,
+        "check_proxy_alive",
+        lambda url, timeout=1.0: url.rstrip("/") in ("http://127.0.0.1:8000", "http://127.0.0.1:8082"),
+    )
+    assert web_launcher.discover_running_proxy_url(preferred_url="http://127.0.0.1:8000") == "http://127.0.0.1:8082"
 
 
 def test_agent_monitoring_is_blocked_locally():

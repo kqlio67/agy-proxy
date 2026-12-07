@@ -864,7 +864,12 @@ def create_app(
             if not models_dict:
                 from agy_proxy.models import PROXY_CATALOG_MODELS
                 models_dict = dict(PROXY_CATALOG_MODELS)
-            logger.info("Antigravity Proxy ready: %d account(s) active, %d model(s) available in catalog", len(pool.accounts), len(models_dict))
+            active_count = sum(1 for a in pool.accounts.values() if getattr(a, "enabled", True))
+            paused_count = len(pool.accounts) - active_count
+            if paused_count > 0:
+                logger.info("Antigravity Proxy ready: %d account(s) active (%d paused), %d model(s) available in catalog", active_count, paused_count, len(models_dict))
+            else:
+                logger.info("Antigravity Proxy ready: %d account(s) active, %d model(s) available in catalog", active_count, len(models_dict))
             # Run network-heavy account & project initialization asynchronously in the background
             bg_init_task = asyncio.create_task(pool.initialize_all())
         except Exception as e:
@@ -1713,13 +1718,14 @@ def create_app(
     @app.get("/health")
     async def health_check():
         acc_count = len(pool.accounts)
-        return {"status": "ok", "accounts_count": acc_count}
+        return {"status": "ok", "service": "agy-proxy", "accounts_count": acc_count}
 
     @app.get("/healthz")
     async def healthz_check():
         acc_count = len(pool.accounts)
         return {
             "status": "ok",
+            "service": "agy-proxy",
             "accounts_count": acc_count,
             "instanceId": _SERVER_INSTANCE_ID,
         }
@@ -3811,7 +3817,8 @@ def create_app(
                             thoughts_tokens=r_toks,
                         )
                     except Exception as err:
-                        logger.error("[%s] External stream error: %s", provider.name, err)
+                        err_desc = f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
+                        logger.error("[%s] External stream error: %s", provider.name, err_desc)
                         err_chunk = {"error": {"message": str(err), "type": "upstream_error"}}
                         yield f"data: {json.dumps(err_chunk)}\n\n"
                         yield "data: [DONE]\n\n"
@@ -4762,7 +4769,8 @@ def create_app(
                             thoughts_tokens=translator.thoughts_tokens,
                         )
                     except Exception as err:
-                        logger.error("[%s] External stream error for Anthropic client: %s", provider.name, err)
+                        err_desc = f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
+                        logger.error("[%s] External stream error for Anthropic client: %s", provider.name, err_desc)
                         err_msg = str(err).strip() or repr(err)
                         err_low = err_msg.lower()
                         is_auth_err = any(

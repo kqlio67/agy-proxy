@@ -1992,6 +1992,62 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "ui",
         "desc": "v2.37.0 Flag: Virtualizes rendering of long markdown documents",
     },
+    # --- Antigravity Hub v2.38.0 (CL: 1035709027) ---
+    "enable-agy-hub-cua-ax-diff": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables accessibility tree diffing for Hub CUA",
+    },
+    "enable-agy-hub-cua-bg-input": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables background input for Hub CUA",
+    },
+    "enable-agy-hub-cua-bg-passthrough": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables background passthrough for Hub CUA",
+    },
+    "enable-agy-hub-cua-tray": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables Hub CUA system tray indicator",
+    },
+    "enable-remote-agent-model-fallback": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.38.0 Flag: Enables automatic model fallback for remote agents",
+    },
+    "enable-remote-skill-upload": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.38.0 Flag: Enables uploading local skills to remote agent environments",
+    },
+    "enable-holiday-frost": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables seasonal Holiday Frost UI theme accent",
+    },
+    "enable-sidebar-redesign": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables redesigned Antigravity Hub sidebar",
+    },
+    "enable-settings-search": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables search bar inside Settings",
+    },
+    "enable-pane-selection-actions": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables quick selection actions in editor panes",
+    },
+    "enable-file-viewer-keyboard-navigation": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.38.0 Flag: Enables keyboard navigation in file viewer",
+    },
 }
 
 # Optimized non-bool flag overrides
@@ -2343,6 +2399,9 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     107102962,
     # v2.37.0 Experiment IDs (Live Traffic CL: 1033035865)
     1714254,
+    # v2.38.0 Experiment IDs (Live Traffic CL: 1035709027)
+    1714244, 106705494, 106904573, 106939312, 107160179, 107162305,
+    107162323, 107182111, 107182133, 107207563, 107207573,
 ]
 
 

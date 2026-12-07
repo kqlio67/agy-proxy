@@ -2740,65 +2740,105 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Google Antigravity Proxy", resp.text)
 
 
+    @staticmethod
+    def _ensure_deepseek_web_provider():
+        """Context manager ensuring deepseek-web/deepseek-chat is registered even in clean CI environments."""
+        import contextlib
+        from agy_proxy.providers import external_provider_manager
+        from agy_proxy.providers.models import ExternalModelConfig, ExternalProviderConfig
+        from agy_proxy.models import sync_all_external_model_placeholders
+
+        @contextlib.contextmanager
+        def _cm():
+            added = False
+            if external_provider_manager.resolve_model("deepseek-web/deepseek-chat") is None:
+                cfg = ExternalProviderConfig(
+                    id="deepseek-web",
+                    name="DeepSeek Web (Test)",
+                    provider_type="openai_compatible",
+                    base_url="https://chat.deepseek.com/api/v0",
+                    enabled=True,
+                    models=[ExternalModelConfig(id="deepseek-chat", display_name="DeepSeek Chat")],
+                )
+                external_provider_manager.providers["deepseek-web"] = cfg
+                added = True
+            enum_map = sync_all_external_model_placeholders()
+            enum_id = enum_map["deepseek-web/deepseek-chat"]
+            placeholder = f"MODEL_PLACEHOLDER_M{enum_id - 1000}"
+            try:
+                yield enum_id, placeholder
+            finally:
+                if added:
+                    external_provider_manager.providers.pop("deepseek-web", None)
+                    if hasattr(external_provider_manager, "_instances"):
+                        external_provider_manager._instances.pop("deepseek-web", None)
+                    sync_all_external_model_placeholders()
+
+        return _cm()
+
     async def test_api_providers_returns_model_enum_map(self):
         """Tests that /api/providers returns model_enum_map with external models mapped to protobuf enums."""
-        resp = await self.client.get("/api/providers")
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertIn("model_enum_map", data)
-        self.assertIn("deepseek-web/deepseek-chat", data["model_enum_map"])
-        self.assertEqual(data["model_enum_map"]["deepseek-web/deepseek-chat"], 2004)
+        with self._ensure_deepseek_web_provider() as (enum_id, _):
+            resp = await self.client.get("/api/providers")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertIn("model_enum_map", data)
+            self.assertIn("deepseek-web/deepseek-chat", data["model_enum_map"])
+            self.assertEqual(data["model_enum_map"]["deepseek-web/deepseek-chat"], enum_id)
 
     async def test_cloudcode_passthrough_placeholder_enum_routes_to_external_deepseek(self):
-        """Tests that calling /v1internal:streamGenerateContent with MODEL_PLACEHOLDER_M1004 routes to DeepSeek Web."""
+        """Tests that calling /v1internal:streamGenerateContent with a placeholder enum routes to DeepSeek Web."""
         from agy_proxy.providers import external_provider_manager
-        prov_inst, _, _ = external_provider_manager.resolve_model("deepseek-web/deepseek-chat")
-        self.assertIsNotNone(prov_inst)
+        with self._ensure_deepseek_web_provider() as (_, placeholder):
+            prov_inst, _, _ = external_provider_manager.resolve_model("deepseek-web/deepseek-chat")
+            self.assertIsNotNone(prov_inst)
 
-        async def fake_stream_chat(payload):
-            yield {"choices": [{"delta": {"content": "Hello from DeepSeek Web!"}}]}
+            async def fake_stream_chat(payload):
+                yield {"choices": [{"delta": {"content": "Hello from DeepSeek Web!"}}]}
 
-        with unittest.mock.patch.object(prov_inst, "stream_chat", side_effect=fake_stream_chat):
-            resp = await self.client.post(
-                "/v1internal:streamGenerateContent?alt=sse",
-                json={
-                    "model": "MODEL_PLACEHOLDER_M1004",
-                    "request": {
-                        "model": "MODEL_PLACEHOLDER_M1004",
-                        "contents": [{"role": "user", "parts": [{"text": "Hello"}]}],
+            with unittest.mock.patch.object(prov_inst, "stream_chat", side_effect=fake_stream_chat):
+                resp = await self.client.post(
+                    "/v1internal:streamGenerateContent?alt=sse",
+                    json={
+                        "model": placeholder,
+                        "request": {
+                            "model": placeholder,
+                            "contents": [{"role": "user", "parts": [{"text": "Hello"}]}],
+                        },
                     },
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn("text/event-stream", resp.headers.get("content-type", ""))
+                body_text = resp.text
+                self.assertIn("Hello from DeepSeek Web!", body_text)
+
+    async def test_count_tokens_placeholder_external_model(self):
+        """Tests that /v1internal:countTokens with a placeholder external model returns estimated token count."""
+        with self._ensure_deepseek_web_provider() as (_, placeholder):
+            resp = await self.client.post(
+                "/v1internal:countTokens",
+                json={
+                    "model": placeholder,
+                    "contents": [{"role": "user", "parts": [{"text": "Hello world from external!"}]}],
                 },
             )
             self.assertEqual(resp.status_code, 200)
-            self.assertIn("text/event-stream", resp.headers.get("content-type", ""))
-            body_text = resp.text
-            self.assertIn("Hello from DeepSeek Web!", body_text)
-
-    async def test_count_tokens_placeholder_external_model(self):
-        """Tests that /v1internal:countTokens with MODEL_PLACEHOLDER_M1004 returns estimated token count."""
-        resp = await self.client.post(
-            "/v1internal:countTokens",
-            json={
-                "model": "MODEL_PLACEHOLDER_M1004",
-                "contents": [{"role": "user", "parts": [{"text": "Hello world from external!"}]}],
-            },
-        )
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertIn("totalTokens", data)
-        self.assertGreater(data["totalTokens"], 0)
+            data = resp.json()
+            self.assertIn("totalTokens", data)
+            self.assertGreater(data["totalTokens"], 0)
 
     async def test_fetch_available_models_mirrors_placeholders(self):
         """Tests that enhance_available_models bidirectionally populates MODEL_PLACEHOLDER_M keys with quotaInfo."""
         from agy_proxy.experiments import enhance_available_models
-        data = {"models": {}}
-        res = enhance_available_models(data)
-        self.assertIn("deepseek-web/deepseek-chat", res["models"])
-        self.assertIn("MODEL_PLACEHOLDER_M1004", res["models"])
-        ph_entry = res["models"]["MODEL_PLACEHOLDER_M1004"]
-        self.assertEqual(ph_entry.get("model"), "MODEL_PLACEHOLDER_M1004")
-        self.assertEqual(ph_entry.get("quotaInfo", {}).get("remainingFraction"), 1.0)
-        self.assertFalse(ph_entry.get("quotaInfo", {}).get("disabled"))
+        with self._ensure_deepseek_web_provider() as (_, placeholder):
+            data = {"models": {}}
+            res = enhance_available_models(data)
+            self.assertIn("deepseek-web/deepseek-chat", res["models"])
+            self.assertIn(placeholder, res["models"])
+            ph_entry = res["models"][placeholder]
+            self.assertEqual(ph_entry.get("model"), placeholder)
+            self.assertEqual(ph_entry.get("quotaInfo", {}).get("remainingFraction"), 1.0)
+            self.assertFalse(ph_entry.get("quotaInfo", {}).get("disabled"))
 
     async def test_sidecar_loopback_bridge_rewrites_html_and_persists_session(self):
         """Tests that /_agy_sidecar/{port} persists sidecar token/cookies server-side and rewrites HTML assets."""

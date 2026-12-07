@@ -854,6 +854,9 @@ def test_patch_web_bundle_v237_enterprise_and_flag_persistence(tmp_path):
         "if(x.aborted)break;console.warn(`[Summaries] ${f} stream error:`,B)}\n"
         "setEnterpriseSummariesEnabled:t=>\n{t!==d.getState()&&d.setState(t)}\n"
         "getPermissionSettings:async()=>f(t=>t.getPermissionSettings(kc(Fka,{})))\n"
+        "listRemotePlugins:async w=>g(x=>x.listRemotePlugins(vc(Nka,w)))\n"
+        'var p=m===Zr(n);d(gh.TRAJECTORY_NOT_FOUND,`Trajectory not found (${p?"displayed":"not displayed"}).`);p&&c();\n'
+        "var cfg={enableLatencyTelemetry:!0};\n"
         'var Rbe={feature:T$,applyAll:[{runtimeGating:{...Qbe,customFlag:"enable-remote-ai"},feature:{cloud:!0}},{runtimeGating:{...Qbe,customFlag:"enable-enterprise-remote-ai"},feature:{enterprise:!0}}]};\n'
         'function jNd(a,b){yj({abort:b,createStream:c=>a.lsClient.projectUpdatesStream({backend:3},{signal:c}),onMessage:c=>{c.update.case==="projectList"&&(a.enterpriseProjectIds=c.update.value.projectIds,t7(a))},onError:c=>{console.warn("[ProjectUpdates] Enterprise stream error:",c)},onDisconnect:()=>{console.warn("[ProjectUpdates] Enterprise disconnected")}})}\n'
     )
@@ -871,6 +874,9 @@ def test_patch_web_bundle_v237_enterprise_and_flag_persistence(tmp_path):
     assert 'if(x.aborted||f==="Enterprise")break;console.warn(`[Summaries] ${f} stream error:`,B)}' in patched_js
     assert "setEnterpriseSummariesEnabled:t=>{d.setState(!1)}" in patched_js
     assert "getPermissionSettings:async()=>f(t=>t.getPermissionSettings(kc(Fka,{})).catch(()=>({globalPreset:3})))" in patched_js
+    assert 'listRemotePlugins:async w=>g(x=>x.listRemotePlugins(vc(Nka,w)).catch(err=>{if(String(err).includes("cloud conversations")||String(err).includes("failed_precondition"))return{plugins:[]};throw err}))' in patched_js
+    assert 'p&&d(gh.TRAJECTORY_NOT_FOUND,`Trajectory not found (${p?"displayed":"not displayed"}).`);' in patched_js
+    assert "enableLatencyTelemetry:!1" in patched_js
     assert '{runtimeGating:{...Qbe,customFlag:"enable-enterprise-remote-ai"},feature:{enterprise:!1}}' in patched_js
     assert "function jNd(){/* Enterprise projectUpdatesStream (backend:3) suppressed */}" in patched_js
     assert "projectUpdatesStream({backend:3}" not in patched_js
@@ -880,6 +886,9 @@ def test_patch_web_bundle_v237_enterprise_and_flag_persistence(tmp_path):
     changed_idx = patched_html.index("var changed = false;")
     assert 'curFlags["enable-enterprise-remote-ai"] = false' not in patched_html[:changed_idx]
     assert 'curFlags["enable-remote-ai"] = false' not in patched_html[:changed_idx]
+    assert 'id="agy-perf-lite"' in patched_html
+    assert '"enable-holiday-frost": false' in patched_html
+    assert '"markdown-virtualize-long-documents": true' in patched_html
 
 
 def test_extract_auth_urls_from_log_offset(tmp_path):

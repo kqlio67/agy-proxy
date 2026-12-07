@@ -97,14 +97,8 @@ class ExternalProviderManager:
             except Exception as e:
                 logger.error("Failed to load external providers from %s: %s", self.config_path, e)
 
-            # Backfill any missing default presets (e.g. anthropic, openai, deepseek-web) as templates
+            # Presets are NOT auto-added: the provider list contains only what the user added.
             modified = False
-            for pid, preset in DEFAULT_PROVIDER_PRESETS.items():
-                if pid not in self.providers:
-                    preset_copy = dict(preset)
-                    preset_copy["enabled"] = bool(preset.get("enabled", False))
-                    self.providers[pid] = ExternalProviderConfig(**preset_copy)
-                    modified = True
 
             # Migrate legacy ChatGPT Web & DeepSeek presets that still only list retired models
             legacy_cgpt_ids = {"gpt-4o", "gpt-4o-mini", "o3-mini", "chatgpt-4o-latest"}
@@ -144,13 +138,8 @@ class ExternalProviderManager:
             if modified:
                 self.save()
         else:
-            # Initialize with default presets as disabled templates if no file exists
+            # No file yet: start with an empty provider list (presets stay available in the Add dialog)
             self.providers = {}
-            for pid, preset in DEFAULT_PROVIDER_PRESETS.items():
-                preset_copy = dict(preset)
-                # Keep them disabled by default until user inputs keys or turns them on
-                preset_copy["enabled"] = False
-                self.providers[pid] = ExternalProviderConfig(**preset_copy)
             self.save()
 
         # Load routing settings

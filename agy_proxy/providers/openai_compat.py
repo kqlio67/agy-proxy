@@ -5,6 +5,7 @@ Powers OpenRouter, DeepSeek, Groq, NVIDIA NIM, LM Studio, vLLM, and custom endpo
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, AsyncGenerator
@@ -16,65 +17,130 @@ from agy_proxy.providers.models import ExternalModelConfig
 
 logger = logging.getLogger("agy_proxy.providers.openai")
 
+_RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
+_RETRYABLE_EXCEPTIONS = (
+    httpx.ConnectTimeout,
+    httpx.ReadTimeout,
+    httpx.WriteTimeout,
+    httpx.PoolTimeout,
+    httpx.ConnectError,
+    httpx.ReadError,
+    httpx.RemoteProtocolError,
+)
+_MAX_RETRIES = 3
+_BASE_RETRY_DELAY_S = 1.5
+_MAX_RETRY_DELAY_S = 15.0
+
+
+def _compute_retry_delay(response: httpx.Response, attempt: int) -> float:
+    """Compute retry backoff in seconds, honoring Retry-After if numeric."""
+    retry_after = response.headers.get("retry-after") or response.headers.get("Retry-After")
+    if retry_after:
+        try:
+            parsed = float(retry_after.strip())
+            if parsed > 0:
+                return min(parsed, _MAX_RETRY_DELAY_S)
+        except ValueError:
+            pass
+    return min(_BASE_RETRY_DELAY_S * (2 ** attempt), _MAX_RETRY_DELAY_S)
+
 
 class OpenAICompatProvider(BaseExternalProvider):
     """Provider implementation for any OpenAI-compatible API."""
 
-    async def stream_chat(self, payload: dict[str, Any]) -> AsyncGenerator[dict[str, Any], None]:
-        """Streams chat completion chunks from /chat/completions."""
-        client = await self.get_http_client()
+    def _get_stream_headers(self) -> dict[str, str]:
+        """Build headers for SSE streaming, setting Accept: text/event-stream unless overridden."""
         headers = self.get_auth_headers()
+        custom_has_accept = any(k.lower() == "accept" for k in (self.config.headers or {}))
+        if not custom_has_accept:
+            headers["Accept"] = "text/event-stream"
+        return headers
+
+    async def stream_chat(self, payload: dict[str, Any]) -> AsyncGenerator[dict[str, Any], None]:
+        """Streams chat completion chunks from /chat/completions with retry on 429/5xx."""
+        client = await self.get_http_client()
+        headers = self._get_stream_headers()
         url = f"{self.base_url}/chat/completions"
 
         # Ensure stream is set to True
         stream_payload = dict(payload)
         stream_payload["stream"] = True
 
-        try:
-            async with client.stream(
-                "POST",
-                url,
-                json=stream_payload,
-                headers=headers,
-                timeout=self.config.timeout,
-            ) as response:
-                if response.status_code != 200:
-                    error_bytes = await response.aread()
-                    error_text = error_bytes.decode("utf-8", errors="replace")
-                    logger.error(
-                        "[%s] API returned error HTTP %d: %s",
-                        self.name,
-                        response.status_code,
-                        error_text[:300],
-                    )
-                    raise httpx.HTTPStatusError(
-                        f"[{self.name}] HTTP {response.status_code}: {error_text[:200]}",
-                        request=response.request,
-                        response=response,
-                    )
-
-                async for line in response.aiter_lines():
-                    if not line:
-                        continue
-                    line = line.strip()
-                    if line.startswith("data:"):
-                        data_str = line[5:].strip()
-                        if data_str == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(data_str)
-                            if isinstance(chunk, dict):
-                                yield chunk
-                        except json.JSONDecodeError:
+        for attempt in range(_MAX_RETRIES + 1):
+            yielded_any = False
+            try:
+                async with client.stream(
+                    "POST",
+                    url,
+                    json=stream_payload,
+                    headers=headers,
+                    timeout=self.config.timeout,
+                ) as response:
+                    if response.status_code != 200:
+                        error_bytes = await response.aread()
+                        error_text = error_bytes.decode("utf-8", errors="replace")
+                        if response.status_code in _RETRYABLE_STATUS_CODES and attempt < _MAX_RETRIES:
+                            delay = _compute_retry_delay(response, attempt)
+                            logger.warning(
+                                "[%s] HTTP %d (%s), retrying in %.1fs (attempt %d/%d)",
+                                self.name,
+                                response.status_code,
+                                error_text[:120],
+                                delay,
+                                attempt + 1,
+                                _MAX_RETRIES,
+                            )
+                            await asyncio.sleep(delay)
                             continue
-        except httpx.HTTPStatusError:
-            raise
-        except Exception as e:
-            logger.error("[%s] Stream error: %s", self.name, e)
-            raise
+                        logger.error(
+                            "[%s] API returned error HTTP %d: %s",
+                            self.name,
+                            response.status_code,
+                            error_text[:300],
+                        )
+                        raise httpx.HTTPStatusError(
+                            f"[{self.name}] HTTP {response.status_code}: {error_text[:200]}",
+                            request=response.request,
+                            response=response,
+                        )
+
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        line = line.strip()
+                        if line.startswith("data:"):
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                                if isinstance(chunk, dict):
+                                    yielded_any = True
+                                    yield chunk
+                            except json.JSONDecodeError:
+                                continue
+                    return
+            except httpx.HTTPStatusError:
+                raise
+            except Exception as e:
+                err_desc = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                if not yielded_any and attempt < _MAX_RETRIES and isinstance(e, _RETRYABLE_EXCEPTIONS):
+                    delay = min(_BASE_RETRY_DELAY_S * (2 ** attempt), _MAX_RETRY_DELAY_S)
+                    logger.warning(
+                        "[%s] Transient stream error (%s), retrying in %.1fs (attempt %d/%d)",
+                        self.name,
+                        err_desc,
+                        delay,
+                        attempt + 1,
+                        _MAX_RETRIES,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                logger.error("[%s] Stream error: %s", self.name, err_desc)
+                raise
 
     async def chat_completion(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Executes a non-streaming chat completion."""
+        """Executes a non-streaming chat completion with retry on 429/5xx."""
         client = await self.get_http_client()
         headers = self.get_auth_headers()
         url = f"{self.base_url}/chat/completions"
@@ -82,17 +148,32 @@ class OpenAICompatProvider(BaseExternalProvider):
         call_payload = dict(payload)
         call_payload["stream"] = False
 
-        resp = await client.post(
-            url,
-            json=call_payload,
-            headers=headers,
-            timeout=self.config.timeout,
-        )
-        if resp.status_code != 200:
+        for attempt in range(_MAX_RETRIES + 1):
+            resp = await client.post(
+                url,
+                json=call_payload,
+                headers=headers,
+                timeout=self.config.timeout,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            if resp.status_code in _RETRYABLE_STATUS_CODES and attempt < _MAX_RETRIES:
+                delay = _compute_retry_delay(resp, attempt)
+                logger.warning(
+                    "[%s] HTTP %d (%s), retrying in %.1fs (attempt %d/%d)",
+                    self.name,
+                    resp.status_code,
+                    resp.text[:120],
+                    delay,
+                    attempt + 1,
+                    _MAX_RETRIES,
+                )
+                await asyncio.sleep(delay)
+                continue
             logger.error("[%s] Error HTTP %d: %s", self.name, resp.status_code, resp.text[:300])
             resp.raise_for_status()
 
-        return resp.json()
+        raise RuntimeError(f"[{self.name}] Exhausted retries without response")
 
     async def discover_models(self) -> list[ExternalModelConfig]:
         """Queries /models to list available models."""

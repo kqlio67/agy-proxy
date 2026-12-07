@@ -1,12 +1,12 @@
 {
   "cascadeNuxes": [
     {
-      "uid": 82,
+      "uid": 81,
       "location": "CASCADE_NUX_LOCATION_MANAGER_BOTTOM_LEFT",
       "priority": 105,
-      "title": "Gemini 4 Hydrogen now available!",
-      "body": "",
-      "imageUrl": "https://www.gstatic.com/antigravity/nuxes/gemini-4-hydrogen.jpg",
+      "title": "Gemini 4 Carbon now available!",
+      "body": "Both Carbon and Argon are now included as part of the entire Gemini entitlement, so you can use them for much longer.",
+      "imageUrl": "https://www.gstatic.com/antigravity/nuxes/gemini-4-carbon.png",
       "videoUrl": "",
       "filter": {
         "clients": [
@@ -23,7 +23,7 @@
           "g1-pro-tier"
         ],
         "requiredExperimentFlags": [
-          "Nux__show_gemini_4_argon_pro_trial_nux"
+          "Nux__show_gemini_4_argon_pro_launch_nux"
         ],
         "expirationDate": "2026-12-08"
       },

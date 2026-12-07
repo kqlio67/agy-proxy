@@ -158,7 +158,7 @@ class TestDashboardTemplate(unittest.TestCase):
         html = get_dashboard_html()
         self.assertIn("gemini-pro-orchestrator-g1-pro", html)
         self.assertIn("gemini-4-carbon", html)
-        self.assertIn("gemini-4-argon", html)
+        self.assertIn("gemini-4-hydrogen", html)
         self.assertIn("gemini-3.8-flash-deepagent", html)
         self.assertIn("claude-sonnet-5-5-high", html)
         self.assertIn("claude-opus-5-5-high", html)

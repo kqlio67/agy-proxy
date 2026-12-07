@@ -169,3 +169,73 @@ class TestExternalProviderAsync(unittest.IsolatedAsyncioTestCase):
             assert models[1].id == "deepseek-r1:14b"
             assert models[1].supports_thinking is True
 
+    async def test_openai_compat_stream_sets_sse_accept_and_retries_429(self):
+        cfg = ExternalProviderConfig(
+            id="nvidia",
+            name="NVIDIA NIM",
+            provider_type="nvidia",
+            base_url="https://integrate.api.nvidia.com/v1",
+            api_key="nvapi-test",
+            models=[],
+        )
+        provider = OpenAICompatProvider(cfg)
+
+        captured_headers = []
+        call_count = 0
+
+        class _FakeStreamCtx:
+            def __init__(self, status_code: int, lines=None, error_body: bytes = b""):
+                self._status_code = status_code
+                self._lines = lines or []
+                self._error_body = error_body
+                self.headers = {"retry-after": "0.01"}
+                self.request = MagicMock()
+
+            @property
+            def status_code(self):
+                return self._status_code
+
+            async def aread(self):
+                return self._error_body
+
+            async def aiter_lines(self):
+                for ln in self._lines:
+                    yield ln
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        def _fake_stream(method, url, json=None, headers=None, timeout=None):
+            nonlocal call_count
+            call_count += 1
+            captured_headers.append(dict(headers or {}))
+            if call_count == 1:
+                return _FakeStreamCtx(429, error_body=b'{"status":429,"title":"Too Many Requests"}')
+            return _FakeStreamCtx(
+                200,
+                lines=[
+                    'data: {"id":"1","choices":[{"index":0,"delta":{"content":"ok"}}]}',
+                    "data: [DONE]",
+                ],
+            )
+
+        with patch.object(provider, "get_http_client") as mock_get_client, patch(
+            "agy_proxy.providers.openai_compat.asyncio.sleep", new_callable=AsyncMock
+        ) as mock_sleep:
+            mock_client = MagicMock()
+            mock_client.stream.side_effect = _fake_stream
+            mock_get_client.return_value = mock_client
+
+            chunks = []
+            async for ch in provider.stream_chat({"model": "minimaxai/minimax-m3.1-flash", "messages": []}):
+                chunks.append(ch)
+
+            assert call_count == 2
+            assert mock_sleep.await_count == 1
+            assert captured_headers[0]["Accept"] == "text/event-stream"
+            assert len(chunks) == 1
+            assert chunks[0]["choices"][0]["delta"]["content"] == "ok"
+
