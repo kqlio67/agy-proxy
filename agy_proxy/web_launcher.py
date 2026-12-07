@@ -1514,7 +1514,7 @@ def extract_web_bundle(binary_path: Path, out_dir: Path) -> bool:
     return True
 
 
-def patch_web_bundle(bundle_dir: Path) -> bool:
+def patch_web_bundle(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
     """
     Applies non-destructive feature patches to extracted Web UI assets:
     - Unlocks Terminal domain restriction (allows Jetbox Terminal on local/custom hosts)
@@ -2465,24 +2465,32 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     with open(index_html_path, "w", encoding="utf-8") as f:
         f.write(html)
 
-    # 3. Write .patched completion marker with O(1) fast-path metadata
+    # 3. Write .patched completion marker with O(1) fast-path metadata (including language_server stat)
     st = main_js_path.stat()
+    marker_lines = [
+        "patched=true",
+        f"patch_version={WEB_BUNDLE_PATCH_VERSION}",
+        f"main_js_size={st.st_size}",
+        f"main_js_mtime_ns={st.st_mtime_ns}",
+    ]
+    if ls_bin is not None:
+        try:
+            ls_st = Path(ls_bin).stat()
+            marker_lines.append(f"ls_size={ls_st.st_size}")
+            marker_lines.append(f"ls_mtime_ns={ls_st.st_mtime_ns}")
+        except Exception:
+            pass
     with open(bundle_dir / ".patched", "w", encoding="utf-8") as f:
-        f.write(
-            f"patched=true\n"
-            f"patch_version={WEB_BUNDLE_PATCH_VERSION}\n"
-            f"main_js_size={st.st_size}\n"
-            f"main_js_mtime_ns={st.st_mtime_ns}\n"
-        )
+        f.write("\n".join(marker_lines) + "\n")
 
     return True
 
 
-WEB_BUNDLE_PATCH_VERSION = "2026-12-06-apikeys-v1"
+WEB_BUNDLE_PATCH_VERSION = "2026-12-07-ls-stat-v2"
 
 
-def is_bundle_patched(bundle_dir: Path) -> bool:
-    """Checks whether the extracted bundle is present and fully patched."""
+def is_bundle_patched(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
+    """Checks whether the extracted bundle is present, up-to-date with ls_bin, and fully patched."""
     if not bundle_dir.is_dir():
         return False
     marker = bundle_dir / ".patched"
@@ -2491,8 +2499,18 @@ def is_bundle_patched(bundle_dir: Path) -> bool:
     if not (marker.is_file() and main_js.is_file() and index_html.is_file()):
         return False
     try:
-        # O(1) fast-path: avoid reading the 13+ MB main.js when marker version & file stat match
+        # O(1) fast-path: avoid reading the 13+ MB main.js when marker version, main.js stat, and ls_bin stat match
         marker_text = marker.read_text(encoding="utf-8", errors="ignore")
+        if ls_bin is not None:
+            try:
+                ls_st = Path(ls_bin).stat()
+                if (
+                    f"ls_size={ls_st.st_size}" not in marker_text
+                    or f"ls_mtime_ns={ls_st.st_mtime_ns}" not in marker_text
+                ):
+                    return False
+            except Exception:
+                pass
         if f"patch_version={WEB_BUNDLE_PATCH_VERSION}" in marker_text:
             st = main_js.stat()
             if (
@@ -2880,11 +2898,11 @@ def prepare_patched_web_bundle(
     """
     target_dir = bundle_dir or DEFAULT_BUNDLE_DIR
 
-    if force or not is_bundle_patched(target_dir):
+    if force or not is_bundle_patched(target_dir, ls_bin=ls_bin):
         logger.info(f"Extracting and patching Web UI bundle to: {target_dir}")
         if not extract_web_bundle(ls_bin, target_dir):
             raise RuntimeError(f"Failed to extract web bundle from {ls_bin}")
-        if not patch_web_bundle(target_dir):
+        if not patch_web_bundle(target_dir, ls_bin=ls_bin):
             raise RuntimeError(f"Failed to apply patches to web bundle in {target_dir}")
         logger.info("Web UI bundle successfully prepared and patched.")
     else:
