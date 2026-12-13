@@ -322,7 +322,7 @@ class BaseAccountSession:
         if self.auth_method == "api_key":
             return "AI Studio PayG"
         if self.auth_method == "gemini_web":
-            return "Gemini Web Pro"
+            return "Gemini Web"
         licenses = getattr(self, "licenses", None) or []
         if isinstance(licenses, list) and licenses and isinstance(licenses[0], dict):
             lic_display = licenses[0].get("tierDisplayName")

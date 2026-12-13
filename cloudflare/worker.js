@@ -13,7 +13,7 @@
  */
 
 const DEFAULT_USER_AGENT =
-  "antigravity/hub/2.38.0 (aidev_client; os_type=linux; arch=amd64; cl=1035709027)";
+  "antigravity/hub/2.39.0 (aidev_client; os_type=linux; arch=amd64; cl=1038497264)";
 
 const DEFAULT_MODEL = "gemini-4-hydrogen-high";
 
@@ -88,6 +88,9 @@ const VALID_CLOUDCODE_MODELS = new Set([
   "gemini-pro-agent",
   "gemini-3.1-flash-lite",
   "gemini-3.1-flash-image",
+  "gemini-nano-banana-3",
+  "gemini-2.5-flash-image",
+  "gemini-3-pro-image",
   "gemini-3-flash",
   "gemini-3-flash-agent",
   "gemini-2.5-pro",
@@ -230,6 +233,10 @@ const MODEL_ALIASES = {
   "jarvis": "jarvis-v4s",
   "jarvis-proxy": "jarvis-proxy",
   "gemini-3.1-flash-image": "gemini-3.1-flash-image",
+  "gemini-nano-banana-3": "gemini-nano-banana-3",
+  "nano-banana-3": "gemini-nano-banana-3",
+  "gemini-2.5-flash-image": "gemini-2.5-flash-image",
+  "gemini-3-pro-image": "gemini-3-pro-image",
   "gemini-image": "gemini-3.1-flash-image",
   "image": "gemini-3.1-flash-image",
   "image-generation": "gemini-3.1-flash-image",

@@ -483,14 +483,26 @@ class AntigravityOAuthSession(AccountSession):
             return False
 
         # 2. Determine if this account supports Claude 5.5 / 3P
-        flag_5_5 = getattr(self, "supports_claude_5_5", False)
         avail = getattr(self, "available_models", None) or {}
-        has_5_5 = flag_5_5 or (bool(avail) and any(is_claude_5_5_model(m) for m in avail.keys()))
+        enabled_avail_keys = {
+            m
+            for m, info in avail.items()
+            if not str(m).endswith("-disabled") and not (isinstance(info, dict) and bool(info.get("disabled", False)))
+        }
+        has_enabled_5_5_in_avail = any(is_claude_5_5_model(m) for m in enabled_avail_keys)
+        has_enabled_3p_in_avail = any(is_3p_model(m) for m in enabled_avail_keys)
+        claude_explicitly_disabled = bool(avail) and not has_enabled_3p_in_avail
+        flag_5_5 = bool(getattr(self, "supports_claude_5_5", False)) and not claude_explicitly_disabled
+        has_5_5 = flag_5_5 or has_enabled_5_5_in_avail
         qs = getattr(self, "quota_summary", None)
         qs_groups = qs.get("groups", []) if isinstance(qs, dict) else []
         qs_has_3p = any(
             any(sub in (g.get("displayName") or "").lower() for sub in ("claude", "gpt", "3p", "anthropic", "sonnet", "opus"))
             for g in qs_groups
+        )
+        is_starter_tier = (
+            self.tier_id in ("free-tier", "g1-plus-tier")
+            or self.tier_badge in ("Free Tier", "Antigravity Starter Quota")
         )
 
         # 3. If model is a Claude 5.5 variant
@@ -498,8 +510,10 @@ class AntigravityOAuthSession(AccountSession):
             if flag_5_5:
                 return True
             if avail:
-                return norm in avail or any(is_claude_5_5_model(m) for m in avail.keys())
+                return norm in enabled_avail_keys or has_enabled_5_5_in_avail
             if qs_groups and not qs_has_3p:
+                return False
+            if is_starter_tier and not qs_has_3p:
                 return False
             # For unconfirmed accounts with no catalog fetched yet: allow trying unless marked unsupported
             return True
@@ -507,21 +521,25 @@ class AntigravityOAuthSession(AccountSession):
         # 4. If model is a Claude 4.6 variant
         if is_claude_4_6_model(norm):
             if avail:
-                if norm in avail or any(is_claude_4_6_model(m) for m in avail.keys()):
+                if norm in enabled_avail_keys or any(is_claude_4_6_model(m) for m in enabled_avail_keys):
                     return True
-                if not any(is_3p_model(m) for m in avail.keys()):
+                if not has_enabled_3p_in_avail:
                     return False
             if has_5_5:
                 return False
             if qs_groups and not qs_has_3p:
                 return False
+            if is_starter_tier and not qs_has_3p:
+                return False
             return True
 
         # 4b. Other 3P/Claude models when catalog or quota summary explicitly shows Gemini-only (e.g. free tier)
         if is_3p_model(norm):
-            if avail and norm not in avail and not any(is_3p_model(m) for m in avail.keys()):
+            if avail and norm not in enabled_avail_keys and not has_enabled_3p_in_avail:
                 return False
             if qs_groups and not qs_has_3p:
+                return False
+            if not avail and is_starter_tier and not qs_has_3p:
                 return False
 
         # 5a. Gemini 4 Hydrogen models: first-class flagship model available across all Antigravity OAuth accounts
@@ -773,10 +791,27 @@ class AntigravityOAuthSession(AccountSession):
                     res[key]["weekly"] = dict(win_payload)
 
         avail = getattr(self, "available_models", None) or {}
-        has_3p_in_avail = any(is_3p_model(m) for m in avail.keys()) if avail else False
+        enabled_avail = {
+            m: info
+            for m, info in avail.items()
+            if not str(m).endswith("-disabled") and not (isinstance(info, dict) and bool(info.get("disabled", False)))
+        }
+        has_3p_in_avail = any(is_3p_model(m) for m in enabled_avail.keys()) if enabled_avail else False
+        claude_explicitly_disabled = bool(avail) and not has_3p_in_avail
+        effective_supports_5_5 = bool(getattr(self, "supports_claude_5_5", False)) and not claude_explicitly_disabled
         no_3p_in_qs = bool(qs_groups) and not found_3p
-        no_3p_in_avail = bool(avail) and not has_3p_in_avail and not getattr(self, "supports_claude_5_5", False)
-        if no_3p_in_qs or (not qs_groups and no_3p_in_avail):
+        no_3p_in_avail = bool(avail) and not has_3p_in_avail and not effective_supports_5_5
+        is_starter_tier = (
+            self.tier_id in ("free-tier", "g1-plus-tier")
+            or self.tier_badge in ("Free Tier", "Antigravity Starter Quota")
+        )
+        is_starter_without_3p = (
+            is_starter_tier
+            and not found_3p
+            and not has_3p_in_avail
+            and not effective_supports_5_5
+        )
+        if no_3p_in_qs or (not qs_groups and no_3p_in_avail) or (not qs_groups and is_starter_without_3p):
             res["3p"] = {
                 "fraction": 0.0,
                 "percent": 0.0,
@@ -788,6 +823,57 @@ class AntigravityOAuthSession(AccountSession):
                 "5h": {"fraction": 0.0, "percent": 0.0, "reset_time": None, "description": "", "available": False},
                 "weekly": {"fraction": 0.0, "percent": 0.0, "reset_time": None, "description": "", "available": False},
             }
+
+        # Fallback: when retrieveUserQuotaSummary returned empty/403 (e.g. VALIDATION_REQUIRED),
+        # populate Gemini quota & resetTime directly from per-model quotaInfo in fetchAvailableModels.
+        if not qs_groups:
+            gemini_qinfos = [
+                info.get("quotaInfo")
+                for m, info in enabled_avail.items()
+                if isinstance(info, dict)
+                and isinstance(info.get("quotaInfo"), dict)
+                and not is_3p_model(m)
+                and not str(m).startswith("tab_")
+            ]
+            if gemini_qinfos:
+                with_reset = [qi for qi in gemini_qinfos if qi.get("resetTime")]
+                chosen = min(
+                    with_reset or gemini_qinfos,
+                    key=lambda qi: float(qi.get("remainingFraction", 1.0)),
+                )
+                g_frac = max(0.0, min(1.0, float(chosen.get("remainingFraction", 1.0))))
+                g_pct = round(g_frac * 100, 2)
+                g_reset = chosen.get("resetTime")
+                res["gemini"]["fraction"] = g_frac
+                res["gemini"]["percent"] = g_pct
+                res["gemini"]["reset_time"] = g_reset
+                res["gemini"]["weekly"] = {
+                    "fraction": g_frac,
+                    "percent": g_pct,
+                    "reset_time": g_reset,
+                    "description": "",
+                    "available": True,
+                }
+                if is_starter_without_3p or no_3p_in_avail:
+                    res["gemini"]["window"] = "weekly"
+                    res["gemini"]["5h"] = {
+                        "fraction": g_frac,
+                        "percent": g_pct,
+                        "reset_time": g_reset,
+                        "description": "",
+                        "available": False,
+                    }
+                else:
+                    res["gemini"]["5h"] = {
+                        "fraction": g_frac,
+                        "percent": g_pct,
+                        "reset_time": g_reset,
+                        "description": "",
+                    }
+            elif is_starter_without_3p or no_3p_in_avail:
+                res["gemini"]["window"] = "weekly"
+                if isinstance(res.get("gemini", {}).get("5h"), dict):
+                    res["gemini"]["5h"]["available"] = False
 
         from agy_proxy.models import is_argon_model, normalize_model_name, resolve_cloudcode_argon_model
         now = time.time()

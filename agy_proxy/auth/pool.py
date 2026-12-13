@@ -240,12 +240,18 @@ class AccountPool:
             except Exception:
                 pass
 
-    def reload_if_modified(self) -> bool:
+    def reload_if_modified(self, min_interval: float = 0.0) -> bool:
         """
         Checks if any account storage files have been modified on disk by another process
         (e.g. `agy-proxy switch` or external edits). If modified, reloads accounts and clears session affinity.
         Returns True if a reload occurred.
         """
+        if min_interval > 0:
+            now = time.time()
+            last_check = getattr(self, "_last_reload_check_ts", 0.0)
+            if (now - last_check) < min_interval:
+                return False
+            self._last_reload_check_ts = now
         with self._save_lock:
             if not self._is_loaded:
                 return False
@@ -518,7 +524,12 @@ class AccountPool:
                 acc.supports_claude_5_5 = bool(supports_55)
             elif getattr(acc, "available_models", None):
                 from agy_proxy.models import is_claude_5_5_model
-                acc.supports_claude_5_5 = any(is_claude_5_5_model(m) for m in acc.available_models.keys())
+                acc.supports_claude_5_5 = any(
+                    is_claude_5_5_model(m)
+                    for m, info in acc.available_models.items()
+                    if not str(m).endswith("-disabled")
+                    and not (isinstance(info, dict) and bool(info.get("disabled", False)))
+                )
 
         # ── Step 4: load OAuth accounts (accounts.json) ───────────────────
         if self.accounts_file.exists():
@@ -1241,7 +1252,10 @@ class AccountPool:
         allow_auto_routing: bool = True,
     ) -> list[AccountSession]:
         """Returns ordered list of candidate accounts for a request, prioritizing preferred (sticky) account."""
-        self.reload_if_modified()
+        try:
+            self.reload_if_modified(min_interval=2.0)
+        except TypeError:
+            self.reload_if_modified()
 
         from agy_proxy.models import normalize_model_name
         norm_model = normalize_model_name(model)
@@ -1279,11 +1293,25 @@ class AccountPool:
         if is_web:
             active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "gemini_web"]
         elif is_g4_cloudcode:
-            # Non-web Gemini 4 Neon/Carbon/Hydrogen models must route to CloudCode OAuth / API key, never GeminiWeb
-            non_web_g4 = [
+            # Non-web Gemini 4 Neon/Carbon/Hydrogen models must route to CloudCode OAuth,
+            # never GeminiWeb, and only to api_key if no OAuth accounts exist or explicitly supported.
+            oauth_g4 = [
                 acc for acc in active_pool
-                if getattr(acc, "auth_method", "") != "gemini_web"
+                if getattr(acc, "auth_method", "") not in ("gemini_web", "api_key")
             ]
+            explicit_api_key_g4 = [
+                acc for acc in active_pool
+                if getattr(acc, "auth_method", "") == "api_key"
+                and getattr(acc, "available_models", None)
+                and norm_model in acc.available_models
+                and not bool(acc.available_models[norm_model].get("disabled", False))
+            ]
+            non_web_g4 = oauth_g4 + explicit_api_key_g4
+            if not non_web_g4:
+                non_web_g4 = [
+                    acc for acc in active_pool
+                    if getattr(acc, "auth_method", "") != "gemini_web"
+                ]
             if non_web_g4:
                 confirmed_g4 = [
                     acc for acc in non_web_g4
@@ -1328,7 +1356,15 @@ class AccountPool:
         if is_c55:
             confirmed = [
                 acc for acc in active_pool
-                if (getattr(acc, "available_models", None) and norm_model in acc.available_models)
+                if (
+                    getattr(acc, "available_models", None)
+                    and norm_model in acc.available_models
+                    and not str(norm_model).endswith("-disabled")
+                    and not (
+                        isinstance(acc.available_models.get(norm_model), dict)
+                        and bool(acc.available_models[norm_model].get("disabled", False))
+                    )
+                )
                 or getattr(acc, "supports_claude_5_5", False)
             ]
             if confirmed:

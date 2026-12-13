@@ -32,6 +32,10 @@ services:
       - AGY_PROXY_API_KEY=my-secret-key
       - AGY_DASHBOARD_USER=admin
       - AGY_DASHBOARD_PASSWORD=my-admin-pass
+      # Optional: restrict allowed Host headers on public VPS (comma-separated)
+      # - AGY_ALLOWED_HOSTS=proxy.example.com
+      # Optional: TTL cache (seconds) for fetchConfig/cascadeNuxes polling (default: 120, 0 to disable)
+      # - AGY_METADATA_CACHE_TTL=120
 
 volumes:
   agy_data:
@@ -40,6 +44,8 @@ Launch with:
 ```bash
 docker compose up -d
 ```
+
+> **Security Tip (VPS / Remote Access):** Always set both `AGY_PROXY_API_KEY` and `AGY_DASHBOARD_PASSWORD` when binding to `0.0.0.0`, and place the server behind **HTTPS** (e.g., Caddy, Nginx + Let's Encrypt, Cloudflare Tunnel, or a private VPN such as Tailscale/WireGuard). When bound locally (`127.0.0.1`), `agy-proxy` automatically blocks non-local `Host` headers to prevent DNS rebinding; use `AGY_ALLOWED_HOSTS` (or `AGY_ALLOW_ANY_HOST=1`) if proxying through a custom domain.
 
 ---
 

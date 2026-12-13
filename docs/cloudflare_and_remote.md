@@ -48,18 +48,21 @@ Run `agy-proxy` entirely on Cloudflare Workers without keeping your PC powered o
 Expose your local `agy-proxy` to the internet with secure SSL in 1 command without opening ports:
 
 ```bash
-# Start Cloudflare Tunnel:
+# 1. Start agy-proxy with auth & allow your tunnel host:
+AGY_ALLOW_ANY_HOST=1 agy-proxy --api-key my-secret-key --dashboard-password my-admin-pass
+
+# 2. Start Cloudflare Tunnel:
 cloudflared tunnel --url http://localhost:8000
 ```
 
-Use the generated temporary URL (e.g. `https://<random>.trycloudflare.com/v1`) in your mobile devices, remote servers, or external clients.
+Use the generated temporary URL (e.g. `https://<random>.trycloudflare.com/v1`) in your mobile devices, remote servers, or external clients. *(For a fixed custom tunnel domain, prefer `AGY_ALLOWED_HOSTS=proxy.example.com` instead of `AGY_ALLOW_ANY_HOST=1`.)*
 
 ---
 
-## ✨ Edge Worker Parity (`v2.33.0` Sync)
+## ✨ Edge Worker Parity (`v2.39.0` Sync)
 
 The Cloudflare Worker ([`cloudflare/worker.js`](../cloudflare/worker.js)) stays synchronized with the local Python proxy:
-- **Antigravity Hub v2.33.0 Telemetry**: Aligns upstream `User-Agent` to `antigravity/hub/2.33.0` (`cl=1023160026`) and activates curated v2.33.0 experiments.
+- **Antigravity Hub v2.39.0 Telemetry**: Aligns upstream `User-Agent` to `antigravity/hub/2.39.0` (`cl=1038497264`) and activates curated v2.39.0 experiments.
 - **Full Gemini 4 & Claude 5.5 Catalog**: Supports Gemini 4 Neon (`-low`/`-medium`/`-high`/`-xhigh`, `gemini-pro-orchestrator-neon`), Gemini 4 Hydrogen, Gemini 4 Carbon, Gemini 4 Argon, Web/Spark aliases, and Claude 5.5/4.6 failover.
 - **Default Prompt Restriction Stripping & Guidelines Curation**: Automatically cleans `systemInstruction` and guideline-injected `contents` on `streamGenerateContent` and `generateContent`, and curates `template__system_prompts__guidelines` in `fetchAvailableModels`.
 

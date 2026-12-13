@@ -1332,14 +1332,3 @@ def test_patch_web_bundle_disables_magic_workspace(tmp_path):
     import subprocess
     res = subprocess.run(["node", "--check", str(bundle / "main.js")], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
-
-
-
-
-
-
-
-
-
-
-

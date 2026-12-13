@@ -343,7 +343,12 @@ def build_conversation_title_response(
     )
 
 
-def block_or_passthrough(body: Any, *, stream: bool = True) -> StreamingResponse | JSONResponse | None:
+def block_or_passthrough(
+    body: Any,
+    *,
+    stream: bool = True,
+    allow_title_generator: bool = False,
+) -> StreamingResponse | JSONResponse | None:
     """Convenience helper: returns a local response if `body` is an intercepted
     background request (`agent_monitoring` or conversation title generator),
     otherwise None (caller should continue with the normal passthrough)."""
@@ -353,7 +358,7 @@ def block_or_passthrough(body: Any, *, stream: bool = True) -> StreamingResponse
         logger.debug("agent_monitoring blocked locally (requestId=%s, model=%s)", rid, model)
         return build_agent_monitoring_sse(model=model)
 
-    if is_conversation_title_request(body):
+    if not allow_title_generator and is_conversation_title_request(body):
         rid = body.get("requestId") if isinstance(body, dict) else None
         model = (body.get("model") if isinstance(body, dict) else None) or "gemini-3.5-flash-lite"
         logger.debug("conversation title generator handled locally (requestId=%s, model=%s)", rid, model)

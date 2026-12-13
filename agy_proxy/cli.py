@@ -341,7 +341,7 @@ async def handle_auth_list():
         if is_api_key:
             tier_display = "[yellow]AI Studio PayG[/yellow]"
         elif is_web:
-            tier_display = "[teal]Gemini Web Pro[/teal]"
+            tier_display = "[teal]Gemini Web[/teal]"
         elif tid == "g1-ultra-tier":
             tier_display = "[bold magenta]Google AI Ultra[/bold magenta]"
         elif tid == "g1-pro-tier":
@@ -2291,7 +2291,7 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--debug", "--verbose", "-v", dest="verbose", action="store_true", help="Show raw language_server debug output in console (default: hidden, logged to file)")
     web_parser.add_argument("--direct", "--no-proxy", "-D", action="store_true", help="Bypass agy-proxy and connect directly to official Google backend")
     web_parser.add_argument("--restart", "-r", action="store_true", help="Force restart Antigravity Web even if already running")
-    web_parser.add_argument("--ide-version", type=str, default="2.38.0", help="Reported IDE version (default: 2.38.0)")
+    web_parser.add_argument("--ide-version", type=str, default="2.39.0", help="Reported IDE version (default: 2.39.0)")
     web_parser.add_argument("--patched", "-P", action="store_true", help="Launch with feature-patched Web UI bundle (unlocks Web Terminal, custom models, and UI enhancements)")
     web_parser.add_argument("--force-patch", "-f", "--force", action="store_true", help="Force re-extraction and re-patching of the Web UI bundle")
     web_parser.add_argument("--bundle-dir", "-d", type=str, default=None, help="Target directory for extracted & patched bundle (default: ~/.config/agy-proxy/web_ui)")
@@ -2887,7 +2887,7 @@ def _run_main():
             ls_path=getattr(args, "ls_path", None),
             editor_path=getattr(args, "editor", None),
             detach=getattr(args, "detach", False),
-            ide_version=getattr(args, "ide_version", "2.38.0"),
+            ide_version=getattr(args, "ide_version", "2.39.0"),
             verbose=getattr(args, "verbose", False),
             direct=getattr(args, "direct", False),
             restart=getattr(args, "restart", False),
@@ -3086,6 +3086,7 @@ def _run_main():
         api_key=args.api_key,
         dashboard_password=getattr(args, "dashboard_password", None),
         dashboard_user=getattr(args, "dashboard_user", None),
+        bind_host=args.host,
     )
 
     # Check for updates using instant local cache; refresh in background if cache is missing/stale

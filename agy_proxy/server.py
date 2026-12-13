@@ -87,11 +87,64 @@ from agy_proxy.experiments import (
 from agy_proxy.monitoring_block import (
     block_claude_auxiliary_or_passthrough as _block_claude_auxiliary,
     block_or_passthrough as _block_monitoring,
+    build_conversation_title_response as _build_local_title_response,
     is_agent_monitoring as _is_agent_monitoring,
     is_conversation_title_request as _is_conversation_title_request,
 )
 
 logger = logging.getLogger("agy_proxy.server")
+
+
+def detect_request_role_tag(body: Any, req_model: str = "", *, is_title_gen: bool = False) -> str:
+    """Return a concise role/phase tag for CloudCode console logs (e.g. 'Orchestrator · Plan')."""
+    if is_title_gen:
+        return "Title"
+    if isinstance(body, dict) and body.get("requestType") == "checkpoint":
+        return "Compact"
+    req = body.get("request") if isinstance(body, dict) and isinstance(body.get("request"), dict) else (body if isinstance(body, dict) else {})
+
+    tools = req.get("tools")
+    if isinstance(tools, list):
+        tool_names: set[str] = set()
+        for t in tools:
+            if isinstance(t, dict):
+                for fd in t.get("functionDeclarations") or ():
+                    if isinstance(fd, dict) and isinstance(fd.get("name"), str):
+                        tool_names.add(fd["name"])
+        if "exit_plan_mode" in tool_names:
+            return "Orchestrator · Plan"
+        if "enter_plan_mode" in tool_names:
+            return "Orchestrator · Executor"
+
+    m_low = (req_model or "").lower()
+    if m_low.startswith("gemini-pro-orchestrator"):
+        return "Orchestrator · Plan"
+    if m_low == "gemini-flash-worker-agy":
+        return "Orchestrator · Executor"
+
+    contents = req.get("contents")
+    if isinstance(contents, list):
+        for msg in contents[-2:]:
+            if isinstance(msg, dict):
+                for part in msg.get("parts") or ():
+                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                        if "Plan mode is off: this turn runs on the execution model" in part["text"]:
+                            return "Orchestrator · Executor"
+
+    sys_inst = req.get("systemInstruction") or req.get("system_instruction")
+    if isinstance(sys_inst, dict):
+        for part in sys_inst.get("parts") or ():
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                txt = part["text"]
+                if "<plan_execute_protocol>" in txt:
+                    return "Orchestrator · Plan"
+                if "<swarm_worker>" in txt:
+                    return "Swarm"
+
+    rid = body.get("requestId") if isinstance(body, dict) else None
+    if isinstance(rid, str) and rid.startswith("subagent/"):
+        return "Subagent"
+    return ""
 
 
 class OAuthCallbackRequest(BaseModel):
@@ -592,11 +645,30 @@ def _init_passthrough_cache():
             _PASSTHROUGH_METADATA_CACHE[k] = _get_default_passthrough_response(k)
 
 
-def _save_passthrough_cache():
+_LAST_PASSTHROUGH_SAVE_TS: float = 0.0
+_PASSTHROUGH_SAVE_DEBOUNCE_SEC: float = 15.0
+
+
+def _shallow_copy_payload(payload: Any) -> Any:
+    """Shallow-copy top-level payload & nested `request` dict without deep-copying multi-MB `contents`."""
+    if not isinstance(payload, dict):
+        return payload
+    out = dict(payload)
+    if isinstance(out.get("request"), dict):
+        out["request"] = dict(out["request"])
+    return out
+
+
+def _save_passthrough_cache(*, force: bool = False):
+    global _LAST_PASSTHROUGH_SAVE_TS
+    now = time.time()
+    if not force and (now - _LAST_PASSTHROUGH_SAVE_TS) < _PASSTHROUGH_SAVE_DEBOUNCE_SEC:
+        return
     try:
         _PASSTHROUGH_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(_PASSTHROUGH_CACHE_FILE, "w", encoding="utf-8") as f:
             json.dump(_PASSTHROUGH_METADATA_CACHE, f, indent=2)
+        _LAST_PASSTHROUGH_SAVE_TS = now
     except Exception as e:
         logger.debug("Could not save passthrough cache: %s", e)
 
@@ -813,6 +885,7 @@ def create_app(
     allowed_origins: list[str] | None = None,
     dashboard_password: str | None = None,
     dashboard_user: str | None = None,
+    bind_host: str | None = None,
 ) -> FastAPI:
     """Creates and configures the FastAPI application."""
 
@@ -971,8 +1044,68 @@ def create_app(
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
-            allow_private_network=True,
         )
+
+    # DNS Rebinding protection: enforce strict Host validation when bound locally (127.0.0.1/localhost)
+    # or when AGY_ALLOWED_HOSTS is explicitly configured. When bound to 0.0.0.0/:: (Docker/VPS/LAN)
+    # without an explicit AGY_ALLOWED_HOSTS list, allow remote/LAN hosts so server deployments work out of the box.
+    _eff_bind_host = (bind_host or os.environ.get("AGY_HOST") or os.environ.get("HOST") or "127.0.0.1").strip().lower()
+    _explicit_allowed_hosts = (os.environ.get("AGY_ALLOWED_HOSTS") or "").strip()
+    _enforce_host_check = (
+        os.environ.get("AGY_ALLOW_ANY_HOST", "").strip().lower() not in ("1", "true", "yes")
+        and not (origins_to_allow and "*" in origins_to_allow)
+        and (_eff_bind_host not in ("0.0.0.0", "::") or bool(_explicit_allowed_hosts))
+    )
+    if _enforce_host_check:
+        from urllib.parse import urlparse as _urlparse_host
+        _allowed_hosts: set[str] = {"localhost", "127.0.0.1", "::1", "[::1]", "testserver", "test"}
+        for _orig in (origins_to_allow or ()):
+            try:
+                _oh = _urlparse_host(_orig).hostname
+                if _oh:
+                    _allowed_hosts.add(_oh.lower())
+            except Exception:
+                pass
+        for _extra in _explicit_allowed_hosts.split(","):
+            _extra = _extra.strip().lower()
+            if _extra:
+                _allowed_hosts.add(_extra)
+
+        class _HostValidationMiddleware:
+            def __init__(self, asgi_app):
+                self.app = asgi_app
+
+            async def __call__(self, scope, receive, send):
+                if scope.get("type") in ("http", "websocket"):
+                    host_val = ""
+                    for k, v in scope.get("headers") or ():
+                        if k.lower() == b"host":
+                            host_val = v.decode("latin-1", errors="ignore").strip().lower()
+                            break
+                    if host_val:
+                        if host_val.startswith("["):
+                            bare_host = host_val.split("]", 1)[0] + "]"
+                        else:
+                            bare_host = host_val.split(":", 1)[0]
+                        if bare_host not in _allowed_hosts and bare_host.strip("[]") not in _allowed_hosts:
+                            logger.warning(
+                                "Blocked request with disallowed Host header %r (set AGY_ALLOWED_HOSTS or AGY_ALLOW_ANY_HOST=1 to allow)",
+                                host_val,
+                            )
+                            if scope.get("type") == "http":
+                                await send({
+                                    "type": "http.response.start",
+                                    "status": 403,
+                                    "headers": [(b"content-type", b"text/plain; charset=utf-8")],
+                                })
+                                await send({
+                                    "type": "http.response.body",
+                                    "body": b"Forbidden: invalid Host header",
+                                })
+                                return
+                await self.app(scope, receive, send)
+
+        app.add_middleware(_HostValidationMiddleware)
 
     # Clean cancellation and shutdown handling for HTTP, WebSockets, and lifespan events
     app.add_middleware(GracefulCancellationMiddleware)
@@ -993,9 +1126,8 @@ def create_app(
                     path = scope.get("path") or "/"
                     method = scope.get("method") or "GET"
                     is_dashboard_path = (
-                        path == "/"
-                        or path == "/dashboard"
-                        or (path.startswith("/api/") and path not in ("/api/models", "/api/providers"))
+                        path in ("/", "/dashboard", "/accounts", "/traffic", "/playground", "/analytics", "/integrations", "/settings")
+                        or (path.startswith("/api/") and path != "/api/models")
                     )
                     if is_dashboard_path and method != "OPTIONS":
                         auth_header = ""
@@ -1683,6 +1815,41 @@ def create_app(
 
         return {"input_tokens": final_tokens}
 
+    def _validate_public_fetch_url(raw_url: str) -> str:
+        """Validate URL for /api/fetch-url to prevent SSRF against loopback, LAN, and cloud metadata IPs."""
+        import ipaddress
+        from urllib.parse import urlparse, urljoin
+
+        parsed = urlparse(raw_url.strip())
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise HTTPException(status_code=400, detail="Only http:// and https:// URLs with a valid host are allowed")
+        host = parsed.hostname.lower().rstrip(".")
+        if host in ("localhost", "ip6-localhost", "metadata.google.internal") or host.endswith((".localhost", ".local", ".internal")):
+            raise HTTPException(status_code=403, detail="Access to local/internal hosts is blocked")
+
+        def _check_ip(ip_str: str) -> None:
+            ip_obj = ipaddress.ip_address(ip_str)
+            if (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_multicast
+                or ip_obj.is_reserved
+                or ip_obj.is_unspecified
+            ):
+                raise HTTPException(status_code=403, detail="Access to private/loopback/metadata IP addresses is blocked")
+
+        try:
+            _check_ip(host)
+        except ValueError:
+            try:
+                infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+            except OSError as exc:
+                raise HTTPException(status_code=502, detail=f"DNS resolution failed: {exc}")
+            for info in infos:
+                _check_ip(info[4][0])
+        return raw_url.strip()
+
     @app.api_route("/api/fetch-url", methods=["GET", "POST"], include_in_schema=False)
     async def fetch_url_endpoint(request: Request):
         """Fetches web page content using Google's native crawler (Trawler / Googlebot)."""
@@ -1702,16 +1869,28 @@ def create_app(
         if not url:
             raise HTTPException(status_code=400, detail="Missing 'url' parameter")
 
+        url = _validate_public_fetch_url(url)
+
         from agy_proxy.search import fetch_url_via_trawler
         content = await fetch_url_via_trawler(url, account_pool=pool)
         if content is not None:
             return {"status": "ok", "url": url, "content": content, "source": "google-trawler"}
 
-        # Fallback to direct fetch
+        # Fallback to direct fetch with per-hop SSRF validation on redirects
+        from urllib.parse import urljoin
         try:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as http_client:
-                r = await http_client.get(url)
-                return {"status": "ok", "url": url, "content": r.text, "source": "direct"}
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as http_client:
+                current_url = url
+                for _ in range(5):
+                    r = await http_client.get(current_url)
+                    if r.is_redirect and r.headers.get("location"):
+                        next_url = urljoin(current_url, r.headers["location"])
+                        current_url = _validate_public_fetch_url(next_url)
+                        continue
+                    return {"status": "ok", "url": current_url, "content": r.text, "source": "direct"}
+                raise HTTPException(status_code=502, detail="Too many redirects")
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Failed to fetch URL: {str(e)}")
 
@@ -5246,12 +5425,15 @@ def create_app(
     # Antigravity Plugin & Sidecar Scheme Proxy (/plugin/{authority}/{path})
     # -------------------------------------------------------------------------
 
+    _plugin_http_client: httpx.AsyncClient | None = None
+
     @app.api_route("/plugin/{authority}/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"], include_in_schema=False)
     async def plugin_scheme_proxy(
         authority: str,
         path: str,
         request: Request,
     ):
+        nonlocal _plugin_http_client
         """
         Proxies plugin://<authority>/<path> assets to local Web Hub or returns CORS headers.
         Enables Antigravity Web Mode to load sidecars and UI plugins without Electron desktop runtime.
@@ -5268,22 +5450,23 @@ def create_app(
         web_port = 44741
         target_url = f"https://127.0.0.1:{web_port}/{path}"
         try:
-            async with httpx.AsyncClient(timeout=3.0, verify=False) as http_client:
-                forward_headers = {k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")}
-                body_bytes = await request.body()
-                resp = await http_client.request(
-                    method=request.method,
-                    url=target_url,
-                    headers=forward_headers,
-                    content=body_bytes if body_bytes else None,
+            if _plugin_http_client is None or getattr(_plugin_http_client, "is_closed", False):
+                _plugin_http_client = httpx.AsyncClient(timeout=3.0, verify=False)
+            forward_headers = {k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")}
+            body_bytes = await request.body()
+            resp = await _plugin_http_client.request(
+                method=request.method,
+                url=target_url,
+                headers=forward_headers,
+                content=body_bytes if body_bytes else None,
+            )
+            if resp.status_code < 400:
+                return Response(
+                    content=resp.content,
+                    status_code=resp.status_code,
+                    media_type=resp.headers.get("content-type", "application/octet-stream"),
+                    headers={"Access-Control-Allow-Origin": "*"},
                 )
-                if resp.status_code < 400:
-                    return Response(
-                        content=resp.content,
-                        status_code=resp.status_code,
-                        media_type=resp.headers.get("content-type", "application/octet-stream"),
-                        headers={"Access-Control-Allow-Origin": "*"},
-                    )
         except Exception:
             pass
 
@@ -5297,6 +5480,13 @@ def create_app(
     # -------------------------------------------------------------------------
     # AI Code v1alpha Compatibility Endpoints (e.g., GET /v1alpha:fetchConfig)
     # -------------------------------------------------------------------------
+    _bg_poll_ttl_cache: dict[tuple[str, str], tuple[float, Any]] = {}
+
+    def _get_bg_poll_ttl() -> float:
+        try:
+            return max(0.0, float(os.environ.get("AGY_METADATA_CACHE_TTL", "120").strip() or "120"))
+        except ValueError:
+            return 120.0
 
     @app.api_route("/v1alpha:{action}", methods=["GET", "POST"], include_in_schema=False)
     @app.api_route("/v1alpha/{action_path:path}", methods=["GET", "POST"], include_in_schema=False)
@@ -5361,6 +5551,14 @@ def create_app(
         if is_remote_cloud_call:
             return JSONResponse(status_code=200, content={})
 
+        _bg_ttl = _get_bg_poll_ttl()
+        _fc_cache_key = ("fetchConfig", getattr(candidates[0], "account_id", "default"))
+        if is_fetch_config and _bg_ttl > 0 and _fc_cache_key in _bg_poll_ttl_cache:
+            _ts, _cached_fc = _bg_poll_ttl_cache[_fc_cache_key]
+            if (time.time() - _ts) < _bg_ttl:
+                processed_data = _process_passthrough_metadata(meta_key, copy.deepcopy(_cached_fc))
+                return JSONResponse(status_code=200, content=processed_data)
+
         aicode_base = "https://aicode.googleapis.com"
         if action:
             target_url = f"{aicode_base}/v1alpha:{action}"
@@ -5399,6 +5597,8 @@ def create_app(
                 if resp.status_code == 200:
                     data = resp.json()
                     if (is_fetch_config or is_fetch_licenses) and isinstance(data, dict) and data:
+                        if is_fetch_config and _bg_ttl > 0:
+                            _bg_poll_ttl_cache[_fc_cache_key] = (time.time(), copy.deepcopy(data))
                         _PASSTHROUGH_METADATA_CACHE[meta_key] = copy.deepcopy(data)
                         _save_passthrough_cache()
                         if is_fetch_licenses and acc:
@@ -5420,6 +5620,8 @@ def create_app(
     # -------------------------------------------------------------------------
     # Internal CloudCode Compatibility Endpoints
     # -------------------------------------------------------------------------
+    _last_chat_model_by_session: dict[str, str] = {}
+    _last_chat_model: str | None = None
 
     @app.api_route("/v1internal:{action}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False)
     @app.api_route("/v1internal/{action_path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False)
@@ -5428,6 +5630,7 @@ def create_app(
         action: str | None = None,
         action_path: str | None = None,
     ):
+        nonlocal _last_chat_model
         """Universal passthrough / compatibility router for CloudCode v1internal actions:
         (e.g., loadCodeAssist, fetchAvailableModels, fetchUserInfo, fetchAdminControls,
         retrieveUserQuotaSummary, listExperiments, writeTrajectoryAcls, cascadeNuxes)."""
@@ -5448,12 +5651,13 @@ def create_app(
             or (bool(action_path) and ("streamGenerateContent" in action_path or "generateContent" in action_path))
         )
         is_count_tokens = action in ("countTokens",) or (bool(action_path) and "countTokens" in action_path)
+        is_title_gen = _is_conversation_title_request(body)
 
-        # ---- Block background requests (agent_monitoring & title generator) BEFORE any account / quota / network work ----
-        if is_count_tokens and (_is_agent_monitoring(body) or _is_conversation_title_request(body)):
+        # ---- Block agent_monitoring BEFORE any account / quota / network work; route title generator smartly ----
+        if is_count_tokens and (_is_agent_monitoring(body) or is_title_gen):
             return JSONResponse({"totalTokens": len(json.dumps(body)) // 4})
         _is_sse_req = "alt=sse" in str(request.url.query) or "stream" in (action or action_path or "").lower()
-        _monitor_reply = _block_monitoring(body, stream=_is_sse_req)
+        _monitor_reply = _block_monitoring(body, stream=_is_sse_req, allow_title_generator=True)
         if _monitor_reply is not None:
             return _monitor_reply
         # -----------------------------------------------------------------------------------------------------------------
@@ -5574,8 +5778,56 @@ def create_app(
                 raw_req_model = m_path.group(1)
                 req_model = normalize_model_name(raw_req_model)
 
-        # ── Third-party External LLM routing (Antigravity IDE -> OpenRouter, Ollama, DeepSeek, Groq, NVIDIA NIM) ──
+        # ── Track active chat model & smart-route conversation title generator ──
         from agy_proxy.providers import external_provider_manager
+        title_session_id = (
+            request.headers.get("x-session-id")
+            or request.headers.get("x-conversation-id")
+        )
+        if not title_session_id and isinstance(body, dict):
+            _req_obj = body.get("request") if isinstance(body.get("request"), dict) else {}
+            title_session_id = (
+                _req_obj.get("sessionId")
+                or _req_obj.get("conversationId")
+                or body.get("sessionId")
+                or body.get("conversationId")
+            )
+        if (
+            is_generation
+            and not is_title_gen
+            and isinstance(body, dict)
+            and body.get("requestType") != "checkpoint"
+        ):
+            _last_chat_model = req_model
+            if title_session_id:
+                if len(_last_chat_model_by_session) >= 200 and title_session_id not in _last_chat_model_by_session:
+                    _last_chat_model_by_session.pop(next(iter(_last_chat_model_by_session)))
+                _last_chat_model_by_session[title_session_id] = req_model
+
+        if is_generation and is_title_gen:
+            active_model = (
+                _last_chat_model_by_session.get(title_session_id) if title_session_id else None
+            ) or _last_chat_model
+            if active_model and (
+                external_provider_manager.is_external_model(active_model)
+                or is_gemini_web_model(active_model)
+            ):
+                logger.info("[Title Generator] Routing via active model %s (was %s)", active_model, req_model)
+                raw_req_model = active_model
+                req_model = active_model
+                if isinstance(body, dict):
+                    body["model"] = active_model
+                    if isinstance(body.get("request"), dict):
+                        body["request"]["model"] = active_model
+            else:
+                has_google_account = bool(
+                    pool and any(getattr(a, "enabled", True) for a in pool.accounts.values())
+                )
+                if not has_google_account:
+                    logger.debug("[Title Generator] No enabled Google account; using local title fallback")
+                    return _build_local_title_response(body, stream=_is_sse_req)
+
+        # ── Third-party External LLM routing (Antigravity IDE -> OpenRouter, Ollama, DeepSeek, Groq, NVIDIA NIM) ──
         if is_count_tokens and external_provider_manager.is_external_model(req_model):
             text_len = 0
             if isinstance(body, dict):
@@ -5656,6 +5908,8 @@ def create_app(
                         return JSONResponse(status_code=200, content=cc_resp)
                     except Exception as err:
                         logger.error("[%s] External provider completion error: %s", req_model, err)
+                        if is_title_gen:
+                            return _build_local_title_response(body, stream=False)
                         return JSONResponse(status_code=500, content={"error": {"message": str(err)}})
 
         # 2. Identify target account from Authorization header or explicit account header if present
@@ -5722,6 +5976,7 @@ def create_app(
             except Exception as e:
                 logger.debug("Failed to get candidate accounts: %s", e)
                 candidates = [a for a in pool.accounts.values() if getattr(a, "enabled", True)]
+            candidates = [a for a in candidates if getattr(a, "enabled", True)]
 
             # For Gemini Web requests: prioritize accounts with Gemini Web session
             if is_gemini_web_model(req_model):
@@ -5828,7 +6083,18 @@ def create_app(
                 if not isinstance(ui_entry.get("userSettings"), dict):
                     ui_entry["userSettings"] = {}
                 ui_entry["userSettings"].update(copy.deepcopy(incoming_settings))
-                _save_passthrough_cache()
+                _save_passthrough_cache(force=True)
+
+        if action_key in ("cascadeNuxes", "listCascadeNuxes") and candidates:
+            _nux_ttl = _get_bg_poll_ttl()
+            _nux_cache_key = (action_key, getattr(candidates[0], "account_id", "default"))
+            if _nux_ttl > 0 and _nux_cache_key in _bg_poll_ttl_cache:
+                _ts, _cached_nux = _bg_poll_ttl_cache[_nux_cache_key]
+                if (time.time() - _ts) < _nux_ttl:
+                    return JSONResponse(
+                        status_code=200,
+                        content=_process_passthrough_metadata(action_key, copy.deepcopy(_cached_nux)),
+                    )
 
         is_metadata = action_key in (
             "fetchAvailableModels",
@@ -5945,6 +6211,7 @@ def create_app(
             )
 
         last_error = ""
+        consecutive_dns_errors = 0
 
         # 4. Multi-candidate failover loop
         for acc_idx, acc in enumerate(candidates):
@@ -5962,7 +6229,7 @@ def create_app(
                     logger.debug("[%s] CloudCode passthrough: %s", acc_label, route_desc)
 
             # Ensure candidate uses its own project ID to avoid 404 permissions error across accounts
-            candidate_body = copy.deepcopy(body) if isinstance(body, dict) else body
+            candidate_body = _shallow_copy_payload(body)
             if isinstance(candidate_body, dict):
                 acc_proj = getattr(acc, "project_id", None) or "aicode-consumers"
                 if "project" in candidate_body or is_generation:
@@ -6337,14 +6604,16 @@ def create_app(
 
                 if is_generation:
                     acc_source = "Google AI Studio API Key" if getattr(acc, "auth_method", "") == "api_key" else "Antigravity CloudCode OAuth"
+                    role_tag = detect_request_role_tag(candidate_body, req_model, is_title_gen=is_title_gen)
+                    role_suffix = f" [{role_tag}]" if role_tag else ""
                     if is_deepagent_model(req_model):
                         req_m_lower = (req_model or "").lower()
                         agent_desc = "Claude Opus DeepAgent" if "opus" in req_m_lower else ("Claude Sonnet DeepAgent" if "claude" in req_m_lower else "Gemini DeepAgent")
-                        logger.info("[%s] %s [%s Swarm 64k Reasoning] (%s)", acc_label, target_m, agent_desc, acc_source)
+                        logger.info("[%s] %s [%s Swarm 64k Reasoning]%s (%s)", acc_label, target_m, agent_desc, role_suffix, acc_source)
                     elif raw_req_model and raw_req_model != target_m:
-                        logger.info("[%s] %s [requested: %s] (%s)", acc_label, target_m, raw_req_model, acc_source)
+                        logger.info("[%s] %s [requested: %s]%s (%s)", acc_label, target_m, raw_req_model, role_suffix, acc_source)
                     else:
-                        logger.info("[%s] %s (%s)", acc_label, target_m or "streamGenerateContent", acc_source)
+                        logger.info("[%s] %s%s (%s)", acc_label, target_m or "streamGenerateContent", role_suffix, acc_source)
 
 
                 # Ensure generation payload strictly adheres to CloudCode StreamGenerateContentRequest schema
@@ -6487,13 +6756,19 @@ def create_app(
                             err_str = str(net_err).strip()
                             net_err_detail = f"{err_name}: {err_str}" if err_str else err_name
                             logger.info(
-                                "[%s] Transient connection error (%s) on pooled socket for %s. Resetting client and retrying once...",
+                                "[%s] Transient connection error (%s) on pooled socket for %s. Detaching client and retrying once...",
                                 acc_label,
                                 net_err_detail,
                                 route_desc,
                             )
                             try:
-                                await acc.close(force=True)
+                                if hasattr(acc, "close"):
+                                    await acc.close(force=False)
+                                else:
+                                    if hasattr(acc, "_http_client"):
+                                        acc._http_client = None
+                                    if hasattr(acc, "_http_client_loop"):
+                                        acc._http_client_loop = None
                             except Exception:
                                 pass
                             await asyncio.sleep(0.2)
@@ -6522,6 +6797,11 @@ def create_app(
                         account=acc,
                         model=req_model if is_generation else "default",
                     )
+                    if cd_dur <= 0 and any(
+                        kw in err_hint.lower()
+                        for kw in ("resets in", "quota reached", "quota limit", "quota exceeded")
+                    ):
+                        cd_dur = 120.0
                     logger.warning(
                         "[%s] Hit 429 quota limit (%s). Failing over to next account in pool...",
                         acc_label,
@@ -6587,7 +6867,7 @@ def create_app(
                             logger.info("[%s] 🔄 Failing over to alternate account in pool supporting %s...", acc_label, req_model)
                             for alt_acc in alt_candidates:
                                 alt_label = getattr(alt_acc, "email", alt_acc.account_id)
-                                alt_body = copy.deepcopy(candidate_body) if isinstance(candidate_body, dict) else candidate_body
+                                alt_body = _shallow_copy_payload(candidate_body)
                                 if isinstance(alt_body, dict):
                                     alt_proj = getattr(alt_acc, "project_id", None) or "aicode-consumers"
                                     alt_body["project"] = alt_proj
@@ -6621,7 +6901,7 @@ def create_app(
                                 req_model,
                                 upgrade_model,
                             )
-                            up_body = copy.deepcopy(candidate_body) if isinstance(candidate_body, dict) else candidate_body
+                            up_body = _shallow_copy_payload(candidate_body)
                             if isinstance(up_body, dict):
                                 up_body["model"] = upgrade_model
                                 if "request" in up_body and isinstance(up_body["request"], dict):
@@ -6662,15 +6942,28 @@ def create_app(
                     if not is_last:
                         continue
 
-                if resp.status_code in (400, 403, 404, 500, 502, 503, 504) and is_generation and not is_last:
-                    if resp.status_code == 503 and any(kw in err_lower for kw in ("capacity", "exhausted", "overloaded", "unavailable")):
-                        from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
-                        cd_dur = get_rate_limit_cooldown_seconds()
-                        if cd_dur > 0:
-                            acc.mark_rate_limited(req_model, duration=cd_dur)
-                        if session_key:
-                            from agy_proxy.cache import session_affinity
-                            session_affinity.unpin_session(session_key)
+                # Cooldown accounts requiring manual verification (403 Verify your account)
+                if resp.status_code == 403 and (
+                    "verify your account" in err_lower
+                    or "account verification" in err_lower
+                ):
+                    logger.warning(
+                        "[%s] Account requires verification (403: %s). Cooling down for 30m and failing over...",
+                        acc_label,
+                        err_hint,
+                    )
+                    if hasattr(acc, "mark_rate_limited"):
+                        acc.mark_rate_limited("default", duration=1800.0)
+                        if is_generation:
+                            acc.mark_rate_limited(req_model, duration=1800.0)
+                    if session_key:
+                        from agy_proxy.cache import session_affinity
+                        session_affinity.unpin_session(session_key)
+                    if not is_last:
+                        continue
+
+                # Record unsupported models on 403/404 even when is_last=True so they aren't retried
+                if resp.status_code in (400, 403, 404) and is_generation:
                     is_model_err = (resp.status_code in (403, 404)) or (
                         resp.status_code == 400 and any(kw in err_lower for kw in ("not supported", "unknown model", "invalid model", "not found", "model", "available"))
                     )
@@ -6683,6 +6976,16 @@ def create_app(
                         if getattr(acc, "available_models", None):
                             acc.available_models.pop(req_model, None)
                             acc.available_models.pop(norm_m, None)
+
+                if resp.status_code in (400, 403, 404, 500, 502, 503, 504) and is_generation and not is_last:
+                    if resp.status_code == 503 and any(kw in err_lower for kw in ("capacity", "exhausted", "overloaded", "unavailable")):
+                        from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
+                        cd_dur = get_rate_limit_cooldown_seconds()
+                        if cd_dur > 0:
+                            acc.mark_rate_limited(req_model, duration=cd_dur)
+                        if session_key:
+                            from agy_proxy.cache import session_affinity
+                            session_affinity.unpin_session(session_key)
                     logger.warning("[%s] CloudCode error %d (%s) for %s. Failing over to next account in pool...", acc_label, resp.status_code, err_hint, req_model)
                     logger.debug("[%s] CloudCode failover raw body: %s", acc_label, resp.text)
                     continue
@@ -6709,7 +7012,7 @@ def create_app(
                                 ]
                                 for fb_acc in fb_cands:
                                     fb_label = getattr(fb_acc, "email", fb_acc.account_id)
-                                    fb_body = copy.deepcopy(candidate_body) if isinstance(candidate_body, dict) else candidate_body
+                                    fb_body = _shallow_copy_payload(candidate_body)
                                     if isinstance(fb_body, dict):
                                         fb_body["model"] = fallback_model
                                         if "request" in fb_body and isinstance(fb_body["request"], dict):
@@ -6809,7 +7112,7 @@ def create_app(
                         for fb_acc in fallback_candidates:
                             fb_label = getattr(fb_acc, "email", fb_acc.account_id)
                             logger.info("[%s] %s active (Antigravity CloudCode - Fallback from %s)", fb_label, fallback_model, req_model)
-                            fb_body = copy.deepcopy(candidate_body) if isinstance(candidate_body, dict) else candidate_body
+                            fb_body = _shallow_copy_payload(candidate_body)
                             if isinstance(fb_body, dict):
                                 fb_body["model"] = fallback_model
                                 if "request" in fb_body and isinstance(fb_body["request"], dict):
@@ -6921,7 +7224,7 @@ def create_app(
 
                         for fb_acc in fallback_candidates:
                             fb_label = getattr(fb_acc, "email", fb_acc.account_id)
-                            fallback_body = copy.deepcopy(candidate_body) if isinstance(candidate_body, dict) else candidate_body
+                            fallback_body = _shallow_copy_payload(candidate_body)
                             if isinstance(fallback_body, dict):
                                 fallback_body["model"] = target_model
                                 if "request" in fallback_body and isinstance(fallback_body["request"], dict):
@@ -7129,6 +7432,8 @@ def create_app(
 
                     # Cache successful metadata responses
                     if resp.status_code == 200 and is_metadata and isinstance(data, dict) and data:
+                        if action_key in ("cascadeNuxes", "listCascadeNuxes") and _get_bg_poll_ttl() > 0:
+                            _bg_poll_ttl_cache[(action_key, getattr(acc, "account_id", "default"))] = (time.time(), copy.deepcopy(data))
                         _PASSTHROUGH_METADATA_CACHE[action_key] = copy.deepcopy(data)
                         _save_passthrough_cache()
 
@@ -7176,12 +7481,31 @@ def create_app(
                 )
 
 
-                # Reset broken pooled HTTP connections for this account on transport failure
+                # Gracefully detach broken pooled HTTP connections without killing concurrent streams
                 if is_net_error:
                     try:
-                        await acc.close(force=True)
+                        await acc.close(force=False)
                     except Exception:
                         pass
+
+                err_detail_lower = err_detail.lower()
+                is_dns_or_offline = (
+                    isinstance(e, socket.gaierror)
+                    or "temporary failure in name resolution" in err_detail_lower
+                    or "all connection attempts failed" in err_detail_lower
+                    or "name or service not known" in err_detail_lower
+                )
+                if is_dns_or_offline:
+                    consecutive_dns_errors += 1
+                    if consecutive_dns_errors >= 2 and not is_last:
+                        logger.warning(
+                            "Host network/DNS appears unreachable after %d consecutive accounts (%s); aborting pool sweep early.",
+                            consecutive_dns_errors,
+                            err_detail,
+                        )
+                        break
+                else:
+                    consecutive_dns_errors = 0
 
                 # If non-generation metadata call hit network failure or last candidate failed, serve cached metadata immediately
                 if not is_generation and is_metadata and (is_net_error or is_last):

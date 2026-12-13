@@ -175,3 +175,153 @@ def test_conversation_title_handled_locally_at_v1internal():
 
     # Helper directly
     assert block_or_passthrough(payload, stream=True) is not None
+
+
+def test_conversation_title_routes_to_active_external_provider(monkeypatch):
+    from agy_proxy.providers import external_provider_manager
+
+    recorded_models = []
+
+    class _FakeExternalProvider:
+        id = "fake-nim"
+        name = "FakeNIM"
+
+        async def chat_completion(self, openai_payload):
+            recorded_models.append(openai_payload["model"])
+            return {
+                "id": "chatcmpl-title",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "Generated External Title"},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+            }
+
+    fake_provider = _FakeExternalProvider()
+    ext_model = "nim/meta-llama-3.3-70b"
+
+    monkeypatch.setattr(
+        external_provider_manager,
+        "is_external_model",
+        lambda m: m == ext_model,
+    )
+    monkeypatch.setattr(
+        external_provider_manager,
+        "resolve_model",
+        lambda m: (fake_provider, ext_model, {}) if m == ext_model else None,
+    )
+
+    app = create_app()
+    client = TestClient(app)
+
+    # 1) Normal chat turn using external provider model
+    chat_payload = {
+        "model": ext_model,
+        "requestType": "agent",
+        "requestId": "agent/ext-1",
+        "request": {
+            "sessionId": "sess-ext-1",
+            "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+        },
+    }
+    chat_resp = client.post("/v1internal:generateContent", json=chat_payload)
+    assert chat_resp.status_code == 200
+
+    # 2) Background title generator arrives with hardcoded gemini-3.5-flash-lite
+    title_payload = _make_title_payload("hello")
+    title_payload["request"]["sessionId"] = "sess-ext-1"
+    title_resp = client.post("/v1internal:generateContent", json=title_payload)
+    assert title_resp.status_code == 200
+    body = title_resp.json()
+    assert body["response"]["candidates"][0]["content"]["parts"][0]["text"] == "Generated External Title"
+    assert recorded_models == [ext_model, ext_model]
+
+
+def test_conversation_title_passes_through_to_google_when_account_enabled(monkeypatch):
+    from unittest.mock import MagicMock
+
+    class _FakeGoogleAccount:
+        account_id = "acc-google-1"
+        email = "user@example.com"
+        enabled = True
+        auth_method = "oauth"
+        is_aistudio = False
+        is_gcp_tos = False
+        project_id = "proj-1"
+        cloudcode_base_url = "https://daily-cloudcode-pa.googleapis.com"
+
+        def is_rate_limited(self, model=None):
+            return False
+
+        async def get_valid_token(self):
+            return "fake-access-token"
+
+        async def get_auth_headers(self):
+            return {"Authorization": "Bearer fake-access-token"}
+
+        async def get_http_client(self):
+            return _FakeAsyncClient()
+
+    app = create_app()
+    fake_acc = _FakeGoogleAccount()
+    # Inject enabled Google account into the app's pool
+    from agy_proxy import server as server_mod
+    pool_obj = getattr(app.state, "pool", None)
+    if pool_obj is None:
+        # Fallback: locate pool via closure of cloudcode_internal_passthrough
+        for route in app.routes:
+            if getattr(route, "name", "") == "cloudcode_internal_passthrough":
+                for cell in route.endpoint.__closure__ or ():
+                    val = cell.cell_contents
+                    if hasattr(val, "accounts") and isinstance(val.accounts, dict):
+                        pool_obj = val
+                        break
+    assert pool_obj is not None
+    pool_obj.accounts[fake_acc.account_id] = fake_acc
+
+    captured = {}
+
+    class _FakeResp:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+        text = json.dumps({
+            "response": {
+                "candidates": [{
+                    "content": {"role": "model", "parts": [{"text": "Google Generated Title"}]},
+                    "finishReason": "STOP",
+                }],
+                "modelVersion": "gemini-3.5-flash-lite",
+            }
+        })
+        content = text.encode("utf-8")
+
+        def json(self):
+            return json.loads(self.text)
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def request(self, method, url, **kwargs):
+            captured["url"] = url
+            captured["json"] = kwargs.get("json")
+            return _FakeResp()
+
+        async def post(self, url, **kwargs):
+            return await self.request("POST", url, **kwargs)
+
+    monkeypatch.setattr(server_mod.httpx, "AsyncClient", _FakeAsyncClient)
+
+    client = TestClient(app)
+    title_payload = _make_title_payload("analyze this repo")
+    resp = client.post("/v1internal:generateContent", json=title_payload)
+    assert resp.status_code == 200
+    assert resp.json()["response"]["candidates"][0]["content"]["parts"][0]["text"] == "Google Generated Title"
+    assert captured["json"]["model"] == "gemini-3.5-flash-lite"

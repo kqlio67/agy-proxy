@@ -1010,7 +1010,7 @@ class TestPolymorphicAccountHierarchy(unittest.IsolatedAsyncioTestCase):
         # 6. Gemini Web
         gw = GeminiWebSession(account_id="gw1", name="Web GW", cookies={"__Secure-1PSID": "psid"})
         self.assertEqual(gw.tier_id, "gemini-web")
-        self.assertEqual(gw.tier_badge, "Gemini Web Pro")
+        self.assertEqual(gw.tier_badge, "Gemini Web")
 
 
 
@@ -3313,6 +3313,37 @@ class TestGcpTosAndAiCredits(unittest.TestCase):
             reloaded.fetch_licenses.assert_awaited_once()
 
         asyncio.run(run_test())
+
+    def test_free_tier_ignores_disabled_claude_models_when_quota_summary_empty(self):
+        acc = AntigravityOAuthSession(
+            account_id="acc_free_disabled_3p",
+            email="starter@gmail.com",
+            refresh_token="rf_free",
+            access_token="ya29.free",
+            expiry_timestamp=time.time() + 3600,
+            tier_info={"id": "free-tier", "name": "Antigravity Starter Quota"},
+            licenses=[{"userTier": "free-tier", "tierDisplayName": "Antigravity Starter Quota"}],
+        )
+        # Simulate retrieveUserQuotaSummary returning 403 VALIDATION_REQUIRED (empty quota_summary)
+        # while fetchAvailableModels includes *-disabled Paid Pro placeholders
+        acc.quota_summary = {}
+        acc.available_models = {
+            "claude-opus-5-5-disabled": {"disabled": True, "tagTitle": "Paid Pro"},
+            "claude-sonnet-5-5-disabled": {"disabled": True, "tagTitle": "Paid Pro"},
+            "gemini-4-hydrogen-medium": {
+                "quotaInfo": {"remainingFraction": 1.0, "resetTime": "2026-12-16T09:18:50Z"}
+            },
+        }
+        self.assertFalse(acc.is_model_supported("claude-opus-5-5-high"))
+        self.assertFalse(acc.is_model_supported("claude-sonnet-5-5-high"))
+        self.assertTrue(acc.is_model_supported("gemini-4-hydrogen-medium"))
+
+        qd = acc.get_quota_details()
+        self.assertFalse(qd["3p"]["available"])
+        self.assertEqual(qd["3p"]["window"], "n/a")
+        self.assertEqual(qd["gemini"]["window"], "weekly")
+        self.assertEqual(qd["gemini"]["reset_time"], "2026-12-16T09:18:50Z")
+        self.assertFalse(qd["gemini"]["5h"]["available"])
 
 
 if __name__ == "__main__":

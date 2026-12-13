@@ -4806,7 +4806,13 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       }
     }
 
-    function renderSubGroupHeader({ id, title, icon, iconColor, badgeColor, desc, addTab, addLabel, count }) {
+    function renderSubGroupHeader({ id, providerSection, providerMethod, title, icon, iconColor, badgeColor, desc, addTab, addLabel, count }) {
+      const enableClick = id
+        ? `toggleSectionAccounts('${id}', true)`
+        : (providerSection ? `toggleProviderGroup('${providerSection}', true${providerMethod ? `, '${providerMethod}'` : ''})` : '');
+      const disableClick = id
+        ? `toggleSectionAccounts('${id}', false)`
+        : (providerSection ? `toggleProviderGroup('${providerSection}', false${providerMethod ? `, '${providerMethod}'` : ''})` : '');
       return `
         <div class="flex items-center justify-between gap-3 pt-3 pb-1.5 border-b border-white/[0.06] mb-3">
           <div class="flex items-center space-x-2.5 min-w-0">
@@ -4818,12 +4824,12 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             ${desc ? `<span class="text-[10px] text-slate-400 font-mono hidden md:inline truncate">· ${desc}</span>` : ''}
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            ${id ? `
-            <button type="button" onclick="toggleSectionAccounts('${id}', true)" class="text-[10px] px-2 py-1 rounded-xl glass-pill hover:bg-emerald-500/20 hover:text-emerald-300 text-slate-300 font-medium transition flex items-center space-x-1" title="Enable all ${title}">
+            ${enableClick ? `
+            <button type="button" onclick="${enableClick}" class="text-[10px] px-2 py-1 rounded-xl glass-pill hover:bg-emerald-500/20 hover:text-emerald-300 text-slate-300 font-medium transition flex items-center space-x-1" title="Enable all ${title}">
               <i class="fa-solid fa-play text-emerald-400 text-[8px]"></i>
               <span>Enable</span>
             </button>
-            <button type="button" onclick="toggleSectionAccounts('${id}', false)" class="text-[10px] px-2 py-1 rounded-xl glass-pill hover:bg-amber-500/20 hover:text-amber-300 text-slate-300 font-medium transition flex items-center space-x-1" title="Disable all ${title}">
+            <button type="button" onclick="${disableClick}" class="text-[10px] px-2 py-1 rounded-xl glass-pill hover:bg-amber-500/20 hover:text-amber-300 text-slate-300 font-medium transition flex items-center space-x-1" title="Disable all ${title}">
               <i class="fa-solid fa-pause text-amber-400 text-[8px]"></i>
               <span>Disable</span>
             </button>
@@ -5888,6 +5894,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         if (sectionId === 'openai') {
           providerGroups = [
             {
+              providerSection: sectionId,
+              providerMethod: 'web',
               title: 'ChatGPT Web Sessions',
               icon: 'fa-solid fa-globe',
               iconColor: 'bg-teal-500/15 border-teal-500/30 text-teal-400',
@@ -5898,6 +5906,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
               providers: webProviders,
             },
             {
+              providerSection: sectionId,
+              providerMethod: 'api',
               title: 'OpenAI Direct API Keys',
               icon: 'fa-solid fa-key',
               iconColor: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400',
@@ -5911,6 +5921,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         } else if (sectionId === 'deepseek') {
           providerGroups = [
             {
+              providerSection: sectionId,
+              providerMethod: 'web',
               title: 'DeepSeek Web Sessions',
               icon: 'fa-solid fa-globe',
               iconColor: 'bg-teal-500/15 border-teal-500/30 text-teal-400',
@@ -5921,6 +5933,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
               providers: webProviders,
             },
             {
+              providerSection: sectionId,
+              providerMethod: 'api',
               title: 'DeepSeek Direct API Keys',
               icon: 'fa-solid fa-key',
               iconColor: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-400',
@@ -5934,6 +5948,20 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         } else if (sectionId === 'anthropic') {
           providerGroups = [
             {
+              providerSection: sectionId,
+              providerMethod: 'web',
+              title: 'Claude Web Sessions',
+              icon: 'fa-solid fa-globe',
+              iconColor: 'bg-teal-500/15 border-teal-500/30 text-teal-400',
+              badgeColor: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
+              desc: 'Claude Web Browser Sessions',
+              addTab: addTab,
+              addLabel: 'Add Web Session',
+              providers: webProviders,
+            },
+            {
+              providerSection: sectionId,
+              providerMethod: 'api',
               title: 'Anthropic Direct API Keys',
               icon: 'fa-solid fa-key',
               iconColor: 'bg-amber-500/15 border-amber-500/30 text-amber-400',
@@ -5947,6 +5975,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         } else {
           providerGroups = [
             {
+              providerSection: sectionId,
+              providerMethod: 'web',
               title: 'Web Sessions',
               icon: 'fa-solid fa-globe',
               iconColor: 'bg-teal-500/15 border-teal-500/30 text-teal-400',
@@ -5957,6 +5987,8 @@ https://your-tunnel.trycloudflare.com/v1</pre>
               providers: webProviders,
             },
             {
+              providerSection: sectionId,
+              providerMethod: 'api',
               title: 'API Keys',
               icon: 'fa-solid fa-key',
               iconColor: 'bg-indigo-500/15 border-indigo-500/30 text-indigo-400',
@@ -6042,17 +6074,24 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       return html;
     }
 
-    async function toggleProviderGroup(groupName, enable) {
+    async function toggleProviderGroup(groupName, enable, methodFilter = null) {
       let targets = [];
-      if (['openai', 'anthropic', 'deepseek', 'local', 'gateways'].includes(groupName)) {
+      if (['openai', 'anthropic', 'deepseek', 'mistral', 'local', 'gateways'].includes(groupName)) {
         targets = (rawProvidersData || []).filter(p => classifyProviderCompany(p) === groupName);
       } else {
         targets = rawProvidersData || [];
       }
 
+      if (methodFilter === 'web') {
+        targets = targets.filter(p => classifyProviderMethod(p) === 'web');
+      } else if (methodFilter === 'api') {
+        targets = targets.filter(p => classifyProviderMethod(p) !== 'web');
+      }
+
       if (targets.length === 0) return;
       const action = enable ? 'enable' : 'disable';
-      showToast(`${enable ? 'Enabling' : 'Disabling'} ${groupName} providers...`, 'info');
+      const label = methodFilter ? `${groupName} (${methodFilter.toUpperCase()})` : groupName;
+      showToast(`${enable ? 'Enabling' : 'Disabling'} ${label} providers...`, 'info');
       try {
         await Promise.all(targets.map(p =>
           fetch(`/api/providers/${encodeURIComponent(p.id)}/toggle`, {
@@ -6061,7 +6100,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             body: JSON.stringify({ enabled: enable })
           })
         ));
-        showToast(`All ${groupName} providers ${action}d!`, 'success');
+        showToast(`All ${label} providers ${action}d!`, 'success');
         await loadAccounts(true);
         await loadModels();
       } catch (err) {
@@ -6453,7 +6492,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         if (acc.is_guest || (acc.account_id && acc.account_id.startsWith('gw_guest'))) {
           tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-semibold border border-blue-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Gemini Web Zero-Auth Guest (Flash-Lite)"><i class="fa-solid fa-bolt text-blue-400 text-[9px]"></i><span>Zero-Auth</span></span>';
         } else {
-          tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 font-semibold border border-teal-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Gemini Web Advanced Browser Session"><i class="fa-solid fa-globe text-teal-400 text-[9px]"></i><span>Web Pro</span></span>';
+          tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 font-semibold border border-teal-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Gemini Web Browser Session"><i class="fa-solid fa-globe text-teal-400 text-[9px]"></i><span>Web</span></span>';
         }
       } else {
         tierBadgeHtml = '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-semibold border border-indigo-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Google OAuth 2.0 Account"><i class="fa-solid fa-shield-halved text-indigo-400 text-[9px]"></i><span>OAuth</span></span>';
@@ -6641,7 +6680,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       } else if (isApiKey) {
         tierBadgeHtml = '<span class="text-[9px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-semibold border border-amber-500/30 inline-flex items-center gap-1 shadow-sm" title="Google AI Studio PayG API Key"><i class="fa-solid fa-key text-amber-400 text-[8px]"></i><span>AI Studio</span></span>';
       } else if (isWeb) {
-        tierBadgeHtml = '<span class="text-[9px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 font-semibold border border-teal-500/30 inline-flex items-center gap-1 shadow-sm" title="Gemini Web Advanced Browser Session"><i class="fa-solid fa-globe text-teal-400 text-[8px]"></i><span>Web Pro</span></span>';
+        tierBadgeHtml = '<span class="text-[9px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 font-semibold border border-teal-500/30 inline-flex items-center gap-1 shadow-sm" title="Gemini Web Browser Session"><i class="fa-solid fa-globe text-teal-400 text-[8px]"></i><span>Web</span></span>';
       } else {
         tierBadgeHtml = '';
       }

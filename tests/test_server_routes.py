@@ -397,7 +397,8 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(call_count, 2)
-                self.assertTrue(mock_acc1.close.called)
+                self.assertGreaterEqual(mock_acc1.get_http_client.call_count, 2)
+                mock_acc1.close.assert_called_with(force=False)
                 mock_acc2.get_auth_headers.assert_not_called()
 
     async def test_cloudcode_passthrough_streaming_retry_on_read_error(self):
@@ -449,7 +450,8 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(send_count, 2)
-                self.assertTrue(mock_acc1.close.called)
+                self.assertGreaterEqual(mock_acc1.get_http_client.call_count, 2)
+                mock_acc1.close.assert_called_with(force=False)
                 mock_acc2.get_auth_headers.assert_not_called()
 
     async def test_gemini_web_api_routes(self):

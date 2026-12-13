@@ -109,7 +109,7 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("AI Pro", html)
         self.assertNotIn("Free Tier", html)
         self.assertIn("AI Studio", html)
-        self.assertIn("Web Pro", html)
+        self.assertIn("<span>Web</span>", html)
         self.assertIn("g1-pro-tier", html)
 
     def test_dashboard_renders_hub_for_standalone_active_account(self):

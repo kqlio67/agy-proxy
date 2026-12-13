@@ -118,6 +118,56 @@ class TestSecurityAndAuth(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(resp4.status_code, 200)
 
+    async def test_dns_rebinding_host_header_blocked(self):
+        app = create_app(account_pool=self.pool, bind_host="127.0.0.1")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000") as client:
+            ok_resp = await client.get("/health", headers={"Host": "127.0.0.1:8000"})
+            self.assertEqual(ok_resp.status_code, 200)
+
+            bad_resp = await client.get("/api/accounts/export", headers={"Host": "evil-rebind.example:8000"})
+            self.assertEqual(bad_resp.status_code, 403)
+
+    async def test_bind_0_0_0_0_allows_remote_host_unless_explicitly_restricted(self):
+        app = create_app(account_pool=self.pool, bind_host="0.0.0.0")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://192.168.1.50:8000") as client:
+            ok_resp = await client.get("/health", headers={"Host": "192.168.1.50:8000"})
+            self.assertEqual(ok_resp.status_code, 200)
+
+        old_env = os.environ.get("AGY_ALLOWED_HOSTS")
+        os.environ["AGY_ALLOWED_HOSTS"] = "proxy.example.com"
+        try:
+            restricted_app = create_app(account_pool=self.pool, bind_host="0.0.0.0")
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=restricted_app), base_url="http://proxy.example.com") as client:
+                self.assertEqual((await client.get("/health", headers={"Host": "proxy.example.com"})).status_code, 200)
+                self.assertEqual((await client.get("/health", headers={"Host": "other.example.com"})).status_code, 403)
+        finally:
+            if old_env is None:
+                os.environ.pop("AGY_ALLOWED_HOSTS", None)
+            else:
+                os.environ["AGY_ALLOWED_HOSTS"] = old_env
+
+    async def test_fetch_url_blocks_ssrf_targets(self):
+        app = create_app(account_pool=self.pool)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for blocked in (
+                "http://127.0.0.1:8000/api/accounts/export",
+                "http://localhost:8000/health",
+                "http://169.254.169.254/latest/meta-data/",
+                "http://192.168.1.1/",
+                "file:///etc/passwd",
+            ):
+                resp = await client.get("/api/fetch-url", params={"url": blocked})
+                self.assertIn(resp.status_code, (400, 403), f"Expected SSRF block for {blocked}, got {resp.status_code}")
+
+    async def test_dashboard_auth_protects_providers_and_pages(self):
+        app = create_app(account_pool=self.pool, dashboard_user="admin", dashboard_password="secret")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for path in ("/api/providers", "/api/accounts/export", "/accounts", "/settings"):
+                resp = await client.get(path)
+                self.assertEqual(resp.status_code, 401, f"Expected 401 for {path}")
+            ok = await client.get("/api/providers", auth=("admin", "secret"))
+            self.assertEqual(ok.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

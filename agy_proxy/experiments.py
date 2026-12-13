@@ -2048,6 +2048,67 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "ui",
         "desc": "v2.38.0 Flag: Enables keyboard navigation in file viewer",
     },
+    # --- Antigravity Hub v2.39.0 (CL: 1038497264) ---
+    "cli-enable-banked-quota-resets": {
+        "value": True,
+        "category": "quota",
+        "desc": "v2.39.0 Flag: Enables banked quota resets in CLI",
+    },
+    "cli-enable-conversation-groups": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.39.0 Flag: Enables conversation groups in CLI",
+    },
+    "cli-enable-jetmon": {
+        "value": True,
+        "category": "performance",
+        "desc": "v2.39.0 Flag: Enables Jetmon monitoring in CLI",
+    },
+    "cli-enable-plan-upgrades": {
+        "value": True,
+        "category": "quota",
+        "desc": "v2.39.0 Flag: Enables plan upgrades in CLI",
+    },
+    "cli-enable-search-everything": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.39.0 Flag: Enables search everything in CLI",
+    },
+    "cli-enable-vetted-permission": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.39.0 Flag: Enables vetted permission prompts in CLI",
+    },
+    "ambient_persistent_injection_enabled": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.39.0 Flag: Enables persistent ambient injection",
+    },
+    "ambient_subagent_read_only": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.39.0 Flag: Enables read-only mode for ambient subagents",
+    },
+    "cascade-use-sed-edit-tool": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.39.0 Flag: Enables sed edit tool in Cascade",
+    },
+    "claude-cache-prefix-first": {
+        "value": True,
+        "category": "performance",
+        "desc": "v2.39.0 Flag: Prioritizes cache prefix for Claude models",
+    },
+    "consolidate-permission-presets": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.39.0 Flag: Consolidates permission presets",
+    },
+    "customization-rollouts-enabled": {
+        "value": True,
+        "category": "ui",
+        "desc": "v2.39.0 Flag: Enables customization rollouts",
+    },
 }
 
 # Optimized non-bool flag overrides
@@ -2402,6 +2463,9 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     # v2.38.0 Experiment IDs (Live Traffic CL: 1035709027)
     1714244, 106705494, 106904573, 106939312, 107160179, 107162305,
     107162323, 107182111, 107182133, 107207563, 107207573,
+    # v2.39.0 Experiment IDs (Live Traffic CL: 1038497264)
+    106469651, 106621671, 106672338, 107108056, 107108058, 107149337,
+    107162319, 107209945, 107226067, 107226082,
 ]
 
 
