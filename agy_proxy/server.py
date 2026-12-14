@@ -3521,6 +3521,18 @@ def create_app(
             raise HTTPException(status_code=500, detail="Could not save safety settings")
         return {"status": "ok", "mode": mode}
 
+    @app.get("/api/privacy-mode")
+    async def get_privacy_mode():
+        from agy_proxy.experiments import is_privacy_mode_enabled
+        return {"enabled": is_privacy_mode_enabled()}
+
+    @app.post("/api/privacy-mode")
+    async def update_privacy_mode(request: Request):
+        from agy_proxy.experiments import set_privacy_mode_enabled
+        body = await request.json()
+        enabled = set_privacy_mode_enabled(bool(body.get("enabled", False)))
+        return {"status": "ok", "enabled": enabled}
+
     @app.get("/api/context/settings")
     async def get_compactor_settings():
         from agy_proxy.compactor import compactor_settings

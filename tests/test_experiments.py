@@ -1532,3 +1532,112 @@ def test_v2_39_0_updates():
     assert 81 in uids
     assert 24 in uids
 
+
+def test_enhance_quota_summary_failover_when_primary_exhausted():
+    """When primary is at 0% but another pool account has quota, report the healthy failover quota
+    so language_server / swarm does not see 0% and prematurely switch models."""
+    from unittest.mock import MagicMock
+
+    mock_pool = MagicMock()
+    primary = MagicMock()
+    primary.email = "primary@gmail.com"
+    primary.is_primary = True
+    primary.enabled = True
+    primary.auth_method = "consumer"
+    primary.is_rate_limited_for.return_value = True
+    primary.quota_details = {"gemini": {"percent": 0.0, "is_rate_limited": True}}
+    primary.quota_summary = {
+        "groups": [
+            {
+                "buckets": [
+                    {
+                        "bucketId": "gemini-5h",
+                        "remainingFraction": 0.0,
+                        "resetTime": "2026-12-14T10:26:00Z",
+                        "description": "Exhausted.",
+                    }
+                ]
+            }
+        ]
+    }
+
+    secondary = MagicMock()
+    secondary.email = "secondary@gmail.com"
+    secondary.is_primary = False
+    secondary.enabled = True
+    secondary.auth_method = "consumer"
+    secondary.is_rate_limited_for.return_value = False
+    secondary.quota_details = {"gemini": {"percent": 97.0, "is_rate_limited": False}}
+    secondary.quota_summary = {
+        "groups": [
+            {
+                "buckets": [
+                    {
+                        "bucketId": "gemini-5h",
+                        "remainingFraction": 0.97,
+                    }
+                ]
+            }
+        ]
+    }
+
+    mock_pool.accounts = {"a1": primary, "a2": secondary}
+    mock_pool.get_primary_account.return_value = primary
+
+    raw_summary = {
+        "groups": [
+            {
+                "displayName": "Gemini Models",
+                "buckets": [
+                    {
+                        "bucketId": "gemini-5h",
+                        "remainingFraction": 0.0,
+                        "resetTime": "2026-12-14T10:26:00Z",
+                        "description": "Exhausted.",
+                    }
+                ],
+            }
+        ]
+    }
+
+    enhanced = enhance_quota_summary(raw_summary, pool=mock_pool)
+    bucket = enhanced["groups"][0]["buckets"][0]
+    assert round(bucket["remainingFraction"] * 100) == 97
+    assert "resetTime" not in bucket
+    assert "Failover active: secondary@gmail.com (97%)" in bucket["description"]
+
+
+def test_privacy_mode_masks_emails_in_quota_summary(monkeypatch):
+    """When Privacy Mode is enabled, enhance_quota_summary masks emails in descriptions."""
+    from unittest.mock import MagicMock
+    import agy_proxy.experiments as exp_mod
+
+    assert exp_mod.mask_email("amystery894@gmail.com") == "am***4@gmail.com"
+    assert exp_mod.mask_email("ab@test.io") == "a*@test.io"
+    assert exp_mod.mask_email("no-at-sign") == "no-at-sign"
+
+    monkeypatch.setattr(exp_mod, "_PRIVACY_MODE_CACHE", True)
+    mock_pool = MagicMock()
+    primary = MagicMock()
+    primary.email = "amystery894@gmail.com"
+    primary.is_primary = True
+    primary.enabled = True
+    primary.auth_method = "consumer"
+    primary.is_rate_limited_for.return_value = False
+    primary.quota_details = {"gemini": {"percent": 60.0, "is_rate_limited": False}}
+    primary.quota_summary = {
+        "groups": [{"buckets": [{"bucketId": "gemini-weekly", "remainingFraction": 0.6}]}]
+    }
+    mock_pool.accounts = {"a1": primary}
+    mock_pool.get_primary_account.return_value = primary
+
+    raw_summary = {
+        "groups": [{"displayName": "Gemini Models", "buckets": [{"bucketId": "gemini-weekly", "remainingFraction": 0.6}]}]
+    }
+    enhanced = enhance_quota_summary(raw_summary, pool=mock_pool)
+    desc = enhanced["groups"][0]["buckets"][0]["description"]
+    assert "am***4@gmail.com" in desc
+    assert "amystery894@gmail.com" not in desc
+
+
+

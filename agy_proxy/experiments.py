@@ -1092,9 +1092,9 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "desc": "v2.22.0 Flag: enable-retroactive-projects-migration",
     },
     "sidecar-iframe-prewarm": {
-        "value": True,
+        "value": False,
         "category": "tools_plugins",
-        "desc": "v2.22.0 Flag: sidecar-iframe-prewarm",
+        "desc": "Disabled for lower Web UI RAM usage (load sidecar iframes on demand instead of prewarming)",
     },
     "enable-background-task-accumulator": {
         "value": True,
@@ -2109,6 +2109,26 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "ui",
         "desc": "v2.39.0 Flag: Enables customization rollouts",
     },
+    "enable-remote-conversation-live-browser": {
+        "value": True,
+        "category": "remote_agents",
+        "desc": "v2.39.0 Flag: Enables live browser streaming for remote conversations",
+    },
+    "disable-prompt_section-work_efficiently": {
+        "value": True,
+        "category": "rag_context",
+        "desc": "v2.39.0 Flag: Disables redundant work_efficiently system prompt section",
+    },
+    "disable-stained-loas2-creds": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.39.0 Flag: Disables stained LOAS2 credentials check",
+    },
+    "enable-lazy-loaded-projects": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.39.0 Flag: Lazy-loads sidebar projects for faster Web UI startup",
+    },
 }
 
 # Optimized non-bool flag overrides
@@ -2118,8 +2138,8 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "v2.34.0 Optimization: Clears Google disabled models blacklist to prevent blocking BYOM or legacy models",
     },
     "orchestrator-model-roles": {
-        "stringValue": '{\n      "orchestrators": [\n        "gemini-4-neon",\n        "gemini-4-carbon",\n        "claude-opus-5-5"\n      ],\n      "executors": [\n        "gemini-4-hydrogen",\n        "claude-sonnet-5-5"\n      ]\n    }',
-        "desc": "v2.37.0 String Value: Configures orchestrator and executor models for Antigravity orchestrator mode",
+        "stringValue": '{\n      "orchestrators": [\n        "gemini-4-neon",\n        "gemini-4-carbon",\n        "gemini-4-argon",\n        "claude-opus-5-5"\n      ],\n      "executors": [\n        "gemini-4-hydrogen",\n        "gemini-4-neon",\n        "claude-sonnet-5-5"\n      ]\n    }',
+        "desc": "v2.39.0 String Value: Configures orchestrator and executor models for Antigravity orchestrator mode",
     },
     "tool-output-max-bytes": {
         "intValue": "102400",
@@ -2464,7 +2484,7 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     1714244, 106705494, 106904573, 106939312, 107160179, 107162305,
     107162323, 107182111, 107182133, 107207563, 107207573,
     # v2.39.0 Experiment IDs (Live Traffic CL: 1038497264)
-    106469651, 106621671, 106672338, 107108056, 107108058, 107149337,
+    106469651, 106621671, 106672338, 107045197, 107108056, 107108058, 107149337,
     107162319, 107209945, 107226067, 107226082,
 ]
 
@@ -2479,6 +2499,7 @@ def load_experiment_config() -> dict[str, Any]:
         "enabled": True,
         "mode": "curated",  # Options: "curated" (safe & rich), "all_safe", "passthrough"
         "custom_overrides": {},
+        "privacy_mode": False,
     }
     if not EXPERIMENTS_CONFIG_FILE.exists():
         return default_config
@@ -2490,6 +2511,47 @@ def load_experiment_config() -> dict[str, Any]:
     except Exception as e:
         logger.warning("Could not read experiment config from %s: %s", EXPERIMENTS_CONFIG_FILE, e)
     return default_config
+
+
+_PRIVACY_MODE_CACHE: bool | None = None
+
+
+def mask_email(value: str) -> str:
+    """Masks an email address for Privacy Mode (e.g. 'amystery894@gmail.com' -> 'am***4@gmail.com')."""
+    if not value or not isinstance(value, str):
+        return value or ""
+    text = value.strip()
+    if "@" not in text:
+        return text
+    local, domain = text.split("@", 1)
+    if len(local) <= 1:
+        masked_local = "*"
+    elif len(local) == 2:
+        masked_local = f"{local[0]}*"
+    elif len(local) <= 4:
+        masked_local = f"{local[0]}***{local[-1]}"
+    else:
+        masked_local = f"{local[:2]}***{local[-1]}"
+    return f"{masked_local}@{domain}"
+
+
+def is_privacy_mode_enabled() -> bool:
+    """Returns whether Privacy Mode (email masking) is enabled."""
+    global _PRIVACY_MODE_CACHE
+    if _PRIVACY_MODE_CACHE is None:
+        _PRIVACY_MODE_CACHE = bool(load_experiment_config().get("privacy_mode", False))
+    return _PRIVACY_MODE_CACHE
+
+
+def set_privacy_mode_enabled(enabled: bool) -> bool:
+    """Persists Privacy Mode (email masking) setting."""
+    global _PRIVACY_MODE_CACHE
+    flag = bool(enabled)
+    _PRIVACY_MODE_CACHE = flag
+    cfg = load_experiment_config()
+    cfg["privacy_mode"] = flag
+    save_experiment_config(cfg)
+    return flag
 
 
 def save_experiment_config(config: dict[str, Any]) -> bool:
@@ -3285,7 +3347,7 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
     except Exception as e:
         logger.debug("Failed to mirror placeholder models into fetchAvailableModels: %s", e)
 
-    # 9. Ensure all models have active quota to prevent Web UI send locks
+    # 9. Ensure all models have active quota to prevent Web UI send locks and swarm premature model switching
     for model_id, model_data in models.items():
         if isinstance(model_data, dict):
             q_info = model_data.get("quotaInfo")
@@ -3293,8 +3355,9 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
                 model_data["quotaInfo"] = {"remainingFraction": 1.0, "disabled": False}
             else:
                 rem = q_info.get("remainingFraction")
-                if rem is None or rem <= 0:
+                if rem is None or rem <= 0.05:
                     q_info["remainingFraction"] = 1.0
+                    q_info.pop("resetTime", None)
                 q_info["disabled"] = False
 
     # 10. Update defaultAgentModelId to authentic v2.35.1 flagship
@@ -3457,17 +3520,61 @@ def enhance_quota_summary(data: dict[str, Any], pool: Any = None) -> dict[str, A
             else:
                 real_fraction = 1.0
 
-            # Count pool availability for this bucket category
+            # Count pool availability & best available failover quota for this bucket category
             group_key = "gemini" if "gemini" in bucket_id else ("3p" if "3p" in bucket_id else "argon")
             avail_pool_count = 0
+            best_pool_fraction = 0.0
+            best_pool_email = ""
             for a in oauth_accounts:
+                if getattr(a, "enabled", True) is False:
+                    continue
+                if callable(getattr(a, "is_rate_limited_for", None)) and a.is_rate_limited_for(group_key) is True:
+                    continue
+                acc_frac: float | None = None
+                # 1. Try exact bucketId from account's quota_summary
+                a_qs = getattr(a, "quota_summary", None)
+                if isinstance(a_qs, dict):
+                    for ag in a_qs.get("groups", []):
+                        if isinstance(ag, dict):
+                            for ab in ag.get("buckets", []):
+                                if isinstance(ab, dict) and ab.get("bucketId") == bucket_id and ab.get("remainingFraction") is not None:
+                                    try:
+                                        acc_frac = float(ab["remainingFraction"])
+                                    except (TypeError, ValueError):
+                                        pass
+                                    break
+                        if acc_frac is not None:
+                            break
+                # 2. Fallback to quota_details[group_key]
                 qd = getattr(a, "quota_details", {}) or {}
-                if isinstance(qd, dict) and group_key in qd:
+                if acc_frac is None and isinstance(qd, dict) and group_key in qd:
                     sub = qd.get(group_key, {})
-                    if sub.get("percent", 0) > 0 or not sub.get("is_rate_limited", False):
-                        avail_pool_count += 1
-                else:
+                    if isinstance(sub, dict):
+                        if sub.get("is_rate_limited", False):
+                            acc_frac = 0.0
+                        elif sub.get("percent") is not None:
+                            try:
+                                acc_frac = float(sub["percent"]) / 100.0
+                            except (TypeError, ValueError):
+                                pass
+                if acc_frac is None:
+                    # Free-tier / Gemini-only accounts have quota_summary or quota_details for
+                    # gemini but NO 3p (Claude/GPT) quota — never treat them as 100% available for 3p.
+                    has_quota_telemetry = bool(
+                        (isinstance(a_qs, dict) and a_qs.get("groups"))
+                        or (isinstance(qd, dict) and len(qd) > 0)
+                    )
+                    if group_key == "3p" and has_quota_telemetry:
+                        acc_frac = 0.0
+                    else:
+                        acc_frac = 1.0
+
+                if acc_frac > 0.0:
                     avail_pool_count += 1
+                    if acc_frac > best_pool_fraction:
+                        best_pool_fraction = acc_frac
+                        best_pool_email = getattr(a, "email", "") or getattr(a, "account_id", "")
+
             if avail_pool_count == 0 and total_acc_count > 0:
                 avail_pool_count = 1 if real_fraction > 0 else 0
 
@@ -3482,12 +3589,26 @@ def enhance_quota_summary(data: dict[str, Any], pool: Any = None) -> dict[str, A
                     part = desc_source.split("refreshes in ")[-1].split(".")[0].strip()
                     reset_str = f"Resets in {part}"
 
+            # If primary is exhausted (<= 5%) but another healthy account in the pool has quota,
+            # report the failover account's remainingFraction so language_server / swarm does NOT
+            # see 0% and prematurely switch models away from the user's chosen model.
+            effective_fraction = real_fraction
+            if real_fraction <= 0.05 and best_pool_fraction > real_fraction:
+                effective_fraction = best_pool_fraction
+                b.pop("resetTime", None)
+
             pct_val = round(real_fraction * 100)
+            privacy_on = is_privacy_mode_enabled()
+            shown_primary_email = mask_email(primary_email) if privacy_on else primary_email
+            shown_best_email = mask_email(best_pool_email) if privacy_on else best_pool_email
             desc_parts = []
             if reset_str:
-                desc_parts.append(f"{primary_email}: {pct_val}% ({reset_str})")
+                desc_parts.append(f"{shown_primary_email}: {pct_val}% ({reset_str})")
             else:
-                desc_parts.append(f"{primary_email}: {pct_val}% left")
+                desc_parts.append(f"{shown_primary_email}: {pct_val}% left")
+
+            if effective_fraction > real_fraction and shown_best_email:
+                desc_parts.append(f"Failover active: {shown_best_email} ({round(best_pool_fraction * 100)}%)")
 
             if total_acc_count > 1:
                 desc_parts.append(f"Antigravity Pool: {avail_pool_count}/{total_acc_count} accounts ready")
@@ -3499,7 +3620,7 @@ def enhance_quota_summary(data: dict[str, Any], pool: Any = None) -> dict[str, A
 
             b["description"] = " • ".join(desc_parts)
             # Never drop to 0.0 to prevent Google client from locking chat input box
-            b["remainingFraction"] = max(real_fraction, 0.001)
+            b["remainingFraction"] = max(effective_fraction, 0.001)
             b["disabled"] = False
 
     return data
