@@ -46,7 +46,7 @@ console = Console()
 DEFAULT_WEB_PORT = 44741
 DEFAULT_PROXY_PORT = 8000
 DEFAULT_PROXY_URL = f"http://127.0.0.1:{DEFAULT_PROXY_PORT}"
-DEFAULT_IDE_VERSION = "2.39.0"
+DEFAULT_IDE_VERSION = "2.41.0"
 DEFAULT_BUNDLE_DIR = Path.home() / ".config" / "agy-proxy" / "web_ui"
 DEFAULT_BIN_DIR = Path.home() / ".config" / "agy-proxy" / "bin"
 
@@ -2012,8 +2012,11 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         logger.info(f"Patched {ivb_name}: Permanently unlocked Send button from MODEL_QUOTA_LIMIT_EXCEEDED")
 
     # 1.11 Guard auth verification loop (k0a) against SIGN_OUT on transient glitches
-    if 'else h!=="signedOut"&&h!=="validatingLogin"&&SD(a,!1)' in js:
-        js = js.replace('else h!=="signedOut"&&h!=="validatingLogin"&&SD(a,!1)', 'else{/* guarded from forced signout */}')
+    k0a_pat = re.compile(
+        r'else\s+[A-Za-z0-9_$]+!=="signedOut"&&[A-Za-z0-9_$]+!=="validatingLogin"(?:&&[A-Za-z0-9_$]+!=="loginError")?&&[A-Za-z0-9_$]+\([A-Za-z0-9_$]+,(?:\{trigger:"validate_no_token"\},)?!1\)'
+    )
+    js, k0a_count = k0a_pat.subn('else{/* guarded from forced signout */}', js)
+    if k0a_count:
         logger.info("Patched k0a: Guarded authentication loop against forced SIGN_OUT")
 
     # 1.12 Suppress ProtoRegistry unknown type console error spam (demote quietly to Empty)
@@ -2182,10 +2185,14 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         logger.info("Patched Ztd: Suppressed ProjectUpdates Enterprise stream console warning")
 
     # 1.18 Normalize sidecar URL hostname to match top-level host (prevents localhost vs 127.0.0.1 cross-origin cookie drops)
-    sidecar_url_target = 'try{let I=new URL(B),J=new URL(D,"http://dummy.local");I.pathname=J.pathname;'
-    sidecar_url_repl = 'try{let I=new URL(B),J=new URL(D,"http://dummy.local");if(typeof window!=="undefined"&&window.location.hostname&&I.hostname==="localhost")I.hostname=window.location.hostname;I.pathname=J.pathname;'
-    if sidecar_url_target in js:
-        js = js.replace(sidecar_url_target, sidecar_url_repl)
+    sidecar_url_pat = re.compile(
+        r'try\{let ([A-Za-z0-9_$]+)=new URL\(([A-Za-z0-9_$]+)\),([A-Za-z0-9_$]+)=new URL\(([A-Za-z0-9_$]+),"http://dummy\.local"\);\1\.pathname=\3\.pathname;'
+    )
+    js, sidecar_url_count = sidecar_url_pat.subn(
+        r'try{let \1=new URL(\2),\3=new URL(\4,"http://dummy.local");if(typeof window!=="undefined"&&window.location.hostname&&\1.hostname==="localhost")\1.hostname=window.location.hostname;\1.pathname=\3.pathname;',
+        js,
+    )
+    if sidecar_url_count:
         logger.info("Patched resolveSidecarUrl: Normalized sidecar hostname to current window.location.hostname")
 
     # 1.19 Remove deprecated 'bluetooth' permission from sidecar iframe allow attribute
@@ -2215,15 +2222,13 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     # 1.20 Auto-recover from stale draft cascadeId ("conversation with ID ... already exists")
     # Also rotate the stored draft cascadeId during rollback when an ID collision occurs.
     skc_rollback_pat = re.compile(
-        r'return\{cascadeId:([A-Za-z0-9_$]+),markStarted:\(\)=>\{H=!0;I\(\);([A-Za-z0-9_$]+)\(a,([A-Za-z0-9_$]+)\);'
-        r'f\(\{conversationId:\1\}\)\},markInitialMessageSent:\(\)=>\s*\{H=!0;I\(\);h\(\{conversationId:\1\}\)\},'
-        r'rollback:([A-Za-z0-9_$]+)=>\s*\{'
+        r'(return\{cascadeId:([A-Za-z0-9_$]+),markStarted:\(\)=>\{[A-Za-z0-9_$]+=!0;[A-Za-z0-9_$]+\(\);([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\);'
+        r'[A-Za-z0-9_$]+\(\{conversationId:\2\}\)\},markInitialMessageSent:\(\)=>\s*\{[A-Za-z0-9_$]+=!0;[A-Za-z0-9_$]+\(\);[A-Za-z0-9_$]+\(\{conversationId:\2\}\)\},'
+        r'[\s\S]{0,400}?rollback:([A-Za-z0-9_$]+)=>\s*\{)'
     )
     if skc_rollback_pat.search(js):
         js = skc_rollback_pat.sub(
-            r'return{cascadeId:\1,markStarted:()=>{H=!0;I();\2(a,\3);f({conversationId:\1})},'
-            r'markInitialMessageSent:()=>{H=!0;I();h({conversationId:\1})},'
-            r'rollback:\4=>{try{if(\4!==void 0&&String(\4).includes("already exists")){let _dr=typeof p==="function"?p():\3;if(_dr?.kind==="draft")\2(a,_dr)}}catch(_e){}',
+            r'\1try{if(\6!==void 0&&String(\6).includes("already exists")){let _dr=typeof p==="function"?p():\5;if(_dr?.kind==="draft")\3(\4,_dr)}}catch(_e){}',
             js,
             count=1,
         )
@@ -2235,8 +2240,8 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     )
     elc_catch_pat = re.compile(
         r'let ([A-Za-z0-9_$]+)=\s*([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)\);'
-        r'([A-Za-z0-9_$]+)\.recordError\?\.\(([A-Za-z0-9_$]+)\.CONVERSATION_START_FAILED,\3\);'
-        r'let ([A-Za-z0-9_$]+)=\s*([A-Za-z0-9_$]+)&&\4\.showRemoteCapacityError\?\.\(void 0,\3\)!==void 0;'
+        r'([A-Za-z0-9_$]+)\.recordError\?\.\(([A-Za-z0-9_$]+)\.CONVERSATION_START_FAILED,\s*\3\);'
+        r'let ([A-Za-z0-9_$]+)=\s*([A-Za-z0-9_$]+)&&\4\.showRemoteCapacityError\?\.\(void 0,\s*\3\)!==void 0;'
         r'([A-Za-z0-9_$]+)\.rollback\(\6\?void 0:\1\)'
     )
     m_elc = elc_start_pat.search(js)
@@ -2252,7 +2257,7 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
             m_elc_catch.group(7),
             m_elc_catch.group(8),
         )
-        new_id_expr = '(typeof crypto!=="undefined"&&typeof crypto.randomUUID==="function"?crypto.randomUUID():ML())'
+        new_id_expr = '(typeof crypto!=="undefined"&&typeof crypto.randomUUID==="function"?crypto.randomUUID():String(Date.now())+"-"+Math.random().toString(36).slice(2))'
         new_catch = (
             f'let {err_str_var}={err_fn}({v_var});'
             f'if(!{arg_a}._agyRetriedDupId&&(String({v_var}).includes("already exists")||String({err_str_var}).includes("already exists")))'

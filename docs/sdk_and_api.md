@@ -101,7 +101,7 @@ edit_res = client.images.edit(
 | `AGY_UPSTREAM_PROXY` | *(None)* | Upstream proxy URL (HTTP/HTTPS/SOCKS5) for all outgoing requests. |
 | `ALL_PROXY` | *(None)* | Fallback proxy URL for network tunneling. |
 | `AGY_PROXY_STRIP_PROMPT_RESTRICTIONS` | `1` *(enabled)* | Strips artificial prompt restrictions (CAPTCHA/bot checks, reverse-engineering bans, guardrail bloat) across CloudCode & Web providers. Set `0`, `false`, `off`, or `disable` to opt out. |
-| `AGY_USER_AGENT` | `antigravity/hub/2.33.0 ...` | Overrides the upstream Antigravity client `User-Agent` header. |
+| `AGY_USER_AGENT` | `antigravity/hub/2.41.0 ...` | Overrides the upstream Antigravity client `User-Agent` header. |
 | `AGY_WEB_CWD` / `AGY_CALLER_CWD` | *(Current directory)* | Preserves workspace working directory when launching Antigravity Web Mode (`agy-proxy web` / `start_proxy.sh --web`). |
 | `ANTIGRAVITY_LS_PATH` | *(Auto)* | Explicit path to `language_server` binary. |
 | `ANTIGRAVITY_EDITOR_PATH` | *(Auto)* | Path to Antigravity editor root directory. |

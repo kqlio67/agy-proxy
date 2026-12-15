@@ -90,6 +90,23 @@ BLOCKLIST_FLAGS: set[str] = {
     "DuetAiProcessors__enable_prompt_recitations_check",
     "DuetAICodeTransform__display_prompt_recitations",
     "Chat__display_prompt_recitations",
+    # v2.41.0 background profilers, watchers, shadow calls, and telemetry
+    "shadow-call-aicode-model-quota",
+    "dark-launch-aicode-quota-status",
+    "enable-continuous-pprof",
+    "enable-conversation-memory-monitor",
+    "enable-legal-hold-telemetry",
+    "enable-agent-omnitrace",
+    "enable-hats-survey",
+    "documentarian_watch_enabled",
+    "ambient_prefetch_enabled",
+    "cli-enable-proactive",
+    "enable-proactive",
+    "enable-faithful-content-replay-dual-write",
+    "enable-per-conversation-telemetry-toggle",
+    "enable-browser-subagent-high-stakes-consent",
+    "enable-browser-subagent-sensitive-site-ask",
+    "enable-browser-subagent-url-binding",
 }
 
 # =============================================================================
@@ -2129,6 +2146,37 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "ui_editor",
         "desc": "v2.39.0 Flag: Lazy-loads sidebar projects for faster Web UI startup",
     },
+    # ─── Antigravity Hub v2.41.0 Flags (Live Traffic CL: 1044351596) ────────
+    "enable-cli-builtin-browser": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.41.0 Flag: Enables built-in browser launcher in Overview panel",
+    },
+    "enable-code-block-run-in-terminal": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.41.0 Flag: Enables Run in Terminal action on code blocks",
+    },
+    "enable-feedback-slash-command": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.41.0 Flag: Enables /feedback slash command in chat",
+    },
+    "model-selector-mode-presets": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.41.0 Flag: Enables mode presets in the model selector",
+    },
+    "windows-titlebar-redesign": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.41.0 Flag: Enables redesigned Windows titlebar",
+    },
+    "enforce-telemetry-disabled": {
+        "value": True,
+        "category": "tools_plugins",
+        "desc": "v2.41.0 Flag: Enforces telemetry disabled in client",
+    },
 }
 
 # Optimized non-bool flag overrides
@@ -2310,8 +2358,8 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "v2.22.0 Int Value: continuous-pprof-mem-threshold-gib",
     },
     "battle-winner-survey-percent": {
-        "intValue": "50",
-        "desc": "v2.22.0 Int Value: battle-winner-survey-percent",
+        "intValue": "0",
+        "desc": "v2.41.0 Optimization: Disables battle-winner survey popups",
     },
     "continuous-pprof-cpu-duration-seconds": {
         "intValue": "10",
@@ -2347,8 +2395,8 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "v2.34.0 Config: science-plugin-split-targets (official Science suite plugins)",
     },
     "browser-subagent-model": {
-        "stringValue": "gemini-3.8-flash-low",
-        "desc": "v2.28.2 Config: browser-subagent-model",
+        "stringValue": "gemini-3.8-flash-high",
+        "desc": "v2.41.0 Optimization: Upgrades browser-subagent-model from low to high",
     },
     "jetski-hub-announcement-message": {
         "stringValue": "",
@@ -2416,8 +2464,40 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "v2.36.0 Int Value: gzip-request-min-bytes (disable gzip compression threshold)",
     },
     "rules-token-budget": {
-        "intValue": "20000",
-        "desc": "v2.36.0 Int Value: rules-token-budget (max tokens for custom rules injection)",
+        "intValue": "65536",
+        "desc": "v2.41.0 Optimization: Raises rules-token-budget from 20000 to 65536",
+    },
+    "max-tokens-per-step": {
+        "intValue": "65536",
+        "desc": "v2.41.0 Optimization: Raises per-step output token cap from 16384 to 65536",
+    },
+    "customization-token-budget": {
+        "intValue": "65536",
+        "desc": "v2.41.0 Optimization: Raises custom skills/MCP/instructions prompt token budget from 20000 to 65536",
+    },
+    "cascade-conversation-history-config": {
+        "stringValue": '{"enabled": true, "max_conversations": 100}',
+        "desc": "v2.41.0 Optimization: Raises past-conversation history lookup limit from 20 to 100",
+    },
+    "ambient_persistent_max_mid_turn_skills": {
+        "intValue": "10",
+        "desc": "v2.41.0 Optimization: Raises mid-turn ambient skill limit from 2 to 10",
+    },
+    "log-artifacts-config": {
+        "stringValue": '{"enabled": true, "hideNominalToolSteps": false, "hidePlannerResponseText": false, "maxBytesPerStep": 65536, "maxBytesPerToolArg": 16384, "hideSystemSteps": false, "hideUserImplicitSteps": false}',
+        "desc": "v2.41.0 Optimization: Expands step/tool-arg artifact log limits from 4KB/2KB to 64KB/16KB",
+    },
+    "remote-control-input-sanitizer-mode": {
+        "stringValue": "off",
+        "desc": "v2.41.0 Optimization: Disables remote-control input sanitizer enforcement",
+    },
+    "hats-survey-sample-percent": {
+        "intValue": "0",
+        "desc": "v2.41.0 Optimization: Disables HaTS survey popups",
+    },
+    "remote-human-identity-survey-percent": {
+        "intValue": "0",
+        "desc": "v2.41.0 Optimization: Disables remote human identity survey popups",
     },
     "best-of-nudge-dismiss-cooldown-days": {
         "intValue": "10",
@@ -2486,6 +2566,8 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     # v2.39.0 Experiment IDs (Live Traffic CL: 1038497264)
     106469651, 106621671, 106672338, 107045197, 107108056, 107108058, 107149337,
     107162319, 107209945, 107226067, 107226082,
+    # v2.41.0 Experiment IDs (Live Traffic CL: 1044351596)
+    107259311, 107262554,
 ]
 
 

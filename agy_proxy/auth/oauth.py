@@ -513,8 +513,6 @@ class AntigravityOAuthSession(AccountSession):
                 return norm in enabled_avail_keys or has_enabled_5_5_in_avail
             if qs_groups and not qs_has_3p:
                 return False
-            if is_starter_tier and not qs_has_3p:
-                return False
             # For unconfirmed accounts with no catalog fetched yet: allow trying unless marked unsupported
             return True
 
@@ -529,8 +527,6 @@ class AntigravityOAuthSession(AccountSession):
                 return False
             if qs_groups and not qs_has_3p:
                 return False
-            if is_starter_tier and not qs_has_3p:
-                return False
             return True
 
         # 4b. Other 3P/Claude models when catalog or quota summary explicitly shows Gemini-only (e.g. free tier)
@@ -538,8 +534,6 @@ class AntigravityOAuthSession(AccountSession):
             if avail and norm not in enabled_avail_keys and not has_enabled_3p_in_avail:
                 return False
             if qs_groups and not qs_has_3p:
-                return False
-            if not avail and is_starter_tier and not qs_has_3p:
                 return False
 
         # 5a. Gemini 4 Hydrogen models: first-class flagship model available across all Antigravity OAuth accounts
@@ -801,12 +795,14 @@ class AntigravityOAuthSession(AccountSession):
         effective_supports_5_5 = bool(getattr(self, "supports_claude_5_5", False)) and not claude_explicitly_disabled
         no_3p_in_qs = bool(qs_groups) and not found_3p
         no_3p_in_avail = bool(avail) and not has_3p_in_avail and not effective_supports_5_5
+        has_fetched_tier = bool(getattr(self, "tier_info", None) or getattr(self, "licenses", None))
         is_starter_tier = (
             self.tier_id in ("free-tier", "g1-plus-tier")
             or self.tier_badge in ("Free Tier", "Antigravity Starter Quota")
         )
         is_starter_without_3p = (
-            is_starter_tier
+            has_fetched_tier
+            and is_starter_tier
             and not found_3p
             and not has_3p_in_avail
             and not effective_supports_5_5
@@ -885,7 +881,7 @@ class AntigravityOAuthSession(AccountSession):
                 elif rk in ("gemini", "3p", "argon"):
                     matches = False
                 else:
-                    rk_is_argon = is_argon_model(rk)
+                    rk_is_argon = is_argon_model(rk) and bool(res["argon"].get("has_dedicated_bucket"))
                     rk_is_3p = False if rk_is_argon else is_3p_model(rk)
                     matches = (
                         (k == "argon" and rk_is_argon)

@@ -206,7 +206,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertIn("claude-opus-4-6-thinking", models)
         self.assertIn("claude-sonnet-5-5-high", models)
         self.assertIn("claude-opus-5-5-high", models)
-        self.assertIn("gpt-oss-120b-medium", models)
+        self.assertIn("gemini-4-hydrogen-high", models)
 
         # Internal completion or telemetry endpoints should NOT be present
         for m_id in models.keys():

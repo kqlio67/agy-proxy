@@ -150,7 +150,7 @@ async def test_extract_deepseek_via_cdp_ignores_raw_smidv2_and_accepts_smsdk_blo
     })
     eval_good = json.dumps({
         "userToken": "BDW/mock_tok",
-        "shumeiDeviceId": "BeyJhcHBJZCI6ImRlZmF1bHQifQ==",
+        "shumeiDeviceId": "DeyJhcHBJZCI6ImRlZmF1bHQifQ==",
     })
     mock_ws = AsyncMock()
     mock_ws.__aenter__.return_value = mock_ws
@@ -169,4 +169,4 @@ async def test_extract_deepseek_via_cdp_ignores_raw_smidv2_and_accepts_smsdk_blo
 
                 mock_ws.recv.return_value = json.dumps({"result": {"result": {"value": eval_good}}})
                 res_good = await extract_deepseek_via_cdp()
-                assert res_good["shumei_device_id"] == "BeyJhcHBJZCI6ImRlZmF1bHQifQ=="
+                assert res_good["shumei_device_id"] == "DeyJhcHBJZCI6ImRlZmF1bHQifQ=="

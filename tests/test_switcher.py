@@ -441,13 +441,13 @@ class TestServerSwitcherRoutes(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(PermissionError):
                 await activate_account_in_antigravity(acc, target_paths=[cand_path])
 
-        # By default (allow_overwrite=False and no env var), candidate file overwrite should raise PermissionError
-        with patch.dict(os.environ, {}, clear=True):
+        # By default on write_antigravity_token (allow_overwrite=False and no env var), candidate file overwrite should raise PermissionError
+        with patch.dict(os.environ, {"HOME": str(Path.home())}, clear=True):
             with self.assertRaises(PermissionError):
-                await activate_account_in_antigravity(acc, target_paths=[cand_path])
+                await activate_account_in_antigravity(acc, target_paths=[cand_path], allow_overwrite=False)
 
         # If allow_overwrite=False and no env var, should raise PermissionError
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {"HOME": str(Path.home())}, clear=True):
             with self.assertRaises(PermissionError):
                 await activate_account_in_antigravity(acc, target_paths=[cand_path], allow_overwrite=False)
 

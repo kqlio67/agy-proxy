@@ -1,12 +1,12 @@
 # 🧪 Antigravity Experimental Features, Flags & Prompt Sanitizer
 
-Safely unlock hidden Antigravity Hub **v2.37.0** developer features, curate live upstream experiment IDs, shield against toxic internal Google flags, and automatically remove artificial prompt restrictions that degrade model reasoning.
+Safely unlock hidden Antigravity Hub **v2.41.0** developer features, curate live upstream experiment IDs, shield against toxic or heavy background Google flags, and automatically remove artificial prompt restrictions that degrade model reasoning.
 
 ---
 
-## 🌟 Unlocked Features (Antigravity Hub v2.37.0 Curated)
+## 🌟 Unlocked Features (Antigravity Hub v2.41.0 Curated)
 
-`agy-proxy` aligns client telemetry to `antigravity/hub/2.37.0` (`cl=1033035865`), injects curated live upstream experiment IDs (`CURATED_EXPERIMENT_IDS`), and activates verified stable experimental features by default:
+`agy-proxy` aligns client telemetry to `antigravity/hub/2.41.0` (`cl=1044351596`), injects curated live upstream experiment IDs (`CURATED_EXPERIMENT_IDS`), and activates verified stable experimental features by default:
 
 ### Core Workspace & Agent Features
 - ⚔️ **Battle Mode (`enable-battle-mode`)**: Run multiple models in parallel on the same prompt to compare answers side-by-side.
@@ -23,6 +23,11 @@ Safely unlock hidden Antigravity Hub **v2.37.0** developer features, curate live
 - 🧱 **Workspace UI Redesign (`enable-wcv-three-layer-stack`, `enable-aux-pane-redesign-extension`, `enable-work-efficiently-reminder`)**: Enables the 3-layer Workspace Context View stack and redesigned auxiliary extension panes.
 - 🧠 **Ambient RAG & Custom Preambles (`ambient_injection_enabled`, `DuetAi__custom_preambles`, `DuetAiLocalRag__merge_fragments`, `DuetAICodeTransform__custom_slash_commands`)**: Merges fragmented local RAG results and enables custom preambles and transform slash commands.
 - 🗄️ **Database & Skills Migration (`DatacloudDatabases__discoverability_improvements`, `DatacloudDatabases__enable_query_execution_details`, `DuetAiGeneration__auto_trigger_on_empty_class_struct_def`, `deprecate-workflows`)**: Enhances database query execution inspection and legacy workflow-to-skill migration.
+
+### New in v2.41.0
+- 🖥️ **UI, CLI & Telemetry Hardening**: Enables `enable-cli-builtin-browser`, `enable-code-block-run-in-terminal`, `enable-feedback-slash-command`, `model-selector-mode-presets`, `windows-titlebar-redesign`, and `enforce-telemetry-disabled`, plus experiment IDs `107259311` and `107262554`.
+- ⚡ **Web UI RAM & Startup Optimizations**: Disables `sidecar-iframe-prewarm` (loads sidecar iframes on demand) and enables `enable-lazy-loaded-projects` for faster startup.
+- 🔒 **Privacy Mode**: Optional email masking across dashboard and quota summaries (`is_privacy_mode_enabled()`).
 
 ---
 
@@ -49,6 +54,7 @@ Certain experimental flags built into Google's internal code require Google corp
 - `enable-concierge-agent`, `labs-concierge-agent`: Calls missing `/google/data/.../concierge_main.par` binaries.
 - `enable-piper-depot`: Crashes when Google's internal Piper VCS is absent.
 - `enable-internal-telemetry`: Blocks hanging internal analytics network calls.
+- **v2.41.0 Background Profilers, Watchers & Telemetry**: Blocks `enable-continuous-pprof`, `enable-conversation-memory-monitor`, `enable-legal-hold-telemetry`, `enable-agent-omnitrace`, `enable-hats-survey`, `documentarian_watch_enabled`, `ambient_prefetch_enabled`, `cli-enable-proactive`, `enable-proactive`, `shadow-call-aicode-model-quota`, `dark-launch-aicode-quota-status`, `enable-faithful-content-replay-dual-write`, and `enable-per-conversation-telemetry-toggle` to keep the proxy lightweight, fast, and free of background telemetry/profiling overhead.
 
 ---
 

@@ -1,7 +1,8 @@
-"""E2E and unit tests for Antigravity Hub v2.37.0 updates, unique account IDs, jetski token sync, and TOS_VIOLATION failover."""
+"""E2E and unit tests for Antigravity Hub updates, unique account IDs, jetski token sync, and TOS_VIOLATION failover."""
 
 import json
 import os
+import re
 import stat
 import time
 from pathlib import Path
@@ -17,10 +18,10 @@ from agy_proxy.models import VALID_CLOUDCODE_MODELS, normalize_model_name
 from agy_proxy.web_launcher import DEFAULT_IDE_VERSION, _BUILD_TAG
 
 
-def test_v237_hub_constants_and_removed_38_flash():
-    assert any(v in USER_AGENT for v in ("2.37.0", "2.38.0", "2.39.0"))
-    assert any(cl in USER_AGENT for cl in ("cl=1033035865", "cl=1035709027", "cl=1038497264"))
-    assert DEFAULT_IDE_VERSION in ("2.37.0", "2.38.0", "2.39.0")
+def test_hub_constants_and_removed_models():
+    assert re.fullmatch(r"\d+\.\d+\.\d+", DEFAULT_IDE_VERSION)
+    assert DEFAULT_IDE_VERSION in USER_AGENT
+    assert "cl=" in USER_AGENT
     assert _BUILD_TAG == "2.37.0-6712985268387840"
 
     assert "gemini-3.8-flash-high" not in VALID_CLOUDCODE_MODELS

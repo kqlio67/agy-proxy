@@ -1298,7 +1298,7 @@ agy-proxy acp</pre>
 agy-proxy claude
 
 # Launch with specific model:
-agy-proxy claude -m claude-sonnet-4-6</pre>
+agy-proxy claude -m claude-sonnet-5-5-high</pre>
           </div>
         </div>
 
@@ -3910,13 +3910,13 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       if (!srcSel || !tgtSel) return;
 
       const googleModels = [
-        { id: 'claude-sonnet-4-6', name: 'Claude 4.6 Sonnet (Thinking)' },
+        { id: 'claude-sonnet-5-5-high', name: 'Claude 5.5 Sonnet (High)' },
         { id: 'claude-opus-4-6', name: 'Claude 4.6 Opus (Thinking)' },
         { id: 'claude-sonnet-5-5-high', name: 'Claude 5.5 Sonnet' },
         { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen' },
         { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon' },
         { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen' },
-        { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+        { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
         { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash Lite' },
       ];
 
@@ -7501,10 +7501,10 @@ https://your-tunnel.trycloudflare.com/v1</pre>
     ];
 
     const API_KEY_MODELS = [
-      { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro (Standard · High Reasoning)' },
+      { id: 'gemini-4-neon-high', name: 'gemini-4-neon-high (Thinking High)' },
       { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash (Fast · General)' },
       { id: 'gemini-3.1-flash-lite', name: 'gemini-3.1-flash-lite (Ultra Fast · Zero Thinking)' },
-      { id: 'gemini-3.8-flash-high', name: 'gemini-3.8-flash-high (Thinking High)' },
+      { id: 'gemini-3.8-flash-tiered', name: 'gemini-3.8-flash-tiered (1M Context)' },
     ];
 
     const ANTIGRAVITY_MODELS = [
@@ -7608,7 +7608,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           opt.innerText = m.name && m.name !== m.id ? `${m.id} — ${m.name}` : m.id;
           select.appendChild(opt);
         });
-        select.value = list.some(m => m.id === prevVal) ? prevVal : (list[0]?.id || 'gemini-2.5-pro');
+        select.value = list.some(m => m.id === prevVal) ? prevVal : (list[0]?.id || 'gemini-4-neon-high');
       } else if (acc && (acc.auth_method === 'consumer' || acc.auth_method === 'oauth')) {
         let list = ANTIGRAVITY_MODELS;
         if (acc.available_models) {
@@ -7945,7 +7945,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             </div>
             <div class="text-[10px] text-slate-400 leading-relaxed">
               Direct REST testing via <code class="text-amber-300 font-mono">generativelanguage.googleapis.com</code>.
-              Supports Gemini models (<code class="text-amber-300 font-mono">gemini-2.5-pro</code>, <code class="text-amber-300 font-mono">gemini-2.5-flash</code>, etc.).
+              Supports Gemini models (<code class="text-amber-300 font-mono">gemini-4-neon-high</code>, <code class="text-amber-300 font-mono">gemini-2.5-flash</code>, etc.).
             </div>
           `;
           hintBox.classList.remove('hidden');

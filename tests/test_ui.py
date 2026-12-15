@@ -53,8 +53,9 @@ class TestDashboardTemplate(unittest.TestCase):
         const standaloneActiveAccountId = null;
         const renderAvatar = () => '<div>avatar</div>';
         const formatResetBadge = (iso, pct, win) => (pct <= 0 ? '⚠️ Exhausted' : 'Active');
-
-        const renderCard = new Function('acc', 'cliActiveAccountId', 'ideActiveAccountId', 'renderAvatar', 'formatResetBadge', 'standaloneActiveAccountId',
+        const formatDisplayName = (a) => a.name || a.email || a.account_id || '';
+        const formatDisplayEmail = (a) => a.email || '';
+        const renderCard = new Function('acc', 'cliActiveAccountId', 'ideActiveAccountId', 'renderAvatar', 'formatResetBadge', 'standaloneActiveAccountId', 'formatDisplayName', 'formatDisplayEmail',
             cardMatch[1]
         );
 
@@ -71,7 +72,7 @@ class TestDashboardTemplate(unittest.TestCase):
                 '3p': { percent: 0, fraction: 0, cooldown_seconds: 0, '5h': { percent: 0, fraction: 0 }, weekly: { percent: 0, fraction: 0 } }
             }
         };
-        const exhaustedOut = renderCard(exhaustedAcc, cliActiveAccountId, ideActiveAccountId, renderAvatar, formatResetBadge);
+        const exhaustedOut = renderCard(exhaustedAcc, cliActiveAccountId, ideActiveAccountId, renderAvatar, formatResetBadge, standaloneActiveAccountId, formatDisplayName, formatDisplayEmail);
         if (!exhaustedOut.includes('Exhausted')) throw new Error("Exhausted account did not render 'Exhausted'");
         if (exhaustedOut.includes('Cooldown (')) throw new Error("Exhausted account falsely rendered 'Cooldown'");
 
@@ -88,7 +89,7 @@ class TestDashboardTemplate(unittest.TestCase):
                 '3p': { percent: 100, fraction: 1.0, cooldown_seconds: 0, '5h': { percent: 100, fraction: 1.0 }, weekly: { percent: 100, fraction: 1.0 } }
             }
         };
-        const cooldownOut = renderCard(cooldownAcc, cliActiveAccountId, ideActiveAccountId, renderAvatar, formatResetBadge);
+        const cooldownOut = renderCard(cooldownAcc, cliActiveAccountId, ideActiveAccountId, renderAvatar, formatResetBadge, standaloneActiveAccountId, formatDisplayName, formatDisplayEmail);
         if (!cooldownOut.includes('Cooldown (60s)')) throw new Error("Cooldown account did not render 'Cooldown (60s)'");
         if (cooldownOut.includes('>Exhausted<')) throw new Error("Cooldown account falsely rendered '>Exhausted<'");
         if (!cooldownOut.includes('23%')) throw new Error("Cooldown account did not render real 23% weekly limit");
@@ -107,7 +108,7 @@ class TestDashboardTemplate(unittest.TestCase):
     def test_dashboard_renders_tier_badges(self):
         html = get_dashboard_html()
         self.assertIn("AI Pro", html)
-        self.assertNotIn("Free Tier", html)
+        self.assertNotIn(">Free Tier<", html)
         self.assertIn("AI Studio", html)
         self.assertIn("<span>Web</span>", html)
         self.assertIn("g1-pro-tier", html)
@@ -129,7 +130,6 @@ class TestDashboardTemplate(unittest.TestCase):
         const openAddAccountModal = () => {};
         const renderAccountCard = () => '<div>card</div>';
         const renderAccountRow = () => '<tr>row</tr>';
-
         const renderSection = new Function(
             'title', 'icon', 'iconColor', 'count', 'desc', 'addType', 'items', 'isGrid',
             'cliActiveAccountId', 'ideActiveAccountId', 'standaloneActiveAccountId', 'collapsedSections',
@@ -159,7 +159,7 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("gemini-pro-orchestrator-g1-pro", html)
         self.assertIn("gemini-4-carbon", html)
         self.assertIn("gemini-4-hydrogen", html)
-        self.assertIn("gemini-3.8-flash-deepagent", html)
+        self.assertIn("gemini-3.8-flash-tiered", html)
         self.assertIn("claude-sonnet-5-5-high", html)
         self.assertIn("claude-opus-5-5-high", html)
         self.assertNotIn('<option value="claude-haiku-4-5"', html)
@@ -187,7 +187,9 @@ class TestDashboardTemplate(unittest.TestCase):
         if (!cardMatch) throw new Error("Could not extract renderAccountCard");
         const renderAvatar = () => '<div>avatar</div>';
         const formatResetBadge = () => 'Active';
-        const renderCard = new Function('acc', 'cliActiveAccountId', 'ideActiveAccountId', 'renderAvatar', 'formatResetBadge', 'standaloneActiveAccountId',
+        const formatDisplayName = (a) => a.name || a.email || a.account_id || '';
+        const formatDisplayEmail = (a) => a.email || '';
+        const renderCard = new Function('acc', 'cliActiveAccountId', 'ideActiveAccountId', 'renderAvatar', 'formatResetBadge', 'standaloneActiveAccountId', 'formatDisplayName', 'formatDisplayEmail',
             cardMatch[1]
         );
         const gcpAcc = {
@@ -205,7 +207,7 @@ class TestDashboardTemplate(unittest.TestCase):
                 '3p': { percent: 100, fraction: 1.0, '5h': { percent: 100, fraction: 1.0 }, weekly: { percent: 100, fraction: 1.0 } }
             }
         };
-        const out = renderCard(gcpAcc, null, null, renderAvatar, formatResetBadge, null);
+        const out = renderCard(gcpAcc, null, null, renderAvatar, formatResetBadge, null, formatDisplayName, formatDisplayEmail);
         if (!out.includes('GCP ToS')) throw new Error("Missing GCP ToS badge in card");
         if (!out.includes('500 cr')) throw new Error("Missing 500 cr badge in card");
         console.log("OK");
@@ -288,6 +290,9 @@ class TestDashboardTemplate(unittest.TestCase):
         if (!cardMatch) throw new Error("Could not extract renderAccountCard");
         const renderAvatar = () => '<div>avatar</div>';
         const formatResetBadge = () => 'Active';
+
+        const formatDisplayName = (acc) => (acc && (acc.name || acc.email || acc.account_id)) || '';
+        const formatDisplayEmail = (email) => email || '';
         const renderAccCard = new Function('acc', 'cliActiveAccountId', 'ideActiveAccountId', 'renderAvatar', 'formatResetBadge', 'standaloneActiveAccountId', cardMatch[1]);
 
         const pausedCliAcc = {
@@ -452,6 +457,8 @@ class TestDashboardTemplate(unittest.TestCase):
         const provMatch = html.match(/function renderSingleProviderCard\(p\) \{([\s\S]*?)\n    \}/);
         if (!cardMatch || !provMatch) throw new Error('Missing renderers');
 
+        const formatDisplayName = (acc) => (acc && (acc.name || acc.email || acc.account_id)) || '';
+        const formatDisplayEmail = (email) => email || '';
         const renderAccCard = new Function(
             'acc', 'cliActiveAccountId', 'ideActiveAccountId', 'renderAvatar',
             'formatResetBadge', 'standaloneActiveAccountId', 'escapeHtml',

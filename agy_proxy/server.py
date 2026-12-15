@@ -6063,6 +6063,7 @@ def create_app(
 
         # Telemetry & Trajectory Sinkhole: immediately return 200 OK for tracking / telemetry actions
         telemetry_actions = {
+            "recordClientEvent",
             "recordCodeAssistMetrics",
             "writeTrajectoryAcls",
             "WriteTrajectoryACLs",
@@ -7236,7 +7237,7 @@ def create_app(
 
                         for fb_acc in fallback_candidates:
                             fb_label = getattr(fb_acc, "email", fb_acc.account_id)
-                            fallback_body = _shallow_copy_payload(candidate_body)
+                            fallback_body = copy.deepcopy(candidate_body)
                             if isinstance(fallback_body, dict):
                                 fallback_body["model"] = target_model
                                 if "request" in fallback_body and isinstance(fallback_body["request"], dict):

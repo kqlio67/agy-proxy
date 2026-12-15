@@ -527,11 +527,11 @@ class TestPolymorphicAccountHierarchy(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidates_claude[0].account_id, "o1")
 
         # For Gemini model: both accounts are eligible
-        candidates_gemini = pool.get_candidate_accounts("gemini-2.5-pro")
+        candidates_gemini = pool.get_candidate_accounts("gemini-2.5-flash")
         self.assertEqual(len(candidates_gemini), 2)
 
         # For anthropic-prefixed Gemini model: both accounts are eligible (not treated as 3P)
-        candidates_anthropic_gemini = pool.get_candidate_accounts("anthropic.gemini-3.8-flash-high")
+        candidates_anthropic_gemini = pool.get_candidate_accounts("anthropic.gemini-2.5-flash")
         self.assertEqual(len(candidates_anthropic_gemini), 2)
 
     def test_claude_5_5_account_routing_and_isolation(self):

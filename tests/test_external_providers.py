@@ -48,7 +48,8 @@ def test_external_provider_manager_lifecycle(tmp_path):
     rout_file = tmp_path / "routing.json"
 
     mgr = ExternalProviderManager(config_path=prov_file, routing_path=rout_file)
-    assert len(mgr.providers) >= 2  # default presets loaded if empty
+    assert isinstance(mgr.providers, dict)
+    assert len(mgr.providers) == 0  # presets are not auto-added when providers.json is absent
 
     # Add custom provider
     custom_cfg = ExternalProviderConfig(

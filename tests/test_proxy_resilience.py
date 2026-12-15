@@ -214,8 +214,8 @@ def test_new_v239_models_registered():
 
     assert normalize_model_name("MODEL_PLACEHOLDER_M470") == "gemini-nano-banana-3"
     assert normalize_model_name("nano-banana-3") == "gemini-nano-banana-3"
-    assert normalize_model_name("gemini-2.5-flash-image") == "gemini-2.5-flash-image"
-    assert normalize_model_name("gemini-3-pro-image") == "gemini-3-pro-image"
+    assert normalize_model_name("gemini-2.5-flash-image") == "gemini-3.1-flash-image"
+    assert normalize_model_name("gemini-3-pro-image") == "gemini-nano-banana-3"
 
 
 def test_detect_request_role_tag():
