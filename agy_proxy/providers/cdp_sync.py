@@ -278,13 +278,21 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
                 "  }"
                 "  let smid = null;"
                 "  try {"
+                "    if (!window.SMSdk && !document.querySelector('script[data-fp]')) {"
+                "      window._smReadyFuncs = window._smReadyFuncs || [];"
+                "      window.SMSdk = { ready: function(fn) { if (fn) window._smReadyFuncs.push(fn); } };"
+                "      const s = document.createElement('script');"
+                "      s.src = '/static/fp.min.js';"
+                "      s.dataset.fp = 'true';"
+                "      document.head.appendChild(s);"
+                "    }"
                 "    if (window.SMSdk && typeof window.SMSdk.getDeviceId === 'function') {"
                 "      smid = window.SMSdk.getDeviceId() || null;"
                 "    }"
                 "    if (!smid && window.SMSdk && typeof window.SMSdk.ready === 'function') {"
                 "      await Promise.race(["
                 "        new Promise(r => window.SMSdk.ready(() => { try { smid = (window.SMSdk.getDeviceId && window.SMSdk.getDeviceId()) || null; } catch(e) {} r(); })),"
-                "        new Promise(r => setTimeout(r, 800))"
+                "        new Promise(r => setTimeout(r, 1800))"
                 "      ]);"
                 "    }"
                 "  } catch(e) {}"
@@ -292,10 +300,22 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
                 "    const lsSmid = localStorage.getItem('shumei_device_id');"
                 "    if (lsSmid && (lsSmid.startsWith('B') || lsSmid.startsWith('D'))) smid = lsSmid;"
                 "  }"
+                "  let secChUa = null, secChMobile = null, secChPlatform = null;"
+                "  try {"
+                "    const uad = navigator.userAgentData;"
+                "    if (uad && Array.isArray(uad.brands) && uad.brands.length) {"
+                "      secChUa = uad.brands.map(b => `\"${b.brand}\";v=\"${b.version}\"`).join(', ');"
+                "      secChMobile = uad.mobile ? '?1' : '?0';"
+                "      if (uad.platform) secChPlatform = `\"${uad.platform}\"`;"
+                "    }"
+                "  } catch(e) {}"
                 "  return JSON.stringify({"
                 "    userToken: tok,"
                 "    user: u,"
                 "    userAgent: navigator.userAgent || null,"
+                "    secChUa: secChUa,"
+                "    secChMobile: secChMobile,"
+                "    secChPlatform: secChPlatform,"
                 "    locale: (navigator.language || '').replace('-', '_') || null,"
                 "    timezoneOffset: -(new Date().getTimezoneOffset() * 60),"
                 "    deviceId: did,"
@@ -367,6 +387,12 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
     }
     if parsed.get("userAgent"):
         result["user_agent"] = str(parsed["userAgent"])
+    if parsed.get("secChUa"):
+        result["sec_ch_ua"] = str(parsed["secChUa"])
+    if parsed.get("secChMobile"):
+        result["sec_ch_ua_mobile"] = str(parsed["secChMobile"])
+    if parsed.get("secChPlatform"):
+        result["sec_ch_ua_platform"] = str(parsed["secChPlatform"])
     if parsed.get("locale"):
         result["locale"] = str(parsed["locale"])
     if parsed.get("timezoneOffset") is not None:
@@ -374,8 +400,9 @@ async def extract_deepseek_via_cdp(cdp_port: int = DEFAULT_CDP_PORT) -> dict[str
     if parsed.get("deviceId"):
         result["device_id"] = str(parsed["deviceId"])
     smid = parsed.get("shumeiDeviceId")
-    if isinstance(smid, str) and len(smid.strip()) >= 8 and smid.strip()[0] in ("B", "D"):
-        result["shumei_device_id"] = smid.strip()
+    from agy_proxy.providers.deepseek_web import _is_valid_shumei_device_id
+    if _is_valid_shumei_device_id(smid):
+        result["shumei_device_id"] = str(smid).strip()
     return result
 
 

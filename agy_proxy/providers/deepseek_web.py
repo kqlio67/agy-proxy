@@ -42,7 +42,7 @@ logger = logging.getLogger("agy_proxy.providers.deepseek_web")
 _MAX_SESSION_TOKENS = 56000
 _MAX_CACHED_SESSIONS = 200
 
-DEFAULT_CLIENT_VERSION = "2.10.0"
+DEFAULT_CLIENT_VERSION = "2.10.2"
 DEFAULT_CLIENT_BUNDLE_ID = "com.deepseek.chat"
 DEFAULT_CLIENT_LOCALE = "en_US"
 HIF_LEIM_URL = "https://hif-leim.deepseek.com/query"
@@ -51,9 +51,9 @@ _CLIENT_PROFILES: dict[str, dict[str, Any]] = {
     "web": {
         "user_agent": (
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
         ),
-        "sec_ch_ua": '"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"',
+        "sec_ch_ua": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
         "sec_ch_ua_mobile": "?0",
         "sec_ch_ua_platform": '"Linux"',
         "x_client_platform": "web",
@@ -63,9 +63,9 @@ _CLIENT_PROFILES: dict[str, dict[str, Any]] = {
     "mobile_web": {
         "user_agent": (
             "Mozilla/5.0 (Linux; Android 14; SM-A556B) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36"
+            "(KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
         ),
-        "sec_ch_ua": '"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"',
+        "sec_ch_ua": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
         "sec_ch_ua_mobile": "?1",
         "sec_ch_ua_platform": '"Android"',
         "x_client_platform": "web",
@@ -117,11 +117,27 @@ _FIELD_TO_CONFIG_HEADER = {
 
 
 def _is_valid_shumei_device_id(val: Any) -> bool:
-    """Validates DeepSeek Shumei SMSdk payload (encrypted 'B...' or fallback 'D...' blob, never raw smidV2 hex)."""
+    """Validates DeepSeek Shumei SMSdk payload (real base64-JSON 'D...' or encrypted base64 'B...' blob; rejects test/hex strings)."""
     if not isinstance(val, str):
         return False
     s = val.strip()
-    return len(s) >= 8 and s[0] in ("B", "D") and not any(c.isspace() for c in s)
+    if len(s) < 24 or s[0] not in ("B", "D") or any(c.isspace() for c in s):
+        return False
+    raw_b64 = s[1:]
+    # Enforce valid base64 padding if unpadded
+    pad = (-len(raw_b64)) % 4
+    padded = raw_b64 + ("=" * pad)
+    try:
+        decoded = base64.b64decode(padded, validate=True)
+    except Exception:
+        return False
+    if s[0] == "D":
+        try:
+            obj = json.loads(decoded.decode("utf-8"))
+            return isinstance(obj, dict) and ("appId" in obj or "organization" in obj)
+        except Exception:
+            return False
+    return len(s) >= 64 and len(decoded) >= 32
 
 
 def _is_invalid_token_message(msg: Any) -> bool:
@@ -308,6 +324,156 @@ def _hash_turn_prefix(prefix_msgs: list[dict[str, Any]]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+class _CurlCffiResponseAdapter:
+    """Adapts curl_cffi Response to the httpx.Response interface expected by DeepSeekWebProvider."""
+
+    def __init__(self, resp: Any):
+        self._resp = resp
+        self.status_code: int = int(getattr(resp, "status_code", 0))
+        self.headers = getattr(resp, "headers", {}) or {}
+
+    @property
+    def text(self) -> str:
+        return getattr(self._resp, "text", "") or ""
+
+    def json(self) -> Any:
+        return self._resp.json()
+
+    async def aread(self) -> bytes:
+        if hasattr(self._resp, "acontent"):
+            return await self._resp.acontent()
+        return getattr(self._resp, "content", b"") or b""
+
+    async def aiter_lines(self) -> AsyncGenerator[str, None]:
+        async for raw_line in self._resp.aiter_lines():
+            if isinstance(raw_line, (bytes, bytearray)):
+                yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+            else:
+                yield str(raw_line).rstrip("\r\n")
+
+    async def aclose(self) -> None:
+        if hasattr(self._resp, "aclose"):
+            await self._resp.aclose()
+
+
+class _CurlCffiStreamContext:
+    """Async context manager emulating httpx.AsyncClient.stream() over curl_cffi Chrome TLS/HTTP2."""
+
+    def __init__(self, session: Any, method: str, url: str, kwargs: dict[str, Any]):
+        self._session = session
+        self._method = method
+        self._url = url
+        self._kwargs = kwargs
+        self._adapted: _CurlCffiResponseAdapter | None = None
+
+    async def __aenter__(self) -> _CurlCffiResponseAdapter:
+        raw_resp = await self._session.request(self._method, self._url, stream=True, **self._kwargs)
+        self._adapted = _CurlCffiResponseAdapter(raw_resp)
+        return self._adapted
+
+    async def __aexit__(self, exc_type, exc, tb) -> bool:
+        if self._adapted is not None:
+            try:
+                await self._adapted.aclose()
+            except Exception:
+                pass
+        return False
+
+
+class _CurlCffiClientAdapter:
+    """Wraps curl_cffi.requests.AsyncSession(impersonate='chrome') with an httpx-compatible async API."""
+
+    def __init__(self, timeout: float = 120.0, proxy: str | None = None):
+        from curl_cffi.requests import AsyncSession as CffiAsyncSession
+
+        kwargs: dict[str, Any] = {"impersonate": "chrome", "timeout": timeout}
+        if proxy:
+            kwargs["proxy"] = proxy
+        self._session = CffiAsyncSession(**kwargs)
+        self.is_closed = False
+
+    async def get(
+        self,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> _CurlCffiResponseAdapter:
+        req_kw: dict[str, Any] = {}
+        if params is not None:
+            req_kw["params"] = params
+        if headers is not None:
+            req_kw["headers"] = headers
+        if timeout is not None:
+            req_kw["timeout"] = timeout
+        resp = await self._session.get(url, **req_kw)
+        return _CurlCffiResponseAdapter(resp)
+
+    async def post(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        json: Any = None,
+        files: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> _CurlCffiResponseAdapter:
+        req_kw: dict[str, Any] = {}
+        if headers is not None:
+            req_kw["headers"] = headers
+        if timeout is not None:
+            req_kw["timeout"] = timeout
+        if files:
+            from curl_cffi import CurlMime
+
+            mp = CurlMime()
+            try:
+                for field_name, spec in files.items():
+                    if isinstance(spec, tuple):
+                        fname = spec[0] if len(spec) > 0 else "file.bin"
+                        fdata = spec[1] if len(spec) > 1 else b""
+                        fmime = spec[2] if len(spec) > 2 else "application/octet-stream"
+                        mp.addpart(field_name, content_type=fmime, filename=fname, data=fdata)
+                resp = await self._session.post(url, multipart=mp, **req_kw)
+            finally:
+                try:
+                    mp.close()
+                except Exception:
+                    pass
+            return _CurlCffiResponseAdapter(resp)
+        if json is not None:
+            req_kw["json"] = json
+        resp = await self._session.post(url, **req_kw)
+        return _CurlCffiResponseAdapter(resp)
+
+    def stream(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        json: Any = None,
+        timeout: float | None = None,
+    ) -> _CurlCffiStreamContext:
+        req_kw: dict[str, Any] = {}
+        if headers is not None:
+            req_kw["headers"] = headers
+        if json is not None:
+            req_kw["json"] = json
+        if timeout is not None:
+            req_kw["timeout"] = timeout
+        return _CurlCffiStreamContext(self._session, method, url, req_kw)
+
+    async def aclose(self) -> None:
+        if not self.is_closed:
+            self.is_closed = True
+            try:
+                await self._session.close()
+            except Exception:
+                pass
+
+
 class DeepSeekWebProvider(BaseExternalProvider):
     """
     Direct web adapter for chat.deepseek.com (v2.10.0) sessions.
@@ -359,14 +525,43 @@ class DeepSeekWebProvider(BaseExternalProvider):
         if not cfg_headers:
             return
         meta: dict[str, Any] = {}
-        for k, v in cfg_headers.items():
+        bad_smid_keys: list[str] = []
+        for k, v in list(cfg_headers.items()):
             if v is None:
                 continue
-            field = _HAR_HEADER_TO_FIELD.get(str(k).lower())
+            low_k = str(k).lower()
+            if low_k == "x-shumei-device-id" and not _is_valid_shumei_device_id(v):
+                bad_smid_keys.append(k)
+                continue
+            field = _HAR_HEADER_TO_FIELD.get(low_k)
             if field:
                 meta[field] = str(v)
+        for bk in bad_smid_keys:
+            cfg_headers.pop(bk, None)
         if meta:
             self._apply_session_metadata(meta, persist_to_headers=False)
+
+    async def get_http_client(self) -> Any:
+        """Returns a Chrome TLS/HTTP2 impersonating client (curl_cffi) when available, else httpx."""
+        if self._http_client is None or getattr(self._http_client, "is_closed", False):
+            effective_proxy = (
+                self.config.proxy_url
+                or os.environ.get("AGY_UPSTREAM_PROXY")
+                or os.environ.get("ALL_PROXY")
+                or None
+            )
+            no_cffi = os.environ.get("AGY_PROXY_DEEPSEEK_NO_CFFI", "").strip().lower() in ("1", "true", "yes")
+            if not no_cffi:
+                try:
+                    self._http_client = _CurlCffiClientAdapter(
+                        timeout=float(self.config.timeout or 120.0),
+                        proxy=effective_proxy,
+                    )
+                    return self._http_client
+                except Exception as e:
+                    logger.debug("[DeepSeek Web] curl_cffi unavailable, falling back to httpx: %s", e)
+            return await super().get_http_client()
+        return self._http_client
 
     def _apply_session_metadata(self, meta: dict[str, Any], persist_to_headers: bool = False) -> None:
         """Applies extracted HAR or CDP client metadata onto this provider instance."""
@@ -559,12 +754,19 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 logger.debug("[DeepSeek Web] Inline CDP token refresh attempt failed: %s", ref_err)
             return False
 
-    def get_auth_headers(self, referer: str | None = None, include_origin: bool | None = None) -> dict[str, str]:
-        """Constructs v2.10.0 headers synchronized with the active browser/HAR session."""
+    def get_auth_headers(
+        self,
+        referer: str | None = None,
+        include_origin: bool | None = None,
+        sec_fetch_site: str = "same-origin",
+    ) -> dict[str, str]:
+        """Constructs v2.10.2 headers synchronized with the active browser/HAR session."""
         tok = self.token
         profile_name = self._resolve_profile_name()
         profile = _CLIENT_PROFILES[profile_name]
         use_origin = profile["include_origin"] if include_origin is None else include_origin
+        locale_val = self._client_locale or DEFAULT_CLIENT_LOCALE
+        accept_lang = f"{locale_val.replace('_', '-')},en;q=0.9" if not locale_val.lower().startswith("en") else "en-US,en;q=0.9"
 
         headers: dict[str, str] = {
             "Content-Type": "application/json",
@@ -572,7 +774,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
             "User-Agent": self._client_ua or profile["user_agent"],
             "x-client-platform": self._client_platform or profile["x_client_platform"],
             "x-client-version": self._client_version or DEFAULT_CLIENT_VERSION,
-            "x-client-locale": self._client_locale or DEFAULT_CLIENT_LOCALE,
+            "x-client-locale": locale_val,
             "x-client-bundle-id": self._client_bundle_id or DEFAULT_CLIENT_BUNDLE_ID,
             "x-client-timezone-offset": self._timezone_offset or _get_local_timezone_offset(),
             "x-device-id": self._ensure_device_id(),
@@ -586,18 +788,23 @@ class DeepSeekWebProvider(BaseExternalProvider):
             if not sec_ch_ua:
                 m = re.search(r"Chrome/(\d+)", effective_ua)
                 sec_ch_ua = (
-                    f'"Not-A.Brand";v="99", "Google Chrome";v="{m.group(1)}", "Chromium";v="{m.group(1)}"'
+                    f'"Chromium";v="{m.group(1)}", "Not.A/Brand";v="24", "Google Chrome";v="{m.group(1)}"'
                     if m
                     else profile["sec_ch_ua"]
                 )
             sec_ch_mobile = self._sec_ch_ua_mobile or profile["sec_ch_ua_mobile"]
             sec_ch_platform = self._sec_ch_ua_platform or profile["sec_ch_ua_platform"]
+            headers["Accept-Language"] = accept_lang
             if sec_ch_ua:
                 headers["sec-ch-ua"] = sec_ch_ua
             if sec_ch_mobile:
                 headers["sec-ch-ua-mobile"] = sec_ch_mobile
             if sec_ch_platform:
                 headers["sec-ch-ua-platform"] = sec_ch_platform
+            headers["sec-fetch-dest"] = "empty"
+            headers["sec-fetch-mode"] = "cors"
+            headers["sec-fetch-site"] = sec_fetch_site
+            headers["priority"] = "u=1, i"
 
         if use_origin and profile_name != "android":
             headers["Origin"] = "https://chat.deepseek.com"
@@ -624,7 +831,11 @@ class DeepSeekWebProvider(BaseExternalProvider):
             return self._hif_leim
 
         try:
-            headers = self.get_auth_headers(referer="https://chat.deepseek.com/", include_origin=True)
+            headers = self.get_auth_headers(
+                referer="https://chat.deepseek.com/",
+                include_origin=True,
+                sec_fetch_site="same-site",
+            )
             headers.pop("Authorization", None)
             headers.pop("Content-Type", None)
             headers.pop("x-device-id", None)
@@ -690,6 +901,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
         url: str,
         json_body: dict[str, Any],
         error_prefix: str,
+        referer: str | None = None,
     ) -> dict[str, Any]:
         """Posts JSON to DeepSeek API, refreshing via CDP once if token is invalid, and failing fast if already rejected."""
         tok = self.token
@@ -700,12 +912,12 @@ class DeepSeekWebProvider(BaseExternalProvider):
                     "re-login or Sync CDP/HAR before retrying."
                 )
 
-        headers = self.get_auth_headers()
+        headers = self.get_auth_headers(referer=referer)
         resp = await client.post(url, headers=headers, json=json_body, timeout=10.0)
         if resp.status_code == 401:
             self._last_rejected_token = self.token
             if await self._attempt_cdp_token_refresh():
-                headers = self.get_auth_headers()
+                headers = self.get_auth_headers(referer=referer)
                 resp = await client.post(url, headers=headers, json=json_body, timeout=10.0)
         if resp.status_code != 200:
             raise RuntimeError(f"{error_prefix} ({resp.status_code}): {resp.text}")
@@ -714,23 +926,30 @@ class DeepSeekWebProvider(BaseExternalProvider):
         if data.get("code") != 0 and _is_invalid_token_message(data.get("msg")):
             self._last_rejected_token = self.token
             if await self._attempt_cdp_token_refresh():
-                headers = self.get_auth_headers()
+                headers = self.get_auth_headers(referer=referer)
                 retry_resp = await client.post(url, headers=headers, json=json_body, timeout=10.0)
                 if retry_resp.status_code == 200:
                     data = retry_resp.json()
 
         return data
 
-    async def _solve_pow_challenge(self, client: httpx.AsyncClient, target_path: str = "/api/v0/chat/completion") -> str:
+    async def _solve_pow_challenge(
+        self,
+        client: httpx.AsyncClient,
+        target_path: str = "/api/v0/chat/completion",
+        referer: str | None = None,
+    ) -> str:
         """
         Requests and solves a Proof-of-Work challenge using DeepSeekHashV1 via deepseek_pow WASM.
-        Returns base64-encoded x-ds-pow-response header.
+        Returns base64-encoded x-ds-pow-response header (compact JSON matching browser JSON.stringify).
         """
+        eff_referer = referer or getattr(self, "_active_session_referer", None)
         ch_data = await self._post_with_cdp_refresh(
             client,
             f"{self.base_url}/chat/create_pow_challenge",
             {"target_path": target_path},
             "DeepSeek PoW creation failed with status",
+            referer=eff_referer,
         )
         if ch_data.get("code") != 0:
             raise RuntimeError(f"DeepSeek PoW error: {ch_data.get('msg')}")
@@ -768,7 +987,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
             "signature": ch["signature"],
             "target_path": target_path,
         }
-        return base64.b64encode(json.dumps(pow_dict).encode("utf-8")).decode("utf-8")
+        return base64.b64encode(json.dumps(pow_dict, separators=(",", ":")).encode("utf-8")).decode("utf-8")
 
     @staticmethod
     def _extract_attachments_from_messages(messages: list[dict[str, Any]]) -> list[tuple[bytes, str, str]]:
@@ -824,6 +1043,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
         filename: str,
         mime_type: str,
         is_reasoning: bool = False,
+        referer: str | None = None,
     ) -> str | None:
         """
         Uploads an image or file to DeepSeek Web (/api/v0/file/upload_file) with PoW,
@@ -832,8 +1052,13 @@ class DeepSeekWebProvider(BaseExternalProvider):
         if not hasattr(client, "post"):
             return None
         try:
-            pow_header = await self._solve_pow_challenge(client, target_path="/api/v0/file/upload_file")
-            headers = self.get_auth_headers(referer="https://chat.deepseek.com/")
+            eff_referer = referer or getattr(self, "_active_session_referer", None) or "https://chat.deepseek.com/"
+            self._active_session_referer = eff_referer
+            pow_header = await self._solve_pow_challenge(
+                client,
+                target_path="/api/v0/file/upload_file",
+            )
+            headers = self.get_auth_headers(referer=eff_referer)
             headers.pop("Content-Type", None)
             headers["x-ds-pow-response"] = pow_header
             headers["x-file-size"] = str(len(file_bytes))
@@ -862,7 +1087,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 return None
 
             if status not in ("SUCCESS", "FAILED") and hasattr(client, "get"):
-                poll_headers = self.get_auth_headers(referer="https://chat.deepseek.com/")
+                poll_headers = self.get_auth_headers(referer=eff_referer)
                 poll_headers.pop("Content-Type", None)
                 for _ in range(20):
                     await asyncio.sleep(0.5)
@@ -1169,20 +1394,32 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 prompt_text = self._format_prompt(messages, tools=tools or None, max_prompt_chars=prompt_char_budget)
             last_prompt_chars = len(prompt_text)
 
+            sess_referer = f"https://chat.deepseek.com/a/chat/s/{sess_id}"
+            self._active_session_referer = sess_referer
             if use_continuation not in uploaded_file_ids_by_mode:
                 source_msgs = latest_msgs if use_continuation else messages
                 extracted = self._extract_attachments_from_messages(source_msgs)
                 uploaded_ids: list[str] = []
                 for f_bytes, f_name, f_mime in extracted:
-                    fid = await self._upload_file(client, f_bytes, f_name, f_mime, is_reasoning=is_reasoning)
+                    fid = await self._upload_file(
+                        client,
+                        f_bytes,
+                        f_name,
+                        f_mime,
+                        is_reasoning=is_reasoning,
+                        referer=sess_referer,
+                    )
                     if fid:
                         uploaded_ids.append(fid)
                 uploaded_file_ids_by_mode[use_continuation] = uploaded_ids
 
             ref_file_ids = list(dict.fromkeys([*explicit_ref_ids, *uploaded_file_ids_by_mode[use_continuation]]))
 
-            pow_header = await self._solve_pow_challenge(client, target_path="/api/v0/chat/completion")
-            headers = self.get_auth_headers(referer=f"https://chat.deepseek.com/a/chat/s/{sess_id}")
+            pow_header = await self._solve_pow_challenge(
+                client,
+                target_path="/api/v0/chat/completion",
+            )
+            headers = self.get_auth_headers(referer=sess_referer)
             headers["x-ds-pow-response"] = pow_header
             if hif_leim:
                 headers.setdefault("x-hif-leim", hif_leim)

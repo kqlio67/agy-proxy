@@ -759,7 +759,7 @@ def test_extract_deepseek_session_from_har_v210(tmp_path):
 
 
 def test_deepseek_web_client_profiles():
-    # Default web v2.10.0 profile
+    # Default web v2.10.2 profile
     cfg_web = ExternalProviderConfig(
         id="deepseek-web",
         name="DeepSeek Web",
@@ -771,9 +771,13 @@ def test_deepseek_web_client_profiles():
     prov_web = DeepSeekWebProvider(cfg_web)
     h_web = prov_web.get_auth_headers()
     assert h_web["x-client-platform"] == "web"
-    assert h_web["x-client-version"] == "2.10.0"
+    assert h_web["x-client-version"] == "2.10.2"
     assert h_web["x-client-bundle-id"] == "com.deepseek.chat"
     assert h_web["Origin"] == "https://chat.deepseek.com"
+    assert h_web["sec-fetch-site"] == "same-origin"
+    assert h_web["sec-fetch-mode"] == "cors"
+    assert h_web["sec-fetch-dest"] == "empty"
+    assert "Accept-Language" in h_web
     assert h_web["x-device-id"]
 
     # Mobile web profile
@@ -806,22 +810,24 @@ def test_deepseek_web_client_profiles():
     prov_and = DeepSeekWebProvider(cfg_and)
     h_and = prov_and.get_auth_headers()
     assert h_and["x-client-platform"] == "android"
-    assert h_and["User-Agent"] == "DeepSeek/2.10.0 Android/34"
+    assert h_and["User-Agent"] == "DeepSeek/2.10.2 Android/34"
     assert "Origin" not in h_and
     assert "sec-ch-ua" not in h_and
+    assert "sec-fetch-site" not in h_and
 
 
 @pytest.mark.anyio
 async def test_deepseek_web_hif_shumei_check_device_and_think_stream():
     from unittest.mock import AsyncMock
 
+    valid_smid = "DeyJhcHBJZCI6ImRlZmF1bHQiLCJvcmdhbml6YXRpb24iOiJ0ZXN0In0="
     cfg = ExternalProviderConfig(
         id="deepseek-web",
         name="DeepSeek Web",
         provider_type="deepseek_web",
         base_url="https://chat.deepseek.com/api/v0",
         api_key="tok_init_123",
-        headers={"x-shumei-device-id": "D_shumei_test_blob"},
+        headers={"x-shumei-device-id": valid_smid},
         enabled=True,
     )
     prov = DeepSeekWebProvider(cfg)
@@ -896,7 +902,7 @@ async def test_deepseek_web_hif_shumei_check_device_and_think_stream():
     assert len(get_calls) == 1
     assert captured_stream["headers"]["x-hif-leim"] == "hif-live-token"
     assert captured_stream["headers"]["Referer"] == "https://chat.deepseek.com/a/chat/s/sess-v210"
-    assert captured_stream["json"]["shumei_device_id"] == "D_shumei_test_blob"
+    assert captured_stream["json"]["shumei_device_id"] == valid_smid
 
     # check_device rotation updates active token
     rotated = await prov.check_device()
@@ -1102,6 +1108,92 @@ def test_compact_web_system_prompt_strips_claude_cyber_policy_and_preserves_comp
     assert sanitized_user == "hi"
 
 
+def test_compact_claude_code_verbose_sections_and_reminders():
+    """Verify Claude Code verbose system sections, Auto Mode, attribution, and /model noise compact cleanly."""
+    from agy_proxy.providers.web_prompt_utils import compact_web_system_prompt, format_tools_instruction, format_web_prompt
+
+    claude_sys = (
+        "You are Claude Code, Anthropic's official CLI for Claude.\n\n"
+        "# System\n" + (" - Detailed system rule about hooks and permissions.\n" * 30) + "\n"
+        "# Doing tasks\n" + (" - Detailed coding guideline with examples.\n" * 45) + "\n"
+        "# Executing actions with care\n" + ("Carefully consider reversibility and blast radius. " * 40) + "\n\n"
+        "# Using your tools\n - Prefer dedicated tools over Bash.\n - Call multiple tools in parallel.\n\n"
+        "# Tone and style\n - Only use emojis if requested.\n - Your responses should be short.\n\n"
+        "# Text output (does not apply to tool calls)\n" + ("Assume users can't see tool calls. " * 35) + "\n\n"
+        "# Session-specific guidance\n - Suggest ! command for interactive login.\n\n"
+        "# Context management\nWhen the conversation grows long, context is summarized.\n\n"
+        "<total_tokens>15000000 tokens left</total_tokens>\n"
+    )
+    compacted = compact_web_system_prompt(claude_sys)
+    assert len(compacted) < 2200
+    assert "You are Claude Code" in compacted
+    assert "# Doing tasks" in compacted
+    assert "Prefer editing existing files" in compacted
+    assert "# Executing actions with care" in compacted
+    assert "# Context management" in compacted
+    assert "<total_tokens>" not in compacted
+
+    user_msg = (
+        "<system-reminder>\n## Auto Mode Active\n" + ("Long auto mode rules and git checkout warnings. " * 20) + "\n</system-reminder>\n"
+        "<system-reminder>\n<total_tokens>15000000 tokens left</total_tokens>\n</system-reminder>\n"
+        "<system-reminder>\nAttribution for git commits and pull requests you create from here on:\n"
+        + ("Extra attribution explanation text. " * 10)
+        + "\n- End git commit messages with:\nCo-Authored-By: Claude Code <noreply@anthropic.com>\n</system-reminder>\n"
+        "<system-reminder>\nYou are powered by the model deepseek-web/deepseek-flash. Assistant knowledge cutoff is August 2025.\n</system-reminder>\n"
+        "<local-command-caveat>Caveat text</local-command-caveat>\n"
+        "<command-name>/model</command-name><local-command-stdout>Set model to DeepSeek</local-command-stdout>\n\n"
+        "hello"
+    )
+    prompt = format_web_prompt([{"role": "system", "content": claude_sys}, {"role": "user", "content": user_msg}])
+    assert "hello" in prompt
+    assert "<total_tokens>" not in prompt
+    assert "<command-name>/model</command-name>" not in prompt
+    assert "Co-Authored-By: Claude Code <noreply@anthropic.com>" not in prompt
+    assert "Attribution for git commits" not in prompt
+    assert "You are powered by the model" not in prompt
+    assert "deepseek-web/deepseek-flash" not in prompt
+    assert "## Auto Mode Active" in prompt
+    assert len(prompt) < 3000
+
+    # Agent tool drops Anthropic-specific model enum (sonnet/opus/haiku/fable)
+    agent_tools_text = format_tools_instruction([
+        {
+            "type": "function",
+            "function": {
+                "name": "Agent",
+                "description": "Launch subagent",
+                "parameters": {
+                    "type": "object",
+                    "required": ["description", "prompt"],
+                    "properties": {
+                        "description": {"type": "string"},
+                        "prompt": {"type": "string"},
+                        "model": {"type": "string", "enum": ["sonnet", "opus", "haiku", "fable"]},
+                    },
+                },
+            },
+        }
+    ], style="dsml")
+    assert "description" in agent_tools_text
+    assert "sonnet" not in agent_tools_text
+    assert "opus" not in agent_tools_text
+    assert "haiku" not in agent_tools_text
+    assert "fable" not in agent_tools_text
+
+    # Skills reminder drops claude-api while keeping other skills
+    skills_with_claude_api = format_web_prompt([{
+        "role": "user",
+        "content": (
+            "<system-reminder>\nThe following skills are available for use with the Skill tool:\n"
+            "- claude-api: Reference for the Claude API / Anthropic SDK.\n"
+            "- code-review: Review diff.\n"
+            "</system-reminder>\n\nhi"
+        ),
+    }])
+    assert "claude-api" not in skills_with_claude_api
+    assert "- code-review: Review diff." in skills_with_claude_api
+
+
 def test_format_tools_instruction_respects_budget_under_30_tools_and_strips_examples():
     from agy_proxy.providers.web_prompt_utils import format_tools_instruction
 
@@ -1149,7 +1241,7 @@ def test_deepseek_web_persists_and_restores_fingerprint_headers_and_tool_style(t
         headers={
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/157.0.0.0 Safari/537.36",
             "x-device-id": "4c176810-56bd-4c41-96cd-1b53fa4a8d68",
-            "x-shumei-device-id": "D_shumei_persisted",
+            "x-shumei-device-id": "DeyJhcHBJZCI6ImRlZmF1bHQiLCJvcmdhbml6YXRpb24iOiJwZXJzaXN0ZWQifQ==",
             "x-tool-style": "tool_call",
         },
         enabled=True,
@@ -1175,11 +1267,12 @@ def test_deepseek_web_persists_and_restores_fingerprint_headers_and_tool_style(t
     orig_mgr = prov_pkg.external_provider_manager
     prov_pkg.external_provider_manager = mgr
     try:
+        valid_new_smid = "DeyJhcHBJZCI6ImRlZmF1bHQiLCJvcmdhbml6YXRpb24iOiJuZXcifQ=="
         prov._apply_session_metadata(
             {
                 "device_id": "new-dev-id-999",
                 "user_agent": "Mozilla/5.0 Chrome/158.0.0.0 Safari/537.36",
-                "shumei_device_id": "D_shumei_new",
+                "shumei_device_id": valid_new_smid,
             },
             persist_to_headers=True,
         )
@@ -1188,7 +1281,7 @@ def test_deepseek_web_persists_and_restores_fingerprint_headers_and_tool_style(t
         saved_hdrs = reloaded.providers["deepseek-web"].headers
         assert saved_hdrs["x-device-id"] == "new-dev-id-999"
         assert "Chrome/158" in saved_hdrs["User-Agent"]
-        assert saved_hdrs["x-shumei-device-id"] == "D_shumei_new"
+        assert saved_hdrs["x-shumei-device-id"] == valid_new_smid
 
         # Raw smidV2 hex strings must be rejected/purged so they never trigger 40303 CHALLENGE_REQUIRED
         prov._apply_session_metadata(
@@ -1442,6 +1535,88 @@ async def test_deepseek_web_invalid_token_triggers_cdp_once_and_fails_fast():
         await prov._solve_pow_challenge(client)
     assert pow_calls == 1
     await prov.close()
+
+
+@pytest.mark.anyio
+async def test_deepseek_shumei_strict_validation_compact_pow_and_live_config_guard(monkeypatch):
+    import base64
+    from agy_proxy.providers.deepseek_web import _is_valid_shumei_device_id
+    from agy_proxy.providers.manager import ExternalProviderManager, PROVIDERS_FILE
+
+    # Fake/test strings starting with 'D' or 'B' must be rejected and purged on init
+    assert _is_valid_shumei_device_id("D_shumei_test_blob") is False
+    assert _is_valid_shumei_device_id("B_fake_short") is False
+    assert _is_valid_shumei_device_id("DeyJhcHBJZCI6ImRlZmF1bHQifQ==") is True
+
+    cfg = ExternalProviderConfig(
+        id="deepseek-web",
+        name="DeepSeek Web",
+        provider_type="deepseek_web",
+        base_url="https://chat.deepseek.com/api/v0",
+        api_key="tok_valid_123",
+        headers={"x-shumei-device-id": "D_shumei_test_blob"},
+        enabled=True,
+    )
+    prov = DeepSeekWebProvider(cfg)
+    assert prov._shumei_device_id is None
+    assert "x-shumei-device-id" not in (prov.config.headers or {})
+
+    # PoW response must use compact JSON without spaces and forward session Referer
+    captured_pow_req = {}
+
+    class FakePowResp:
+        status_code = 200
+        text = "ok"
+        def json(self):
+            return {
+                "code": 0,
+                "data": {
+                    "biz_data": {
+                        "challenge": {
+                            "algorithm": "DeepSeekHashV1",
+                            "challenge": "deadbeef",
+                            "salt": "cafebabe",
+                            "difficulty": 1,
+                            "expire_at": 1900000000000,
+                            "signature": "sig123",
+                            "target_path": "/api/v0/chat/completion",
+                        }
+                    }
+                },
+            }
+
+    class FakePowClient:
+        async def post(self, url, headers=None, json=None, timeout=None):
+            captured_pow_req["headers"] = headers
+            return FakePowResp()
+
+    class DummySolution:
+        answer = 42
+
+    class DummySolver:
+        def solve(self, _c):
+            return DummySolution()
+
+    import deepseek_pow
+    monkeypatch.setattr(deepseek_pow.registry, "get", lambda _alg: DummySolver())
+
+    pow_b64 = await prov._solve_pow_challenge(
+        FakePowClient(),
+        target_path="/api/v0/chat/completion",
+        referer="https://chat.deepseek.com/a/chat/s/sess-abc",
+    )
+    decoded_pow = base64.b64decode(pow_b64).decode("utf-8")
+    assert " " not in decoded_pow
+    assert '"answer":42' in decoded_pow
+    assert captured_pow_req["headers"]["Referer"] == "https://chat.deepseek.com/a/chat/s/sess-abc"
+
+    # ExternalProviderManager.save() refuses to write to live PROVIDERS_FILE under pytest
+    mgr = ExternalProviderManager.__new__(ExternalProviderManager)
+    mgr.config_path = PROVIDERS_FILE
+    mgr.providers = {}
+    assert mgr.save() is False
+    await prov.close()
+
 
 
 

@@ -156,6 +156,9 @@ class ExternalProviderManager:
 
     def save(self) -> bool:
         """Persists provider configurations and routing settings to disk."""
+        if os.environ.get("PYTEST_CURRENT_TEST") and self.config_path == PROVIDERS_FILE:
+            logger.debug("Skipping write to live %s during pytest run", self.config_path)
+            return False
         try:
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
             data = {k: v.model_dump() for k, v in self.providers.items()}
