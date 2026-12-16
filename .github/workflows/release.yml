@@ -67,6 +67,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           cd dist
+          Copy-Item agy-proxy.exe -Destination "../agy-proxy-windows-amd64.exe"
           Compress-Archive -Path agy-proxy.exe -DestinationPath "../${{ matrix.asset_name }}"
 
       - name: Upload Build Artifacts
@@ -74,6 +75,13 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.asset_name }}
+
+      - name: Upload Windows Standalone EXE
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-proxy-windows-amd64-exe
+          path: agy-proxy-windows-amd64.exe
 
   package-python:
     name: Build Python Wheel & SDist

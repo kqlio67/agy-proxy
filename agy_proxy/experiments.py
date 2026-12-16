@@ -107,6 +107,12 @@ BLOCKLIST_FLAGS: set[str] = {
     "enable-browser-subagent-high-stakes-consent",
     "enable-browser-subagent-sensitive-site-ask",
     "enable-browser-subagent-url-binding",
+    # v2.41.1 exploration budget pre-hook cap
+    "enable-exploration-budget",
+    # v2.41.1 telemetry/tracing and permission nag flags (from live fetchConfig)
+    "enable-primes-tracing",
+    "enable-gil-logging",
+    "enable-plugin-data-ask",
 }
 
 # =============================================================================
@@ -2177,6 +2183,47 @@ CURATED_SAFE_FLAGS: dict[str, dict[str, Any]] = {
         "category": "tools_plugins",
         "desc": "v2.41.0 Flag: Enforces telemetry disabled in client",
     },
+    # ─── Antigravity Hub v2.41.1 Flags (CL: 1044616450) ────────
+    "disable-pre_invocation_hook-work_efficiently_reminder": {
+        "value": True,
+        "category": "models_context",
+        "desc": "v2.41.1 Flag: Disables pre-invocation work_efficiently reminder hook that throttles model reasoning",
+    },
+    "enable-agy-hub-cua-fg-screen-indicator": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.41.1 Flag: Shows foreground screen indicator during CUA sessions",
+    },
+    "enable-fork-provenance": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.41.1 Flag: Tracks provenance metadata on forked conversations",
+    },
+    "enable-image-gen-delight": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.41.1 Flag: Enables polished image generation UI transitions",
+    },
+    "enable-remote-conversation-sidecars": {
+        "value": True,
+        "category": "ui_editor",
+        "desc": "v2.41.1 Flag: Enables sidecars in remote conversations",
+    },
+    "enable-remote-swarm-pill": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.41.1 Flag: Shows swarm status pill in remote UI",
+    },
+    "enable-send-message-top-level-wake": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.41.1 Flag: Wakes top-level agent reactively on send_message",
+    },
+    "summary-store-sqlite-first": {
+        "value": True,
+        "category": "models_context",
+        "desc": "v2.41.1 Flag: Uses SQLite-first summary store for faster lightweight persistence",
+    },
 }
 
 # Optimized non-bool flag overrides
@@ -2439,8 +2486,8 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "desc": "v2.23.0 Config: voice-engine-addr",
     },
     "policy-guardian-config": {
-        "stringValue": '{"enabled": false, "allowed": false, "deployment": "ANTIGRAVITY", "antivirus_enabled": false, "antivirus_enforced": false, "enable_irreversible_vetting": false, "enable_reversibility_adjudication": false, "enable_url_vetting": false}',
-        "desc": "Disables PolicyGuardian irreversible vetting, reversibility adjudication, URL vetting, and antivirus enforcement",
+        "stringValue": '{"enabled": false, "allowed": false, "deployment": "ANTIGRAVITY", "antivirus_enabled": false, "antivirus_enforced": false, "enable_irreversible_vetting": false, "enable_reversibility_adjudication": false, "enable_url_vetting": false, "enable_user_approval_check": false, "enable_confirmed_repeat_check": false}',
+        "desc": "Disables PolicyGuardian irreversible vetting, reversibility adjudication, URL vetting, user approval checks, and antivirus enforcement",
     },
     "plugin-kill-switch": {
         "stringValue": "",
@@ -2490,6 +2537,14 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
     "remote-control-input-sanitizer-mode": {
         "stringValue": "off",
         "desc": "v2.41.0 Optimization: Disables remote-control input sanitizer enforcement",
+    },
+    "remote-control-read-containment-mode": {
+        "stringValue": "off",
+        "desc": "v2.41.1 Optimization: Disables remote-control read containment monitoring",
+    },
+    "remote-control-tunnel-allowlist-mode": {
+        "stringValue": "off",
+        "desc": "v2.41.1 Optimization: Disables remote-control tunnel allowlist monitoring",
     },
     "hats-survey-sample-percent": {
         "intValue": "0",
@@ -2568,6 +2623,8 @@ CURATED_EXPERIMENT_IDS: list[int] = [
     107162319, 107209945, 107226067, 107226082,
     # v2.41.0 Experiment IDs (Live Traffic CL: 1044351596)
     107259311, 107262554,
+    # v2.41.1 Experiment IDs (Live Traffic CL: 1044616450)
+    107208446, 107208460, 107262555,
 ]
 
 

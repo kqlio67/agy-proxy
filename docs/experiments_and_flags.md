@@ -1,12 +1,12 @@
 # 🧪 Antigravity Experimental Features, Flags & Prompt Sanitizer
 
-Safely unlock hidden Antigravity Hub **v2.41.0** developer features, curate live upstream experiment IDs, shield against toxic or heavy background Google flags, and automatically remove artificial prompt restrictions that degrade model reasoning.
+Safely unlock hidden Antigravity Hub **v2.41.1** developer features, curate live upstream experiment IDs, shield against toxic or heavy background Google flags, and automatically remove artificial prompt restrictions that degrade model reasoning.
 
 ---
 
-## 🌟 Unlocked Features (Antigravity Hub v2.41.0 Curated)
+## 🌟 Unlocked Features (Antigravity Hub v2.41.1 Curated)
 
-`agy-proxy` aligns client telemetry to `antigravity/hub/2.41.0` (`cl=1044351596`), injects curated live upstream experiment IDs (`CURATED_EXPERIMENT_IDS`), and activates verified stable experimental features by default:
+`agy-proxy` aligns client telemetry to `antigravity/hub/2.41.1` (`cl=1044616450`), injects curated live upstream experiment IDs (`CURATED_EXPERIMENT_IDS`), and activates verified stable experimental features by default:
 
 ### Core Workspace & Agent Features
 - ⚔️ **Battle Mode (`enable-battle-mode`)**: Run multiple models in parallel on the same prompt to compare answers side-by-side.
@@ -23,6 +23,12 @@ Safely unlock hidden Antigravity Hub **v2.41.0** developer features, curate live
 - 🧱 **Workspace UI Redesign (`enable-wcv-three-layer-stack`, `enable-aux-pane-redesign-extension`, `enable-work-efficiently-reminder`)**: Enables the 3-layer Workspace Context View stack and redesigned auxiliary extension panes.
 - 🧠 **Ambient RAG & Custom Preambles (`ambient_injection_enabled`, `DuetAi__custom_preambles`, `DuetAiLocalRag__merge_fragments`, `DuetAICodeTransform__custom_slash_commands`)**: Merges fragmented local RAG results and enables custom preambles and transform slash commands.
 - 🗄️ **Database & Skills Migration (`DatacloudDatabases__discoverability_improvements`, `DatacloudDatabases__enable_query_execution_details`, `DuetAiGeneration__auto_trigger_on_empty_class_struct_def`, `deprecate-workflows`)**: Enhances database query execution inspection and legacy workflow-to-skill migration.
+
+### New in v2.41.1
+- **Work-Efficiently Pre-Invocation Hook Suppression**: `disable-pre_invocation_hook-work_efficiently_reminder` disables the pre-invocation reminder hook that throttles model reasoning (complementing `disable-prompt_section-work_efficiently`).
+- **Exploration Budget & Telemetry/Nag Blocklist**: Blocks `enable-exploration-budget`, `enable-primes-tracing`, `enable-gil-logging`, and `enable-plugin-data-ask`.
+- **Live `fetchConfig` Capabilities & Experiment IDs**: Injects `107208446`, `107208460`, `107262555` and enables `enable-agy-hub-cua-fg-screen-indicator`, `enable-fork-provenance`, `enable-image-gen-delight`, `enable-remote-conversation-sidecars`, `enable-remote-swarm-pill`, `enable-send-message-top-level-wake`, and `summary-store-sqlite-first`.
+- **Remote Control & PolicyGuardian Hardening**: Sets `remote-control-read-containment-mode` and `remote-control-tunnel-allowlist-mode` to `off`, and disables `enable_user_approval_check` and `enable_confirmed_repeat_check` in `policy-guardian-config`.
 
 ### New in v2.41.0
 - 🖥️ **UI, CLI & Telemetry Hardening**: Enables `enable-cli-builtin-browser`, `enable-code-block-run-in-terminal`, `enable-feedback-slash-command`, `model-selector-mode-presets`, `windows-titlebar-redesign`, and `enforce-telemetry-disabled`, plus experiment IDs `107259311` and `107262554`.

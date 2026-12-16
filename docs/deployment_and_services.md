@@ -115,7 +115,8 @@ If you prefer manual downloads, grab pre-built single-file release archives from
 - `agy-proxy-linux-amd64.tar.gz` (Linux x86_64)
 - `agy-proxy-linux-arm64.tar.gz` (Linux ARM64 / Raspberry Pi / ARM64 Servers)
 - `agy-proxy-darwin-arm64.tar.gz` (macOS Apple Silicon)
-- `agy-proxy-windows-amd64.zip` (Windows x64)
+- `agy-proxy-windows-amd64.exe` (Windows x64 single-file executable)
+- `agy-proxy-windows-amd64.zip` (Windows x64 archive)
 
 Extract, make executable, and run directly:
 ```bash
