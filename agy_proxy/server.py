@@ -622,7 +622,7 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
 def _init_passthrough_cache():
     global _PASSTHROUGH_METADATA_CACHE
     _PASSTHROUGH_METADATA_CACHE = {}
-    if _PASSTHROUGH_CACHE_FILE.exists():
+    if isinstance(_PASSTHROUGH_CACHE_FILE, Path) and _PASSTHROUGH_CACHE_FILE.exists():
         try:
             with open(_PASSTHROUGH_CACHE_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -890,8 +890,9 @@ def create_app(
     """Creates and configures the FastAPI application."""
 
     global _PASSTHROUGH_CACHE_FILE
-    if account_pool and getattr(account_pool, "accounts_file", None):
-        _PASSTHROUGH_CACHE_FILE = account_pool.accounts_file.parent / "passthrough_cache.json"
+    accounts_file = getattr(account_pool, "accounts_file", None)
+    if account_pool and isinstance(accounts_file, (str, os.PathLike)):
+        _PASSTHROUGH_CACHE_FILE = Path(accounts_file).parent / "passthrough_cache.json"
         _init_passthrough_cache()
 
     effective_api_key = (

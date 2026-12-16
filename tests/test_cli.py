@@ -21,8 +21,14 @@ class TestCliStartup(unittest.TestCase):
         self._temp_dir = tempfile.TemporaryDirectory()
         self._patch_config = patch("agy_proxy.auth.constants.CONFIG_DIR", Path(self._temp_dir.name))
         self._patch_config.start()
+        self._patch_update = patch(
+            "agy_proxy.updater.get_cached_update_info",
+            return_value={"update_available": False},
+        )
+        self._patch_update.start()
 
     def tearDown(self):
+        self._patch_update.stop()
         self._patch_config.stop()
         self._temp_dir.cleanup()
         from agy_proxy.compactor import compactor_settings
