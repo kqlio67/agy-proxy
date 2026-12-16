@@ -1597,8 +1597,14 @@ async def test_deepseek_shumei_strict_validation_compact_pow_and_live_config_gua
         def solve(self, _c):
             return DummySolution()
 
-    import deepseek_pow
-    monkeypatch.setattr(deepseek_pow.registry, "get", lambda _alg: DummySolver())
+    import sys
+    import types
+
+    fake_deepseek_pow = types.SimpleNamespace(
+        Challenge=lambda **kw: kw,
+        registry=types.SimpleNamespace(get=lambda _alg: DummySolver()),
+    )
+    monkeypatch.setitem(sys.modules, "deepseek_pow", fake_deepseek_pow)
 
     pow_b64 = await prov._solve_pow_challenge(
         FakePowClient(),

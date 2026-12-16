@@ -960,6 +960,10 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
         def _solve():
             try:
+                import typing as _typing
+
+                if not hasattr(_typing, "override"):
+                    _typing.override = lambda fn: fn
                 from deepseek_pow import Challenge, registry
                 solver = registry.get(ch["algorithm"])
                 c_obj = Challenge(
