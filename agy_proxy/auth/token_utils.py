@@ -66,6 +66,7 @@ def get_candidate_token_files() -> list[Path]:
     # 2. Standard ~/.gemini paths (Antigravity CLI / IDE / Standalone)
     home = Path.home()
     candidates.extend([
+        home / ".gemini" / "jetski-standalone-oauth-token-unified",
         home / ".gemini" / "jetski-standalone-oauth-token",
         home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token",
         home / ".gemini" / "antigravity" / "antigravity-oauth-token",
@@ -271,7 +272,7 @@ def parse_token_dict(data: Any, mtime: float = 0.0) -> dict[str, Any] | None:
         except Exception:
             pass
 
-    email = _find_val("email", "user_email", "userEmail", "account") or jwt_claims.get("email")
+    email = _find_val("id_token_email", "email", "user_email", "userEmail", "account") or jwt_claims.get("email")
     name = _find_val("name", "displayName", "display_name") or jwt_claims.get("name")
     picture = _find_val("picture", "avatar", "photo_url") or jwt_claims.get("picture")
     project_id = _find_val("project_id", "projectId", "cloudaicompanionProject", "project")

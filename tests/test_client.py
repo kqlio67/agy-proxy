@@ -393,120 +393,57 @@ class TestCloudCodeClient(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(ctx.exception.response.status_code, 429)
 
-    async def test_post_sse_stream_claude_5_5_fallback_to_4_6_on_404(self):
-        """Verifies that when Claude 5.5 receives 404, _post_sse_stream_with_failover falls back to Claude 4.6."""
-        mock_404_resp = MagicMock()
-        mock_404_resp.status_code = 404
-        mock_404_resp.request = httpx.Request("POST", "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent")
-        mock_404_resp.aread = AsyncMock(return_value=b'{"error": "Requested entity was not found."}')
+    async def test_post_sse_stream_claude_5_5_does_not_fallback_to_retired_4_6(self):
+        """Verifies that when Claude 5.5 receives 404 or 429, it stays on 5.5 and does NOT fall back to retired Claude 4.6."""
+        for status_code, body_bytes in (
+            (404, b'{"error": "Requested entity was not found."}'),
+            (429, b'{"error": {"code": 429, "message": "Third-party quota reached."}}'),
+        ):
+            mock_err_resp = MagicMock()
+            mock_err_resp.status_code = status_code
+            mock_err_resp.headers = {}
+            mock_err_resp.request = httpx.Request("POST", "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent")
+            mock_err_resp.aread = AsyncMock(return_value=body_bytes)
+            mock_err_resp.text = body_bytes.decode("utf-8")
 
-        mock_404_ctx = MagicMock()
-        mock_404_ctx.__aenter__ = AsyncMock(return_value=mock_404_resp)
-        mock_404_ctx.__aexit__ = AsyncMock(return_value=None)
+            mock_err_ctx = MagicMock()
+            mock_err_ctx.__aenter__ = AsyncMock(return_value=mock_err_resp)
+            mock_err_ctx.__aexit__ = AsyncMock(return_value=None)
 
-        async def fake_stream_lines():
-            yield 'data: {"response": {"candidates": [{"content": {"parts": [{"text": "Hello from 4.6"}]}}]}}'
+            sent_payloads = []
 
-        mock_200_resp = MagicMock()
-        mock_200_resp.status_code = 200
-        mock_200_resp.request = httpx.Request("POST", "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent")
-        mock_200_resp.aiter_lines = fake_stream_lines
+            def stream_side_effect(method, url, json=None, **kwargs):
+                sent_payloads.append(dict(json or {}))
+                return mock_err_ctx
 
-        mock_200_ctx = MagicMock()
-        mock_200_ctx.__aenter__ = AsyncMock(return_value=mock_200_resp)
-        mock_200_ctx.__aexit__ = AsyncMock(return_value=None)
+            mock_http_client = MagicMock()
+            mock_http_client.stream = MagicMock(side_effect=stream_side_effect)
 
-        def stream_side_effect(method, url, json=None, **kwargs):
-            if json and "5-5" in json.get("model", ""):
-                return mock_404_ctx
-            return mock_200_ctx
+            # Clear any rate-limit / unsupported-model state between subtests
+            if hasattr(self.acc, "rate_limited_until"):
+                self.acc.rate_limited_until.clear()
+            if hasattr(self.acc, "unsupported_models"):
+                self.acc.unsupported_models.clear()
 
-        mock_http_client = MagicMock()
-        mock_http_client.stream = MagicMock(side_effect=stream_side_effect)
+            with patch.object(self.acc, "initialize_project", AsyncMock(return_value="test-proj")), \
+                 patch.object(self.acc, "get_auth_headers", AsyncMock(return_value={"Authorization": "Bearer test"})), \
+                 patch.object(self.acc, "get_http_client", AsyncMock(return_value=mock_http_client)):
 
-        with patch.object(self.acc, "initialize_project", AsyncMock(return_value="test-proj")), \
-             patch.object(self.acc, "get_auth_headers", AsyncMock(return_value={"Authorization": "Bearer test"})), \
-             patch.object(self.acc, "get_http_client", AsyncMock(return_value=mock_http_client)):
+                with self.assertRaises(httpx.HTTPStatusError) as ctx:
+                    gen = self.client._post_sse_stream_with_failover(
+                        endpoint="v1internal:streamGenerateContent?alt=sse",
+                        payload_builder_fn=lambda proj: {
+                            "model": "claude-sonnet-5-5-low",
+                            "request": {"model": "claude-sonnet-5-5-low"},
+                        },
+                        model_name="claude-sonnet-5-5-low",
+                    )
+                    async for _ in gen:
+                        pass
 
-            results = []
-            gen = self.client._post_sse_stream_with_failover(
-                endpoint="v1internal:streamGenerateContent?alt=sse",
-                payload_builder_fn=lambda proj: {
-                    "model": "claude-sonnet-5-5-high",
-                    "request": {"model": "claude-sonnet-5-5-high", "thinkingConfig": {"thinkingLevel": "HIGH"}},
-                },
-                model_name="claude-sonnet-5-5-high",
-            )
-            async for chunk in gen:
-                results.append(chunk)
-
-            self.assertEqual(len(results), 1)
-            self.assertIn("response", results[0])
-            self.assertEqual(
-                results[0]["response"]["candidates"][0]["content"]["parts"][0]["text"],
-                "Hello from 4.6",
-            )
-
-    async def test_post_sse_stream_failover_claude_5_5_strips_generation_config_thinking_level(self):
-        """Tests that client sse stream failover strips thinkingLevel from generationConfig."""
-        mock_404_resp = MagicMock()
-        mock_404_resp.status_code = 404
-        mock_404_resp.request = httpx.Request("POST", "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent")
-        mock_404_resp.aread = AsyncMock(return_value=b'{"error": "Not found"}')
-
-        mock_404_ctx = MagicMock()
-        mock_404_ctx.__aenter__ = AsyncMock(return_value=mock_404_resp)
-        mock_404_ctx.__aexit__ = AsyncMock(return_value=None)
-
-        async def fake_stream_lines():
-            yield 'data: {"response": {"candidates": [{"content": {"parts": [{"text": "Hello 4.6"}]}}]}}'
-
-        mock_200_resp = MagicMock()
-        mock_200_resp.status_code = 200
-        mock_200_resp.request = httpx.Request("POST", "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent")
-        mock_200_resp.aiter_lines = fake_stream_lines
-
-        mock_200_ctx = MagicMock()
-        mock_200_ctx.__aenter__ = AsyncMock(return_value=mock_200_resp)
-        mock_200_ctx.__aexit__ = AsyncMock(return_value=None)
-
-        sent_payloads = []
-
-        def stream_side_effect(method, url, json=None, **kwargs):
-            sent_payloads.append(dict(json or {}))
-            if json and "5-5" in json.get("model", ""):
-                return mock_404_ctx
-            return mock_200_ctx
-
-        mock_http_client = MagicMock()
-        mock_http_client.stream = MagicMock(side_effect=stream_side_effect)
-
-        with patch.object(self.acc, "initialize_project", AsyncMock(return_value="test-proj")), \
-             patch.object(self.acc, "get_auth_headers", AsyncMock(return_value={"Authorization": "Bearer test"})), \
-             patch.object(self.acc, "get_http_client", AsyncMock(return_value=mock_http_client)):
-
-            results = []
-            gen = self.client._post_sse_stream_with_failover(
-                endpoint="v1internal:streamGenerateContent?alt=sse",
-                payload_builder_fn=lambda proj: {
-                    "model": "claude-sonnet-5-5-high",
-                    "request": {
-                        "model": "claude-sonnet-5-5-high",
-                        "generationConfig": {"thinkingConfig": {"thinkingLevel": "HIGH", "includeThoughts": True}},
-                    },
-                },
-                model_name="claude-sonnet-5-5-high",
-            )
-            async for chunk in gen:
-                results.append(chunk)
-
-            self.assertEqual(len(results), 1)
-            self.assertEqual(len(sent_payloads), 2)
-            # The second request is fallback to Claude 4.6
-            fb_sent = sent_payloads[1]
-            self.assertEqual(fb_sent["model"], "claude-sonnet-4-6")
-            fb_gc = fb_sent["request"]["generationConfig"]["thinkingConfig"]
-            self.assertNotIn("thinkingLevel", fb_gc)
+                self.assertEqual(ctx.exception.response.status_code, status_code)
+                self.assertEqual(len(sent_payloads), 1)
+                self.assertEqual(sent_payloads[0]["model"], "claude-sonnet-5-5-low")
 
     async def test_post_sse_stream_failover_claude_4_6_no_longer_available_auto_upgrades_to_5_5(self):
         """Tests that client auto-upgrades to Claude 5.5 when Claude 4.6 is no longer available."""

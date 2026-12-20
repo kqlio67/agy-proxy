@@ -15,6 +15,7 @@ from typing import Any
 
 from agy_proxy.auth import (
     DEFAULT_TOKEN_FILE,
+    GCP_TOS_CLIENT_ID,
     AccountPool,
     AccountSession,
     get_candidate_token_files,
@@ -24,31 +25,50 @@ from agy_proxy.auth import (
 logger = logging.getLogger("agy_proxy.switcher")
 
 
+def is_unified_session_enabled(home: Path | None = None) -> bool:
+    """Returns True if Antigravity's unified session flag file (~/.gemini/antigravity-unified-session) exists."""
+    base = home or Path.home()
+    return (base / ".gemini" / "antigravity-unified-session").exists()
+
+
 def resolve_antigravity_destinations(target_env: str = "all") -> list[Path]:
     """
     Resolves target destination paths for Google Antigravity tokens based on the target environment:
     - 'cli': ~/.gemini/antigravity-cli/antigravity-oauth-token (or ANTIGRAVITY_TOKEN_FILE)
-        - 'standalone': standalone Antigravity 2.0 agent destination (~/.gemini/jetski-standalone-oauth-token)
-        - 'all': both CLI and standalone destinations
+    - 'standalone': standalone Antigravity 2.0 / Hub destination
+      (~/.gemini/jetski-standalone-oauth-token-unified when unified session is active,
+      plus ~/.gemini/jetski-standalone-oauth-token)
+    - 'ide': ~/.gemini/antigravity-ide/antigravity-oauth-token
+    - 'all': CLI, IDE, and standalone destinations
     """
     home = Path.home()
     cli_dest = Path(os.environ.get("ANTIGRAVITY_TOKEN_FILE") or (home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"))
-    standalone_dest1 = home / ".gemini" / "jetski-standalone-oauth-token"
+    cli_unified = cli_dest.with_name(f"{cli_dest.name}-unified")
+    standalone_legacy = home / ".gemini" / "jetski-standalone-oauth-token"
+    standalone_unified = home / ".gemini" / "jetski-standalone-oauth-token-unified"
     ide_dest = home / ".gemini" / "antigravity-ide" / "antigravity-oauth-token"
+    ide_unified = ide_dest.with_name(f"{ide_dest.name}-unified")
+
+    use_unified_standalone = is_unified_session_enabled(home) or standalone_unified.is_file()
+    if use_unified_standalone:
+        standalone_targets = [standalone_unified, standalone_legacy] if standalone_legacy.is_file() else [standalone_unified]
+    else:
+        standalone_targets = [standalone_legacy]
+    cli_targets = [cli_unified, cli_dest] if cli_unified.is_file() else [cli_dest]
+    ide_targets = [ide_unified, ide_dest] if ide_unified.is_file() else [ide_dest]
 
     env = (target_env or "all").strip().lower()
 
     if env in ("cli", "c"):
-        return [cli_dest]
+        return cli_targets
     elif env in ("standalone", "s"):
-        return [standalone_dest1]
+        return standalone_targets
     elif env in ("ide", "i"):
-        return [ide_dest]
+        return ide_targets
     elif env in ("all", "a"):
-        targets = [cli_dest, ide_dest, standalone_dest1]
-        return targets
+        return [*cli_targets, *ide_targets, *standalone_targets]
     else:
-        return [cli_dest, standalone_dest1]
+        return [*cli_targets, *standalone_targets]
 
 
 def get_antigravity_token_destinations() -> list[Path]:
@@ -124,9 +144,12 @@ def get_active_antigravity_accounts(pool: AccountPool) -> tuple[AccountSession |
     return _resolve(cli_path), active_ide, active_standalone
 
 
-def format_antigravity_token_payload(account: AccountSession) -> dict[str, Any]:
-    """Formats an AccountSession into the exact official token JSON structure expected by Google Antigravity CLI .
-    Matches ~/.gemini/antigravity-cli/antigravity-oauth-token schema strictly with zero extra fields.
+def format_antigravity_token_payload(account: AccountSession, unified: bool = False) -> dict[str, Any]:
+    """Formats an AccountSession into the exact official token JSON structure expected by Google Antigravity.
+
+    When unified=False (default), matches the legacy antigravity-oauth-token schema strictly.
+    When unified=True, matches Antigravity v2.42+ StoredToken schema for *-unified slot files
+    (with `unified: true`, `id_token_email`, and a fresh `writer_id` for external change detection).
     """
     if account.expiry_timestamp > 0:
         dt = datetime.fromtimestamp(account.expiry_timestamp, timezone.utc).astimezone()
@@ -135,16 +158,32 @@ def format_antigravity_token_payload(account: AccountSession) -> dict[str, Any]:
         dt = datetime.fromtimestamp(time.time() + 3600, timezone.utc).astimezone()
         expiry_iso = dt.isoformat()
 
-    id_tok = getattr(account, "id_token", None) or ""
+    token_obj = {
+        "access_token": account.access_token or "",
+        "token_type": "Bearer",
+        "refresh_token": account.refresh_token or "",
+        "expiry": expiry_iso,
+    }
+    raw_auth_method = getattr(account, "auth_method", "consumer") or "consumer"
+    auth_method = "workforce" if getattr(account, "client_id", None) == GCP_TOS_CLIENT_ID else raw_auth_method
 
+    if unified:
+        import secrets
+        payload: dict[str, Any] = {
+            "token": token_obj,
+            "auth_method": auth_method,
+            "unified": True,
+            "writer_id": secrets.token_urlsafe(32),
+        }
+        email = (getattr(account, "email", None) or "").strip()
+        if email:
+            payload["id_token_email"] = email
+        return payload
+
+    id_tok = getattr(account, "id_token", None) or ""
     return {
-        "token": {
-            "access_token": account.access_token or "",
-            "token_type": "Bearer",
-            "refresh_token": account.refresh_token or "",
-            "expiry": expiry_iso,
-        },
-        "auth_method": getattr(account, "auth_method", "consumer") or "consumer",
+        "token": token_obj,
+        "auth_method": auth_method,
         "id_token": id_tok,
     }
 
@@ -216,12 +255,13 @@ async def activate_account_in_antigravity(
             logger.debug("onboard_user failed during activation: %s", e)
 
     destinations = target_paths if target_paths is not None else resolve_antigravity_destinations(target_env)
-    payload = format_antigravity_token_payload(account)
+    legacy_payload = format_antigravity_token_payload(account, unified=False)
     written: list[Path] = []
 
     for dest in destinations:
         tmp_dest: Path | None = None
         try:
+            payload = format_antigravity_token_payload(account, unified=True) if dest.name.endswith("-unified") else legacy_payload
             dest.parent.mkdir(parents=True, exist_ok=True)
             try:
                 os.chmod(dest.parent, 0o700)

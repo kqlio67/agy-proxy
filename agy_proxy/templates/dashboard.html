@@ -158,7 +158,7 @@
         </div>
 
         <!-- Antigravity Web Mode Button -->
-        <a id="antigravityWebNavBtn" href="https://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="flex items-center space-x-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 transition shadow-sm shrink-0" title="Open Antigravity Web UI (Standalone No-Electron Mode)">
+        <a id="antigravityWebNavBtn" href="http://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="flex items-center space-x-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 transition shadow-sm shrink-0" title="Open Antigravity Web UI (Standalone No-Electron Mode)">
           <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" id="agyWebNavDot"></span>
           <i class="fa-solid fa-globe text-[11px]"></i>
           <span class="hidden md:inline">Antigravity Web</span>
@@ -1216,7 +1216,7 @@
               </button>
             </div>
             <div class="flex items-center space-x-2">
-              <a href="https://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="flex-1 py-1.5 px-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm">
+              <a href="http://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="flex-1 py-1.5 px-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm">
                 <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
                 <span>Open Web UI</span>
               </a>
@@ -1664,7 +1664,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
         <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
           <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Web UI URL</div>
-          <div class="font-mono text-cyan-300 font-semibold truncate" id="settingsWebUrl">https://127.0.0.1:44741/</div>
+          <div class="font-mono text-cyan-300 font-semibold truncate" id="settingsWebUrl">http://127.0.0.1:44741/</div>
         </div>
         <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
           <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Process ID (PID)</div>
@@ -1685,7 +1685,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           <i class="fa-solid fa-rotate text-xs"></i>
           <span>Restart Web Mode</span>
         </button>
-        <a id="settingsWebOpenBtn" href="https://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl glass-pill hover:bg-indigo-600/30 text-indigo-300 text-xs font-semibold flex items-center space-x-2 transition">
+        <a id="settingsWebOpenBtn" href="http://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl glass-pill hover:bg-indigo-600/30 text-indigo-300 text-xs font-semibold flex items-center space-x-2 transition">
           <i class="fa-solid fa-arrow-up-right-from-square text-xs"></i>
           <span>Open in Browser</span>
         </a>
@@ -3261,7 +3261,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
         const sOpenBtn = document.getElementById('settingsWebOpenBtn');
 
         if (data.status === 'running') {
-          const webUrl = data.url || 'https://127.0.0.1:44741/';
+          const webUrl = data.url || 'http://127.0.0.1:44741/';
           const safeWebUrl = escapeHtml(webUrl);
           if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0';
           if (btn) {

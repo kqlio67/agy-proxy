@@ -354,7 +354,9 @@ def sync_jetski_standalone_token(pool, token_path: Path | None = None) -> int:
         raw_default = get_jetski_standalone_token_path()
         if not raw_default:
             return 0
-        path = Path(raw_default)
+        default_path = Path(raw_default)
+        unified_path = default_path.parent / f"{default_path.name}-unified"
+        path = unified_path if unified_path.is_file() else default_path
     else:
         path = Path(token_path)
 
@@ -427,11 +429,7 @@ def sync_jetski_standalone_token(pool, token_path: Path | None = None) -> int:
         return 0
 
 
-def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = None) -> bool:
-    """
-    Atomically writes/updates OAuth tokens in ~/.gemini/jetski-standalone-oauth-token.
-    """
-    path = Path(token_path) if token_path else get_jetski_standalone_token_path()
+def _write_single_standalone_token_file(account: Any, path: Path, unified: bool = False) -> bool:
     try:
         data: dict[str, Any] = {}
         if path.is_file():
@@ -442,6 +440,11 @@ def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = 
                 data = {}
 
         token_dict = data.get("token") or {}
+        prev_identity = (
+            (data.get("id_token_email") or "", token_dict.get("refresh_token", ""))
+            if data
+            else None
+        )
         access_token = getattr(account, "access_token", None)
         refresh_token = getattr(account, "refresh_token", None)
         expiry_ts = float(getattr(account, "expiry_timestamp", 0.0) or 0.0)
@@ -452,11 +455,16 @@ def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = 
             token_dict["refresh_token"] = refresh_token
         if expiry_ts > 0:
             import datetime
-            dt = datetime.datetime.fromtimestamp(expiry_ts, tz=datetime.timezone.utc)
-            token_dict["expiry"] = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-            remaining_sec = int(expiry_ts - time.time())
-            token_dict["expires_in"] = remaining_sec if remaining_sec > 0 else 3599
-        else:
+            if unified:
+                dt = datetime.datetime.fromtimestamp(expiry_ts, tz=datetime.timezone.utc).astimezone()
+                token_dict["expiry"] = dt.isoformat()
+                token_dict.pop("expires_in", None)
+            else:
+                dt = datetime.datetime.fromtimestamp(expiry_ts, tz=datetime.timezone.utc)
+                token_dict["expiry"] = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+                remaining_sec = int(expiry_ts - time.time())
+                token_dict["expires_in"] = remaining_sec if remaining_sec > 0 else 3599
+        elif not unified:
             token_dict.setdefault("expires_in", 3599)
 
         token_dict["token_type"] = "Bearer"
@@ -465,18 +473,32 @@ def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = 
         prev_email = data.get("id_token_email")
         if acc_email:
             data["id_token_email"] = acc_email
-        acc_id_tok = getattr(account, "id_token", None)
-        if acc_id_tok:
-            data["id_token"] = acc_id_tok
-        elif prev_email and acc_email and prev_email.lower() != acc_email.lower():
+        data["auth_method"] = "workforce" if getattr(account, "client_id", None) == GCP_TOS_CLIENT_ID else "consumer"
+
+        import secrets
+        if unified:
+            data["unified"] = True
             data.pop("id_token", None)
-        data["auth_method"] = "workforce" if getattr(account, "is_gcp_tos", False) else "consumer"
-        if not data.get("writer_id"):
-            import secrets
-            data["writer_id"] = secrets.token_urlsafe(32)
+            # Rotate writer_id only when the signed-in identity changed (account switch), so
+            # language_server re-reads the slot. Plain access_token refreshes keep it stable,
+            # otherwise every refresh would trigger a full auth/state reload in the IDE.
+            identity_changed = (
+                prev_identity is not None
+                and (prev_identity != (acc_email or "", token_dict.get("refresh_token", "")))
+            )
+            if identity_changed or not data.get("writer_id"):
+                data["writer_id"] = secrets.token_urlsafe(32)
+        else:
+            acc_id_tok = getattr(account, "id_token", None)
+            if acc_id_tok:
+                data["id_token"] = acc_id_tok
+            elif prev_email and acc_email and prev_email.lower() != acc_email.lower():
+                data.pop("id_token", None)
+            if not data.get("writer_id"):
+                data["writer_id"] = secrets.token_urlsafe(32)
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = path.with_suffix(".tmp")
+        tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         try:
@@ -489,6 +511,31 @@ def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = 
     except Exception as e:
         logger.warning("Failed writing native Antigravity token to %s: %s", path, e)
         return False
+
+
+def write_jetski_standalone_oauth_token(account: Any, token_path: Path | None = None) -> bool:
+    """
+    Atomically writes/updates OAuth tokens in ~/.gemini/jetski-standalone-oauth-token
+    (and ~/.gemini/jetski-standalone-oauth-token-unified when unified session mode is active).
+    """
+    if token_path is not None:
+        path = Path(token_path)
+        return _write_single_standalone_token_file(account, path, unified=path.name.endswith("-unified"))
+
+    default_path = get_jetski_standalone_token_path()
+    unified_path = default_path.parent / f"{default_path.name}-unified"
+    unified_flag = default_path.parent / "antigravity-unified-session"
+
+    updated = False
+    unified_active = unified_flag.exists() or unified_path.is_file()
+    if unified_active:
+        updated = _write_single_standalone_token_file(account, unified_path, unified=True) or updated
+        # Only refresh legacy file if it already exists; Antigravity v2.42+ unified mode doesn't use it.
+        if default_path.is_file():
+            updated = _write_single_standalone_token_file(account, default_path, unified=False) or updated
+    else:
+        updated = _write_single_standalone_token_file(account, default_path, unified=False) or updated
+    return updated
 
 
 def _extract_accounts_from_json_value(raw_val: str) -> list[dict[str, Any]]:

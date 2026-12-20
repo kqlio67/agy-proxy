@@ -2333,6 +2333,7 @@ def create_app(
         browser: str | None = None
         restart: bool = False
         use_hub: bool = False
+        use_https: bool = False
 
     @app.post("/api/web/launch")
     async def launch_antigravity_web_endpoint(req: WebLaunchRequest):
@@ -2348,8 +2349,10 @@ def create_app(
                 detach=True,
                 restart=req.restart,
                 use_hub=req.use_hub,
+                use_https=req.use_https,
             )
-            return {"status": "ok" if code == 0 else "error", "code": code, "url": f"https://127.0.0.1:{req.port}/"}
+            scheme = "https" if req.use_https else "http"
+            return {"status": "ok" if code == 0 else "error", "code": code, "url": f"{scheme}://127.0.0.1:{req.port}/"}
         except Exception as e:
             logger.error("Error launching Antigravity Web: %s", e)
             raise HTTPException(status_code=500, detail=str(e))
@@ -6025,8 +6028,18 @@ def create_app(
                     target_can_handle = getattr(target_account, "auth_method", "") == "gemini_web"
                 else:
                     target_can_handle = (
-                        getattr(target_account, "auth_method", "") != "gemini_web"
-                        or all(getattr(a, "auth_method", "") == "gemini_web" for a in candidates)
+                        (
+                            getattr(target_account, "auth_method", "") != "gemini_web"
+                            or all(getattr(a, "auth_method", "") == "gemini_web" for a in candidates)
+                        )
+                        and (
+                            not target_account
+                            or target_account in candidates
+                            or (
+                                hasattr(target_account, "is_model_supported")
+                                and target_account.is_model_supported(req_model)
+                            )
+                        )
                     )
                 if target_account and target_can_handle:
                     if target_account in candidates:
@@ -6532,25 +6545,31 @@ def create_app(
 
                 from agy_proxy.models import (
                     is_argon_model,
+                    get_claude_5_5_upgrade_model,
                     is_claude_4_5_model,
+                    is_claude_4_6_model,
                     is_claude_5_5_model,
-                    get_claude_fallback_model,
                     is_deepagent_model,
                     is_gemini_web_model,
                     resolve_cloudcode_argon_model,
                 )
 
-                # 0. Transparently route retired Claude 4.5 Haiku aliases to working models
+                # 0. Transparently route retired Claude 4.5 Haiku aliases to working Claude 5.5 model
                 if is_claude_4_5_model(target_m):
-                    unsupported_set = getattr(acc, "unsupported_models", set()) or set()
-                    if getattr(acc, "supports_claude_5_5", False):
-                        mapped_haiku = "claude-sonnet-5-5-low"
-                    elif "claude-sonnet-4-6" in unsupported_set:
-                        mapped_haiku = "gemini-4-hydrogen-low"
-                    else:
-                        mapped_haiku = "claude-sonnet-4-6"
+                    mapped_haiku = "claude-sonnet-5-5-low"
                     logger.info("[%s] Auto-mapping retired alias %s -> %s for CloudCode backend", acc_label, target_m, mapped_haiku)
                     target_m = mapped_haiku
+                    if isinstance(candidate_body, dict):
+                        candidate_body["model"] = target_m
+                        if "request" in candidate_body and isinstance(candidate_body["request"], dict):
+                            candidate_body["request"]["model"] = target_m
+
+                # 0b. Transparently route retired Claude 4.6 aliases to Claude 5.5 for CloudCode backend
+                # (claude-*-4-6 are kept as compatibility aliases for external editors only)
+                if is_claude_4_6_model(target_m) and not is_deepagent_model(target_m):
+                    mapped_c55 = get_claude_5_5_upgrade_model(target_m)
+                    logger.info("[%s] Auto-mapping retired Claude 4.6 alias %s -> %s for CloudCode backend", acc_label, target_m, mapped_c55)
+                    target_m = mapped_c55
                     if isinstance(candidate_body, dict):
                         candidate_body["model"] = target_m
                         if "request" in candidate_body and isinstance(candidate_body["request"], dict):
@@ -6560,10 +6579,10 @@ def create_app(
                 if is_deepagent_model(target_m):
                     target_m_lower = target_m.lower()
                     if "opus" in target_m_lower:
-                        target_m = "claude-opus-4-6-thinking"
+                        target_m = "claude-opus-5-5-high"
                         logger.info("[%s] Routing Claude Opus DeepAgent (%s) -> %s (64k reasoning)", acc_label, req_model, target_m)
                     elif "claude" in target_m_lower:
-                        target_m = "claude-sonnet-4-6"
+                        target_m = "claude-sonnet-5-5-high"
                         logger.info("[%s] Routing Claude Sonnet DeepAgent (%s) -> %s (64k reasoning)", acc_label, req_model, target_m)
                     else:
                         target_m = "gemini-4-hydrogen-high"
@@ -7075,7 +7094,7 @@ def create_app(
                             except Exception as fb_err:
                                 logger.debug("Capacity fallback error: %s", fb_err)
 
-                # Last candidate got 404 or 429: If Claude 5.5 reached quota or is not enabled, auto-fallback to Claude 4.6 on another account
+                # Last candidate got 404 or 429: mark rate-limit cooldown and check user-configured model fallback rules
                 if resp.status_code in (404, 429) and is_generation and is_last:
                     from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
                     err_hint = _extract_error_message(resp)
@@ -7096,79 +7115,6 @@ def create_app(
                                 asyncio.create_task(acc.fetch_quota())
                             except Exception:
                                 pass
-
-                    if is_claude_5_5_model(req_model):
-                        fallback_model = get_claude_fallback_model(req_model)
-                        reason_msg = "reached quota limit (429)" if resp.status_code == 429 else "returned 404 (not enabled on this account)"
-                        logger.warning(
-                            "[%s] ⚠️ Model %s %s. 🔄 Auto-falling back to Claude 4.6 (%s) on another account so generation continues without error!",
-                            acc_label,
-                            req_model,
-                            reason_msg,
-                            fallback_model,
-                        )
-                        if pool:
-                            try:
-                                fallback_candidates = [
-                                    a for a in pool.get_candidate_accounts(fallback_model, allow_auto_routing=False)
-                                    if a.account_id != acc.account_id and a.is_model_supported(fallback_model)
-                                ]
-                                if not fallback_candidates:
-                                    fallback_candidates = [a for a in pool.get_candidate_accounts(fallback_model, allow_auto_routing=False)]
-                            except Exception:
-                                fallback_candidates = []
-                            if not fallback_candidates:
-                                fallback_candidates = [acc]
-                        else:
-                            fallback_candidates = [a for a in candidates if a.account_id != acc.account_id and a.is_model_supported(fallback_model)]
-                            if not fallback_candidates:
-                                fallback_candidates = list(candidates) or [acc]
-                        for fb_acc in fallback_candidates:
-                            fb_label = getattr(fb_acc, "email", fb_acc.account_id)
-                            logger.info("[%s] %s active (Antigravity CloudCode - Fallback from %s)", fb_label, fallback_model, req_model)
-                            fb_body = _shallow_copy_payload(candidate_body)
-                            if isinstance(fb_body, dict):
-                                fb_body["model"] = fallback_model
-                                if "request" in fb_body and isinstance(fb_body["request"], dict):
-                                    fb_body["request"]["model"] = fallback_model
-                                    if "thinkingConfig" in fb_body["request"] and isinstance(fb_body["request"]["thinkingConfig"], dict):
-                                        fb_body["request"]["thinkingConfig"].pop("thinkingLevel", None)
-                                    if "generationConfig" in fb_body["request"] and isinstance(fb_body["request"]["generationConfig"], dict):
-                                        gc = fb_body["request"]["generationConfig"]
-                                        if "thinkingConfig" in gc and isinstance(gc["thinkingConfig"], dict):
-                                            gc["thinkingConfig"].pop("thinkingLevel", None)
-                                fb_proj = getattr(fb_acc, "project_id", None) or "aicode-consumers"
-                                fb_body["project"] = fb_proj
-                                if "request" in fb_body and isinstance(fb_body["request"], dict):
-                                    if is_generation:
-                                        fb_body["request"].pop("project", None)
-                                    elif "project" in fb_body["request"]:
-                                        fb_body["request"]["project"] = fb_proj
-                            try:
-                                fb_headers = await fb_acc.get_auth_headers()
-                                _apply_client_user_agent(fb_headers)
-                                fb_c = await fb_acc.get_http_client()
-                                fb_target_url = _build_cc_target_url(_acc_cc_base(fb_acc))
-                                if is_streaming_call and isinstance(fb_c, httpx.AsyncClient):
-                                    timeout_obj = httpx.Timeout(timeout_sec, connect=20.0, read=timeout_sec, write=120.0, pool=60.0)
-                                    req_send = fb_c.build_request("POST", fb_target_url, headers=fb_headers, json=fb_body, params=query_params, timeout=timeout_obj)
-                                    fb_resp = await fb_c.send(req_send, stream=True)
-                                    if fb_resp.status_code != 200:
-                                        await fb_resp.aread()
-                                else:
-                                    fb_resp = await fb_c.post(fb_target_url, headers=fb_headers, json=fb_body, params=query_params, timeout=timeout_sec)
-                                if fb_resp.status_code == 200:
-                                    logger.info("[%s] ✅ Fallback to %s succeeded! Generation continuing seamlessly.", fb_label, fallback_model)
-                                    resp = fb_resp
-                                    acc = fb_acc
-                                    acc_label = fb_label
-                                    req_model = fallback_model
-                                    break
-                                else:
-                                    resp = fb_resp
-                            except Exception as fb_err:
-                                logger.debug("[%s] Fallback attempt to %s error: %s", fb_label, fallback_model, fb_err)
-                                continue
 
                     from agy_proxy.providers import external_provider_manager
                     allow_model_fb = getattr(external_provider_manager.routing_settings, "enable_model_fallback", False)

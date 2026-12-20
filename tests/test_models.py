@@ -615,7 +615,7 @@ class TestSchemas(unittest.TestCase):
         self.assertEqual(ThinkingLevel.LOW, "low")
         self.assertEqual(ThinkingLevel.MEDIUM, "medium")
         self.assertEqual(ThinkingLevel.HIGH, "high")
-        self.assertEqual(ThinkingLevel.EXTRA_HIGH, "extra_high")
+        self.assertEqual(ThinkingLevel.EXTRA_HIGH, "xhigh")
 
         self.assertEqual(ServiceTier.STANDARD, "standard")
         self.assertEqual(ServiceTier.PRIORITY, "priority")

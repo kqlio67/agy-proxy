@@ -48,7 +48,7 @@ from agy_proxy.auth.token_utils import (
     parse_antigravity_token_file,
     parse_token_dict,
 )
-from agy_proxy.models import is_3p_model, is_claude_5_5_model, get_claude_fallback_model
+from agy_proxy.models import is_3p_model, is_claude_5_5_model
 
 _CRED_SERVICE = "agy_proxy.credentials"
 
@@ -1282,13 +1282,16 @@ class AccountPool:
         from agy_proxy.models import (
             is_argon_model,
             is_carbon_model,
+            is_claude_5_5_model,
+            get_claude_fallback_model,
             is_gemini_web_model,
+            is_helium_model,
             is_hydrogen_model,
             is_neon_model,
         )
         is_web = is_gemini_web_model(norm_model) or is_gemini_web_model(model)
         is_g4_cloudcode = (not is_web) and (
-            is_hydrogen_model(norm_model) or is_neon_model(norm_model) or is_carbon_model(norm_model)
+            is_hydrogen_model(norm_model) or is_neon_model(norm_model) or is_carbon_model(norm_model) or is_helium_model(norm_model)
         )
         if is_web:
             active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "gemini_web"]
@@ -1352,6 +1355,7 @@ class AccountPool:
                 active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") != "gemini_web"]
 
         # For Claude 5.5 models: prioritize confirmed accounts first, or auto-fallback to 4.6
+        is_aistudio = str(model or "").strip().lower().startswith("aistudio/")
         is_c55 = is_claude_5_5_model(norm_model)
         if is_c55:
             confirmed = [
@@ -1373,22 +1377,6 @@ class AccountPool:
 
         if not active_pool:
             if allow_auto_routing:
-                if is_c55:
-                    # If no accounts in pool support 5.5, auto-fallback to 4.6 so request doesn't fail
-                    fallback_m = get_claude_fallback_model(norm_model)
-                    c46_pool = [a for a in self.accounts.values() if a.enabled and a.is_model_supported(fallback_m)]
-                    if c46_pool:
-                        logger.warning(
-                            "[Model Fallback] Claude 5.5 (%s) is not supported on available accounts. Auto-routing to another account with Claude 4.6 (%s) to avoid interruption.",
-                            norm_model,
-                            fallback_m,
-                        )
-                        return self.get_candidate_accounts(
-                            model=fallback_m,
-                            specific_account_id=specific_account_id,
-                            preferred_account_id=preferred_account_id,
-                            allow_auto_routing=False,
-                        )
                 from agy_proxy.models import is_claude_4_6_model, get_claude_5_5_upgrade_model, is_argon_model, get_argon_fallback_model
                 if is_claude_4_6_model(norm_model):
                     upgrade_m = get_claude_5_5_upgrade_model(norm_model)
@@ -1423,26 +1411,7 @@ class AccountPool:
         ]
         if not available:
             if allow_auto_routing:
-                if is_c55:
-                    fallback_m = get_claude_fallback_model(norm_model)
-                    c46_pool = [
-                        a for a in self.accounts.values()
-                        if a.enabled and a.is_model_supported(fallback_m)
-                        and not a.is_rate_limited(fallback_m) and not a.is_quota_exhausted(fallback_m)
-                    ]
-                    if c46_pool:
-                        logger.warning(
-                            "[Model Fallback] ⚠️ All accounts supporting Claude 5.5 (%s) have reached quota (429) or rate limits. 🔄 Auto-routing to another account with Claude 4.6 (%s) to avoid interruption!",
-                            norm_model,
-                            fallback_m,
-                        )
-                        return self.get_candidate_accounts(
-                            model=fallback_m,
-                            specific_account_id=specific_account_id,
-                            preferred_account_id=preferred_account_id,
-                            allow_auto_routing=False,
-                        )
-                from agy_proxy.models import is_claude_4_6_model, get_claude_5_5_upgrade_model, is_argon_model, get_argon_fallback_model
+                from agy_proxy.models import is_claude_4_6_model, is_claude_5_5_model, get_claude_5_5_upgrade_model, get_claude_fallback_model, is_argon_model, get_argon_fallback_model
                 if is_claude_4_6_model(norm_model):
                     upgrade_m = get_claude_5_5_upgrade_model(norm_model)
                     c55_pool = [
@@ -1458,6 +1427,25 @@ class AccountPool:
                         )
                         return self.get_candidate_accounts(
                             model=upgrade_m,
+                            specific_account_id=specific_account_id,
+                            preferred_account_id=preferred_account_id,
+                            allow_auto_routing=False,
+                        )
+                if is_claude_5_5_model(norm_model):
+                    fallback_m = get_claude_fallback_model(norm_model)
+                    c46_pool = [
+                        a for a in self.accounts.values()
+                        if a.enabled and a.is_model_supported(fallback_m)
+                        and not a.is_rate_limited(fallback_m) and not a.is_quota_exhausted(fallback_m)
+                    ]
+                    if c46_pool:
+                        logger.warning(
+                            "[Model Fallback] ⚠️ All accounts supporting Claude 5.5 (%s) have reached quota or rate limits. 🔄 Auto-routing to account with Claude 4.6 (%s) to avoid interruption!",
+                            norm_model,
+                            fallback_m,
+                        )
+                        return self.get_candidate_accounts(
+                            model=fallback_m,
                             specific_account_id=specific_account_id,
                             preferred_account_id=preferred_account_id,
                             allow_auto_routing=False,
@@ -1504,7 +1492,11 @@ class AccountPool:
             not_rate_limited = [acc for acc in active_pool if not acc.is_rate_limited(norm_model)]
             available = not_rate_limited if not_rate_limited else list(active_pool)
 
-        if is_web:
+        if is_aistudio:
+            # Explicit Google AI Studio model request (aistudio/<model>): only route to enabled API key accounts
+            active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "api_key"]
+            auth_priority = {"api_key": 0, "consumer": 1, "gemini_web": 2}
+        elif is_web:
             # For Gemini Web models, gemini_web browser session is the native engine
             auth_priority = {"gemini_web": 0, "consumer": 1, "api_key": 2}
         else:

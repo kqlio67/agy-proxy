@@ -53,6 +53,51 @@ class TestAntigravitySwitcher(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["id_token"], "eyJhbGciOiJSUzI1NiJ9.test_id_token")
         self.assertEqual(payload["auth_method"], "consumer")
 
+    def test_format_antigravity_token_payload_unified(self):
+        acc = AccountSession(
+            account_id="acc_uni_1",
+            auth_method="consumer",
+            email="unified@gmail.com",
+            access_token="ya29.uni_access",
+            refresh_token="1//uni_refresh",
+            id_token="eyJhbGciOiJSUzI1NiJ9.should_not_appear",
+            expiry_timestamp=1700000000,
+        )
+        p1 = format_antigravity_token_payload(acc, unified=True)
+        p2 = format_antigravity_token_payload(acc, unified=True)
+        self.assertEqual(set(p1.keys()), {"token", "auth_method", "unified", "writer_id", "id_token_email"})
+        self.assertTrue(p1["unified"])
+        self.assertEqual(p1["id_token_email"], "unified@gmail.com")
+        self.assertEqual(p1["auth_method"], "consumer")
+        self.assertNotIn("id_token", p1)
+        self.assertNotEqual(p1["writer_id"], p2["writer_id"])
+
+    async def test_activate_account_writes_unified_schema_for_unified_path(self):
+        uni_path = Path(self.tmp_dir.name) / "jetski-standalone-oauth-token-unified"
+        acc = AccountSession(
+            account_id="acc_uni_2",
+            auth_method="consumer",
+            email="hubuser@gmail.com",
+            access_token="ya29.hub_access",
+            refresh_token="1//hub_refresh",
+            id_token="legacy.jwt",
+            expiry_timestamp=2000000000,
+        )
+        written = await activate_account_in_antigravity(
+            acc,
+            target_paths=[uni_path, self.dest_path],
+            allow_overwrite=True,
+        )
+        self.assertEqual(written, [uni_path, self.dest_path])
+        uni_data = json.loads(uni_path.read_text(encoding="utf-8"))
+        legacy_data = json.loads(self.dest_path.read_text(encoding="utf-8"))
+        self.assertTrue(uni_data["unified"])
+        self.assertEqual(uni_data["id_token_email"], "hubuser@gmail.com")
+        self.assertNotIn("id_token", uni_data)
+        self.assertIn("writer_id", uni_data)
+        self.assertNotIn("unified", legacy_data)
+        self.assertEqual(legacy_data["id_token"], "legacy.jwt")
+
     async def test_activate_account_invalid_auth_method(self):
         acc = AccountSession(
             account_id="api_key_1",

@@ -90,8 +90,10 @@ def test_build_web_args_with_proxy(tmp_path):
     assert "hub" in args
     assert "--override_ide_version" in args
     assert "2.25.0" in args
-    assert "--https_server_port" in args
+    assert "--http_server_port" in args
     assert "44741" in args
+    assert "--https_server_port" in args
+    assert args[args.index("--https_server_port") + 1] == "0"
     assert "--csrf_token" in args
     assert "my-token" in args
     assert "--enable_sidecars" in args
@@ -145,10 +147,38 @@ def test_get_web_status_mock():
          }):
         status = get_web_status(port=44741)
         assert status["status"] == "running"
-        assert status["url"] == "https://127.0.0.1:44741/"
+        assert status["scheme"] == "http"
+        assert status["url"] == "http://127.0.0.1:44741/"
         assert status["pid"] == 99999
         assert status["electron_running"] is False
         assert status["estimated_ram_saved_mb"] == 1600
+
+
+def test_build_web_args_https_opt_in(tmp_path):
+    fake_bin = tmp_path / "language_server"
+    args = build_web_args(
+        ls_path=fake_bin,
+        port=44741,
+        csrf_token="my-token",
+        use_https=True,
+    )
+    assert "--https_server_port" in args
+    assert args[args.index("--https_server_port") + 1] == "44741"
+    assert "--http_server_port" not in args
+
+
+def test_get_web_status_detects_running_https_scheme():
+    with patch("agy_proxy.web_launcher.is_port_in_use", return_value=True), \
+         patch("agy_proxy.web_launcher.get_running_instances", return_value={
+             "electron_running": False,
+             "electron_pids": [],
+             "language_server_running": True,
+             "language_server_pids": [88888],
+             "language_server_details": [{"pid": 88888, "standalone": True, "web_port": 44741, "web_scheme": "https"}],
+         }):
+        status = get_web_status(port=44741)
+        assert status["scheme"] == "https"
+        assert status["url"] == "https://127.0.0.1:44741/"
 
 
 def test_kill_electron_instances():
@@ -237,7 +267,11 @@ def test_server_api_web_launch():
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "ok"
-        assert data["url"] == "https://127.0.0.1:44741/"
+        assert data["url"] == "http://127.0.0.1:44741/"
+
+        resp_https = client.post("/api/web/launch", json={"port": 44741, "no_open": True, "use_https": True})
+        assert resp_https.status_code == 200
+        assert resp_https.json()["url"] == "https://127.0.0.1:44741/"
 
 
 def test_build_web_args_with_bundle(tmp_path):
@@ -1328,6 +1362,152 @@ def test_patch_web_bundle_disables_magic_workspace(tmp_path):
     assert "setMagicWorkspaceSelected:(a,b)=>{a.isMagicWorkspaceSelected=!1}" in patched_js
     assert '!1?h(sr(!0)):(k=k.get("new-convo-last-selected-project"))&&h(vr(k))' in patched_js
     assert 'localStorage.removeItem("new-convo-magic-workspace-selected")' in patched_html
+
+    import subprocess
+    res = subprocess.run(["node", "--check", str(bundle / "main.js")], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+
+def test_resolve_real_language_server_unwraps_patched_wrapper(tmp_path):
+    """When language_server is a shell wrapper and language_server.real exists, resolve to .real."""
+    from agy_proxy.web_launcher import resolve_real_language_server
+
+    wrapper = tmp_path / "language_server"
+    real_bin = tmp_path / "language_server.real"
+
+    wrapper.write_text("#!/usr/bin/env bash\nexec \"${0}.real\" \"$@\"\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+    real_bin.write_bytes(b"\x7fELF\x02\x01\x01\x00fake-real-binary-web_bundle_path")
+    real_bin.chmod(0o755)
+
+    assert resolve_real_language_server(wrapper) == real_bin
+    # Calling directly on real_bin returns it unchanged
+    assert resolve_real_language_server(real_bin) == real_bin
+
+    # If .real is missing, return wrapper as-is
+    real_bin.unlink()
+    assert resolve_real_language_server(wrapper) == wrapper
+
+    # If .real is itself a wrapper script (corrupted backup), do not resolve to it
+    real_bin.write_text("#!/bin/bash\necho bad\n", encoding="utf-8")
+    assert resolve_real_language_server(wrapper) == wrapper
+
+
+def test_build_web_args_uses_real_binary_when_patched(tmp_path):
+    """build_web_args must target language_server.real instead of the patched wrapper script."""
+    from agy_proxy.web_launcher import build_web_args
+
+    wrapper = tmp_path / "language_server"
+    real_bin = tmp_path / "language_server.real"
+    bundle_dir = tmp_path / "web_ui"
+    bundle_dir.mkdir()
+
+    wrapper.write_text("#!/usr/bin/env bash\n# wrapper\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+    real_bin.write_bytes(b"\x7fELF\x02\x01\x01\x00web_bundle_path")
+    real_bin.chmod(0o755)
+
+    args = build_web_args(
+        ls_path=wrapper,
+        port=44741,
+        csrf_token="test-token",
+        proxy_url="http://127.0.0.1:8000",
+        web_bundle_path=bundle_dir,
+    )
+    assert args[0] == str(real_bin)
+    assert "--web_bundle_path" in args
+
+
+def test_launch_antigravity_web_invokes_real_binary_not_wrapper(tmp_path):
+    """launch_antigravity_web must spawn language_server.real directly and set ANTIGRAVITY_HARNESS_PATH to it."""
+    from agy_proxy.web_launcher import launch_antigravity_web
+
+    wrapper = tmp_path / "language_server"
+    real_bin = tmp_path / "language_server.real"
+    wrapper.write_text("#!/usr/bin/env bash\n# wrapper\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+    real_bin.write_bytes(b"\x7fELF\x02\x01\x01\x00web_bundle_path")
+    real_bin.chmod(0o755)
+
+    mock_proc = MagicMock()
+    mock_proc.pid = 42424
+
+    with patch("agy_proxy.web_launcher.find_language_server", return_value=wrapper), \
+         patch("agy_proxy.web_launcher.get_running_instances", return_value={"electron_running": False, "language_server_running": False, "language_server_details": []}), \
+         patch("agy_proxy.web_launcher.is_port_in_use", return_value=False), \
+         patch("agy_proxy.web_launcher.discover_running_proxy_url", return_value="http://127.0.0.1:8000"), \
+         patch("agy_proxy.web_launcher.patch_webm_encoder"), \
+         patch("agy_proxy.web_launcher.subprocess.Popen", return_value=mock_proc) as mock_popen:
+
+        res = launch_antigravity_web(
+            port=44741,
+            open_browser=False,
+            detach=True,
+            patched=False,
+            quiet=True,
+            log_path=tmp_path / "ls.log",
+        )
+        assert res == 0
+        mock_popen.assert_called_once()
+        launched_cmd = mock_popen.call_args[0][0]
+        launched_env = mock_popen.call_args[1]["env"]
+        assert launched_cmd[0] == str(real_bin)
+        assert launched_env["ANTIGRAVITY_HARNESS_PATH"] == str(real_bin)
+
+
+def test_is_bundle_patched_tracks_real_binary_stat(tmp_path):
+    """patch_web_bundle and is_bundle_patched must stat language_server.real, not the wrapper script."""
+    from agy_proxy.web_launcher import patch_web_bundle, is_bundle_patched
+
+    wrapper = tmp_path / "language_server"
+    real_bin = tmp_path / "language_server.real"
+    wrapper.write_text("#!/usr/bin/env bash\n# wrapper v1\n", encoding="utf-8")
+    real_bin.write_bytes(b"\x7fELF\x02\x01\x01\x00" + b"A" * 1024)
+
+    bundle = tmp_path / "web_ui"
+    bundle.mkdir()
+    (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    (bundle / "main.js").write_text("console.log('ok');", encoding="utf-8")
+
+    assert patch_web_bundle(bundle, ls_bin=wrapper) is True
+    marker = (bundle / ".patched").read_text(encoding="utf-8")
+    assert f"ls_size={real_bin.stat().st_size}" in marker
+    assert is_bundle_patched(bundle, ls_bin=wrapper) is True
+
+    # Modifying the wrapper script alone must NOT invalidate the bundle cache
+    wrapper.write_text("#!/usr/bin/env bash\n# wrapper v2 with extra comment\n", encoding="utf-8")
+    assert is_bundle_patched(bundle, ls_bin=wrapper) is True
+
+    # Updating language_server.real MUST invalidate the bundle cache
+    real_bin.write_bytes(b"\x7fELF\x02\x01\x01\x00" + b"B" * 2048)
+    assert is_bundle_patched(bundle, ls_bin=wrapper) is False
+
+
+def test_patch_web_bundle_raises_rpc_and_ws_liveness_timeouts(tmp_path):
+    """patch_web_bundle raises workflows/rules/skills RPC timeouts (15s->60s) and WS liveness probe (7s->30s)."""
+    from agy_proxy.web_launcher import patch_web_bundle
+
+    bundle = tmp_path / "web_ui"
+    bundle.mkdir()
+    (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    (bundle / "main.js").write_text(
+        'const api={'
+        'getAllWorkflows:async v=>x.getAllWorkflows(Ac(dha,{workspaceUris:v}),{timeoutMs:15E3}),'
+        'getAllRules:async v=>x.getAllRules(Ac(eha,{workspaceUris:v}),{timeoutMs:15E3}),'
+        'getAllSkills:async(v,x,y)=>z.getAllSkills(Ac(gha,{workspaceUris:v,includeShadowed:x}),{timeoutMs:15E3})'
+        '};'
+        'function i6b(a,b){a.probeTimer=setTimeout(()=>{if(b){a.probeTimer=setTimeout(()=>{'
+        '(h6b(a),a.options.recordError?.(dh.WEBSOCKET_LIVENESS_PROBE_FAILED,'
+        'Error("no frames for 7000ms and ping unanswered; closing socket")))},5E3)}else h6b(a)},2E3)}',
+        encoding="utf-8",
+    )
+
+    assert patch_web_bundle(bundle) is True
+    patched_js = (bundle / "main.js").read_text(encoding="utf-8")
+    assert "{timeoutMs:15E3}" not in patched_js
+    assert patched_js.count("{timeoutMs:6E4}") == 3
+    assert "no frames for 120000ms and ping unanswered; closing socket" in patched_js
+    assert "},9E4)}else h6b(a)},3E4)}" in patched_js
 
     import subprocess
     res = subprocess.run(["node", "--check", str(bundle / "main.js")], capture_output=True, text=True)

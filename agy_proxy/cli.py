@@ -36,6 +36,7 @@ def print_banner(
     web_enabled: bool = False,
     web_port: int = 44741,
     web_patched: bool = False,
+    web_https: bool = False,
 ):
     try:
         term_cols, term_lines = shutil.get_terminal_size(fallback=(80, 24))
@@ -61,9 +62,10 @@ def print_banner(
     table.add_row("Web Dashboard:", f"[bold green]{url}[/bold green]")
     try:
         from agy_proxy.web_launcher import get_web_status
-        web_st = get_web_status(port=web_port)
+        web_st = get_web_status(port=web_port, use_https=web_https)
         if web_enabled:
-            web_url = f"https://127.0.0.1:{web_port}/"
+            web_scheme = "https" if web_https else "http"
+            web_url = f"{web_scheme}://127.0.0.1:{web_port}/"
             web_label = "Patched Web Hub" if web_patched else "Standalone Web"
             table.add_row("Antigravity Web:", f"[bold green]{web_url}[/bold green] [dim]({web_label} · Auto-start)[/dim]")
         elif web_st.get("status") == "running":
@@ -2276,8 +2278,10 @@ def build_parser() -> argparse.ArgumentParser:
         aliases=["antigravity-web", "web-mode"],
         help="Launch Google Antigravity in lightweight browser Web Mode (No Electron, saves RAM)",
     )
-    web_parser.add_argument("--port", "-p", type=int, default=44741, help="HTTPS port for Antigravity Web UI (default: 44741)")
+    web_parser.add_argument("--port", "-p", type=int, default=44741, help="Port for Antigravity Web UI (default: 44741)")
     web_parser.add_argument("--host", type=str, default="127.0.0.1", help="Host address to bind Web UI (default: 127.0.0.1)")
+    web_parser.add_argument("--https", dest="use_https", action="store_true", default=False, help="Use HTTPS (ephemeral self-signed cert) instead of plain local HTTP")
+    web_parser.add_argument("--http", dest="use_https", action="store_false", help="Use plain local HTTP (default, avoids self-signed cert warning)")
     web_parser.add_argument("--proxy-url", type=str, default=None, help="Antigravity Proxy URL (default: auto-detect running proxy port, fallback http://127.0.0.1:8000)")
     web_parser.add_argument("--proxy-port", type=int, default=None, help="Antigravity Proxy port override (default: auto-detect)")
     web_parser.add_argument("--open", "-o", action="store_true", default=False, help="Open web browser on startup (default: False, disabled to avoid tab spam)")
@@ -2291,7 +2295,7 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--debug", "--verbose", "-v", dest="verbose", action="store_true", help="Show raw language_server debug output in console (default: hidden, logged to file)")
     web_parser.add_argument("--direct", "--no-proxy", "-D", action="store_true", help="Bypass agy-proxy and connect directly to official Google backend")
     web_parser.add_argument("--restart", "-r", action="store_true", help="Force restart Antigravity Web even if already running")
-    web_parser.add_argument("--ide-version", type=str, default="2.41.1", help="Reported IDE version (default: 2.41.1)")
+    web_parser.add_argument("--ide-version", type=str, default="2.42.0", help="Reported IDE version (default: 2.42.0)")
     web_parser.add_argument("--patched", "-P", action="store_true", help="Launch with feature-patched Web UI bundle (unlocks Web Terminal, custom models, and UI enhancements)")
     web_parser.add_argument("--force-patch", "-f", "--force", action="store_true", help="Force re-extraction and re-patching of the Web UI bundle")
     web_parser.add_argument("--bundle-dir", "-d", type=str, default=None, help="Target directory for extracted & patched bundle (default: ~/.config/agy-proxy/web_ui)")
@@ -2594,7 +2598,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--web-port",
         type=int,
         default=44741,
-        help="HTTPS port for Antigravity Web UI when using --web (default: 44741)",
+        help="Port for Antigravity Web UI when using --web (default: 44741)",
+    )
+    parser.add_argument(
+        "--web-https",
+        action="store_true",
+        default=False,
+        help="Use HTTPS (ephemeral self-signed cert) for Antigravity Web UI when using --web (default: HTTP)",
+    )
+    parser.add_argument(
+        "--web-http",
+        dest="web_https",
+        action="store_false",
+        help="Use plain local HTTP for Antigravity Web UI when using --web (default)",
     )
     parser.add_argument(
         "--web-open",
@@ -2887,7 +2903,7 @@ def _run_main():
             ls_path=getattr(args, "ls_path", None),
             editor_path=getattr(args, "editor", None),
             detach=getattr(args, "detach", False),
-            ide_version=getattr(args, "ide_version", "2.41.1"),
+            ide_version=getattr(args, "ide_version", "2.42.0"),
             verbose=getattr(args, "verbose", False),
             direct=getattr(args, "direct", False),
             restart=getattr(args, "restart", False),
@@ -2895,6 +2911,7 @@ def _run_main():
             force_patch=getattr(args, "force_patch", False),
             bundle_dir=getattr(args, "bundle_dir", None),
             use_hub=getattr(args, "hub", False),
+            use_https=getattr(args, "use_https", False),
         )
         sys.exit(code)
 
@@ -3117,6 +3134,7 @@ def _run_main():
         web_enabled=bool(getattr(args, "web", False)),
         web_port=int(getattr(args, "web_port", 44741)),
         web_patched=bool(getattr(args, "patched", False)),
+        web_https=bool(getattr(args, "web_https", False)),
     )
 
     # Run Uvicorn with graceful shutdown handling
@@ -3179,6 +3197,7 @@ def _run_main():
                 proxy_url = f"http://{local_host}:{int(args.port)}"
                 web_port_val = getattr(args, "web_port", 44741)
                 web_patched_val = getattr(args, "patched", False)
+                web_https_val = bool(getattr(args, "web_https", False))
                 code = launch_antigravity_web(
                     port=web_port_val,
                     host="127.0.0.1",
@@ -3191,13 +3210,15 @@ def _run_main():
                     force_patch=getattr(args, "force_patch", False),
                     verbose=bool(args.debug),
                     quiet=True,
+                    use_https=web_https_val,
                 )
                 if code == 0:
                     web_started_here = True
                     mode_lbl = "Patched Web Hub" if web_patched_val else "Standalone Web"
+                    web_scheme = "https" if web_https_val else "http"
                     console.print(
                         f"[bold green]✓ Antigravity Web UI ready:[/bold green] "
-                        f"[bold cyan]https://127.0.0.1:{web_port_val}/[/bold cyan] [dim]({mode_lbl})[/dim]"
+                        f"[bold cyan]{web_scheme}://127.0.0.1:{web_port_val}/[/bold cyan] [dim]({mode_lbl})[/dim]"
                     )
             except Exception as e:
                 console.print(f"[bold red]Failed to launch Antigravity Web UI:[/bold red] {e}")

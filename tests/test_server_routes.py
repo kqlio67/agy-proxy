@@ -2529,6 +2529,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
                 refresh_token="rf_strict",
                 is_primary=True,
             )
+            acc1.supports_claude_5_5 = False
             self.pool.accounts["acc_strict_test"] = acc1
             posted_requests = []
 

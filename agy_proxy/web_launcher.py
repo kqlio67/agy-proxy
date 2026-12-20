@@ -46,7 +46,7 @@ console = Console()
 DEFAULT_WEB_PORT = 44741
 DEFAULT_PROXY_PORT = 8000
 DEFAULT_PROXY_URL = f"http://127.0.0.1:{DEFAULT_PROXY_PORT}"
-DEFAULT_IDE_VERSION = "2.41.1"
+DEFAULT_IDE_VERSION = "2.42.0"
 DEFAULT_BUNDLE_DIR = Path.home() / ".config" / "agy-proxy" / "web_ui"
 DEFAULT_BIN_DIR = Path.home() / ".config" / "agy-proxy" / "bin"
 
@@ -965,6 +965,27 @@ def find_language_server(
     return None
 
 
+def resolve_real_language_server(ls_path: Path | str) -> Path:
+    """
+    If ls_path points to an agy-proxy shell wrapper script (installed by `agy-proxy patch`),
+    resolves it to the underlying original binary (`language_server.real`).
+    Web UI / standalone launcher should always invoke the real binary directly rather than
+    going through the Desktop IDE wrapper script and its watchdog.
+    """
+    p = Path(ls_path)
+    try:
+        from agy_proxy.patcher import is_wrapper_script
+
+        if is_wrapper_script(p):
+            real_cand = p.parent / f"{p.name}.real"
+            if real_cand.is_file() and not is_wrapper_script(real_cand):
+                logger.info(f"Resolved patched wrapper {p} → real binary {real_cand}")
+                return real_cand
+    except Exception:
+        pass
+    return p
+
+
 def find_agy_cli_binary(custom_path: Optional[str | Path] = None) -> Optional[Path]:
     """
     Locates the Antigravity CLI v2+ (`agy`) binary capable of running `--hub` Web Hub mode.
@@ -1121,15 +1142,29 @@ def get_running_instances() -> Dict[str, Any]:
             # Check for agy --hub
             if is_hub:
                 hub_port = None
+                hub_scheme = "http"
                 for i, arg in enumerate(cmd):
-                    if arg in ("--hub-port", "--https_server_port") and i + 1 < len(cmd):
+                    if arg in ("--hub-port", "--https_server_port", "--http_server_port") and i + 1 < len(cmd):
                         try:
-                            hub_port = int(cmd[i + 1])
+                            val = int(cmd[i + 1])
+                            if val > 0:
+                                hub_port = val
+                                if arg == "--https_server_port":
+                                    hub_scheme = "https"
+                                elif arg == "--http_server_port":
+                                    hub_scheme = "http"
                         except ValueError:
                             pass
-                    elif arg.startswith("--hub-port=") or arg.startswith("--https_server_port="):
+                    elif arg.startswith(("--hub-port=", "--https_server_port=", "--http_server_port=")):
                         try:
-                            hub_port = int(arg.split("=", 1)[1])
+                            k, v = arg.split("=", 1)
+                            val = int(v)
+                            if val > 0:
+                                hub_port = val
+                                if k == "--https_server_port":
+                                    hub_scheme = "https"
+                                elif k == "--http_server_port":
+                                    hub_scheme = "http"
                         except ValueError:
                             pass
                 ls_pids.append(pid)
@@ -1138,6 +1173,7 @@ def get_running_instances() -> Dict[str, Any]:
                     "standalone": True,
                     "hub_mode": True,
                     "web_port": hub_port,
+                    "web_scheme": hub_scheme,
                     "cmd": cmd_str[:160],
                 })
                 continue
@@ -1145,18 +1181,47 @@ def get_running_instances() -> Dict[str, Any]:
             # Check for language_server
             if is_ls:
                 is_standalone = "--standalone" in cmd
-                web_port = None
+                https_port = None
+                http_port = None
                 for i, arg in enumerate(cmd):
                     if arg == "--https_server_port" and i + 1 < len(cmd):
                         try:
-                            web_port = int(cmd[i + 1])
+                            val = int(cmd[i + 1])
+                            if val > 0:
+                                https_port = val
                         except ValueError:
                             pass
                     elif arg.startswith("--https_server_port="):
                         try:
-                            web_port = int(arg.split("=", 1)[1])
+                            val = int(arg.split("=", 1)[1])
+                            if val > 0:
+                                https_port = val
                         except ValueError:
                             pass
+                    elif arg == "--http_server_port" and i + 1 < len(cmd):
+                        try:
+                            val = int(cmd[i + 1])
+                            if val > 0:
+                                http_port = val
+                        except ValueError:
+                            pass
+                    elif arg.startswith("--http_server_port="):
+                        try:
+                            val = int(arg.split("=", 1)[1])
+                            if val > 0:
+                                http_port = val
+                        except ValueError:
+                            pass
+
+                if https_port:
+                    web_port = https_port
+                    web_scheme = "https"
+                elif http_port:
+                    web_port = http_port
+                    web_scheme = "http"
+                else:
+                    web_port = None
+                    web_scheme = "http"
 
                 ls_pids.append(pid)
                 ls_details.append({
@@ -1164,6 +1229,7 @@ def get_running_instances() -> Dict[str, Any]:
                     "standalone": is_standalone,
                     "hub_mode": False,
                     "web_port": web_port,
+                    "web_scheme": web_scheme,
                     "cmd": cmd_str[:160],
                 })
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
@@ -1227,8 +1293,19 @@ def kill_standalone_instances(port: Optional[int] = None) -> List[int]:
             if port is not None:
                 # Only kill standalone instances bound to the target port so we never
                 # kill Electron Desktop's own language_server running on a dynamic port.
-                cmdline_str = " ".join(str(x) for x in (ls.get("cmdline") or []))
-                if f"--server_port={port}" not in cmdline_str and f"--server_port {port}" not in cmdline_str and str(port) not in cmdline_str:
+                ls_web_port = ls.get("web_port")
+                cmdline_str = " ".join(str(x) for x in (ls.get("cmdline") or [])) or str(ls.get("cmd") or "")
+                port_matches = (
+                    ls_web_port == port
+                    or f"--https_server_port {port}" in cmdline_str
+                    or f"--https_server_port={port}" in cmdline_str
+                    or f"--http_server_port {port}" in cmdline_str
+                    or f"--http_server_port={port}" in cmdline_str
+                    or f"--server_port={port}" in cmdline_str
+                    or f"--server_port {port}" in cmdline_str
+                    or str(port) in cmdline_str
+                )
+                if not port_matches:
                     continue
             pids_to_kill.append(pid)
 
@@ -1501,13 +1578,7 @@ def extract_web_bundle(binary_path: Path, out_dir: Path) -> bool:
     """
     Scans the language_server binary for the embedded Web UI zip archive and extracts it.
     """
-    from agy_proxy.patcher import is_wrapper_script
-
-    real_bin = binary_path
-    if is_wrapper_script(binary_path):
-        real_cand = binary_path.parent / f"{binary_path.name}.real"
-        if real_cand.is_file():
-            real_bin = real_cand
+    real_bin = resolve_real_language_server(binary_path)
 
     if not real_bin.is_file():
         logger.error(f"Cannot extract web bundle: binary not found at {real_bin}")
@@ -1752,7 +1823,7 @@ var _getDynEnum=function(alias,label){
   if(label)MODEL_ENUM_MAP[label]=val;
   return val;
 };
-var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;try{var isProxyActive=false;try{if(typeof window!=="undefined"&&window.__AGY_PROXY_ACTIVE__!==undefined){isProxyActive=Boolean(window.__AGY_PROXY_ACTIVE__)}else if(typeof localStorage!=="undefined"&&localStorage.getItem("agy.proxyActive")!==null){isProxyActive=localStorage.getItem("agy.proxyActive")==="true"}}catch(e){}var d=b.cascadeModelConfigData,origConfigs=d.clientModelConfigs||[],origSorts=d.clientModelSorts||[];try{origConfigs.forEach(m=>{if(m&&m.modelId&&m.value){MODEL_ENUM_MAP[m.modelId]=m.value;if(m.label)MODEL_ENUM_MAP[m.label]=m.value}})}catch(e){}var REMOVED_MODEL_IDS=new Set(["gemini-flash-worker-agy","claude-haiku-4-5","claude-haiku-4-5-thinking","gemini-4-argon","gemini-4-argon-high","gemini-4-argon-medium","gemini-4-argon-low","gemini-4-argon-disabled","gemini-3.8-flash","gemini-3.8-flash-high","gemini-3.8-flash-medium","gemini-3.8-flash-low","gpt-oss-120b-medium","gpt-oss-120b","gemini-pro-agent","claude-sonnet-4-6","claude-opus-4-6-thinking","gemini-2.5-pro"]);var REMOVED_LABELS=new Set(["Gemini Flash (Execution Worker)","Gemini 4 Argon","Gemini 4 Argon (High)","Gemini 4 Argon (Medium)","Gemini 4 Argon (Low)","Gemini 3.8 Flash","Gemini 3.8 Flash (High)","Gemini 3.8 Flash (Medium)","Gemini 3.8 Flash (Low)","GPT-OSS 120B (Medium)","GPT-OSS 120B","Gemini Pro Agent","Claude Sonnet 4.6 (Thinking)","Claude Opus 4.6 (Thinking)","Gemini 2.5 Pro"]);var newConfigs=origConfigs.filter(m=>m&&!REMOVED_MODEL_IDS.has(m.modelId)&&m.value!==1669&&!(m.label&&REMOVED_LABELS.has(m.label))&&!(m.label&&m.label.toLowerCase().includes("haiku"))).map(m=>{var c=Object.assign({},m);if(c.tagTitle==="Notice"||c.tagTitle==="Unavailable"||c.tagTitle==="Leaving Soon"||(c.tagDescription&&(c.tagDescription.includes("no longer")||c.tagDescription.includes("removed")||c.tagDescription.includes("retired")))){delete c.tagTitle;delete c.tagDescription};if(c.modelId==="gemini-4-carbon"||c.modelId==="gemini-4-carbon-disabled"||c.label==="Gemini 4 Carbon"){c.label="Gemini 4 Carbon (Medium)";c.modelId="gemini-4-carbon-medium";c.value=1437;c.tagTitle="New";c.disabled=!1}else{c.disabled=!1};if(!c.quotaInfo||c.quotaInfo.remainingFraction<=0||c.quotaInfo.resetTime){c.quotaInfo={"$typeName":"exa.codeium_common_pb.QuotaInfo",remainingFraction:1}};delete c.betaWarningMessage;if(c.modelId&&c.modelId.includes("/")){var dynEnum=_getDynEnum(c.modelId,c.label);c.value=dynEnum;c.modelOrAlias={"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:dynEnum}}}return c}),existingLabels=new Set(newConfigs.map(m=>m.label)),template=newConfigs.find(m=>!m.disabled)||newConfigs[0]||{},cleanTemplate=Object.assign({},template);if(!cleanTemplate.$typeName)cleanTemplate.$typeName="exa.codeium_common_pb.ClientModelConfig";delete cleanTemplate.quotaInfo;delete cleanTemplate.tagTitle;delete cleanTemplate.tagDescription;delete cleanTemplate.modelAlias;delete cleanTemplate.betaWarningMessage;var newSorts=JSON.parse(JSON.stringify(origSorts)),recGroup=newSorts.find(s=>s.name&&s.name.toLowerCase()==="recommended")?.groups?.[0];!recGroup&&newSorts.length>0&&newSorts[0].groups&&(recGroup=newSorts[0].groups[0]);var defaultModels=[{label:"Gemini 4 Neon (High)",alias:"gemini-4-neon-high",tagTitle:"New"},{label:"Gemini 4 Neon (Medium)",alias:"gemini-4-neon-medium",tagTitle:"New"},{label:"Gemini 4 Neon (Low)",alias:"gemini-4-neon-low",tagTitle:"New"},{label:"Gemini 4 Neon (XHigh)",alias:"gemini-4-neon-xhigh",tagTitle:"New"},{label:"Gemini 4 Carbon (Medium)",alias:"gemini-4-carbon-medium",tagTitle:"New"},{label:"Gemini 4 Carbon (High)",alias:"gemini-4-carbon-high",tagTitle:"New"},{label:"Gemini 4 Carbon (Low)",alias:"gemini-4-carbon-low",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Medium)",alias:"gemini-4-hydrogen-medium",tagTitle:"New"},{label:"Gemini 4 Hydrogen (High)",alias:"gemini-4-hydrogen-high",tagTitle:"New"},{label:"Gemini 4 Hydrogen (XHigh)",alias:"gemini-4-hydrogen-xhigh",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Low)",alias:"gemini-4-hydrogen-low",tagTitle:"New"},{label:"Orchestrator (Neon)",alias:"gemini-pro-orchestrator-neon",tagTitle:"New",tagDescription:"Plan and execute agent using Gemini 4 Neon."},{label:"Orchestrator (Carbon)",alias:"gemini-pro-orchestrator",tagTitle:"New",tagDescription:"Plan and execute agent using Gemini 4 Carbon."},{label:"Orchestrator (Argon)",alias:"gemini-pro-orchestrator-argon",tagTitle:"New",tagDescription:"Gemini Argon tuned for multi-agent reasoning & orchestration."},{label:"Claude Opus 5.5 (Medium)",alias:"claude-opus-5-5-medium",tagTitle:"New"},{label:"Claude Opus 5.5 (High)",alias:"claude-opus-5-5-high",tagTitle:"New"},{label:"Claude Opus 5.5 (Low)",alias:"claude-opus-5-5-low",tagTitle:"New"},{label:"Claude Sonnet 5.5 (Medium)",alias:"claude-sonnet-5-5-medium",tagTitle:"New"},{label:"Claude Sonnet 5.5 (High)",alias:"claude-sonnet-5-5-high",tagTitle:"New"},{label:"Claude Sonnet 5.5 (Low)",alias:"claude-sonnet-5-5-low",tagTitle:"New"}],agyModels=[{label:"Gemini 4 Hydrogen (Sonar)",alias:"gemini-4-hydrogen-sonar",tagTitle:"New"},{label:"Gemini 4 Hydrogen (High) (Tiered)",alias:"gemini-4-hydrogen-tiered-high"},{label:"Gemini 4 Hydrogen (XHigh) (Tiered)",alias:"gemini-4-hydrogen-tiered-xhigh"},{label:"Gemini 3.8 Flash (Tiered)",alias:"gemini-3.8-flash-tiered"},{label:"Gemini 3.5 Flash Lite",alias:"gemini-3.5-flash-lite"},{label:"Gemini 3.1 Flash Lite",alias:"gemini-3.1-flash-lite"},{label:"Gemini 3 Flash",alias:"gemini-3-flash"},{label:"Gemini 2.5 Flash",alias:"gemini-2.5-flash"},{label:"Gemini 2.5 Flash Lite",alias:"gemini-2.5-flash-lite"},{label:"Gemini 2.5 Flash (Thinking)",alias:"gemini-2.5-flash-thinking"}],baseWebModels=[{label:"Gemini 4 Hydrogen (Web) (High)",alias:"gemini-4-hydrogen-web-high"},{label:"Gemini 4 Hydrogen (Web) (Medium)",alias:"gemini-4-hydrogen-web-medium"},{label:"Gemini 4 Hydrogen (Web) (Low)",alias:"gemini-4-hydrogen-web-low"},{label:"Gemini 4 Hydrogen (Web) (XHigh)",alias:"gemini-4-hydrogen-web-xhigh"},{label:"Gemini 4 Hydrogen (Web) (Spark Agent)",alias:"gemini-4-hydrogen-web-spark"},{label:"Gemini 3.1 Pro (Web) (High)",alias:"gemini-3.1-pro-web-high"},{label:"Gemini 3.1 Pro (Web) (Medium)",alias:"gemini-3.1-pro-web-medium"},{label:"Gemini 3.1 Pro (Web) (Low)",alias:"gemini-3.1-pro-web-low"},{label:"Gemini 3.5 Flash-Lite (Web) (High)",alias:"gemini-3.5-flash-lite-web-high"},{label:"Gemini 3.5 Flash-Lite (Web) (Medium)",alias:"gemini-3.5-flash-lite-web-medium"},{label:"Gemini 3.5 Flash-Lite (Web) (Low)",alias:"gemini-3.5-flash-lite-web-low"}],dynWeb=((typeof window!=="undefined"&&Array.isArray(window.__AGY_WEB_MODELS__))?window.__AGY_WEB_MODELS__:[]).filter(wm=>wm&&wm.alias&&wm.alias.startsWith("gemini-")&&!wm.alias.includes("/")),webModels=[...baseWebModels],existingWebAliases=new Set(webModels.map(m=>m.alias));dynWeb.forEach(wm=>{if(wm&&wm.alias&&!existingWebAliases.has(wm.alias)){webModels.push(wm);existingWebAliases.add(wm.alias)}});var extModels=(typeof window!=="undefined"&&Array.isArray(window.__AGY_EXTERNAL_MODELS__))?window.__AGY_EXTERNAL_MODELS__:[],tabModels=[{label:"Tab Flash Lite Preview [Unlimited]",alias:"tab_flash_lite_preview"},{label:"Tab Jump Prediction [Unlimited]",alias:"tab_jump_flash_lite_preview"}],imageModels=[{label:"Gemini 3.1 Flash (Image)",alias:"gemini-3.1-flash-image"}];if(b._agyEnhanced){var curConfigs=b.cascadeModelConfigData?.clientModelConfigs||[],curIds=new Set(curConfigs.map(m=>m.modelId)),hasNewExt=extModels.some(m=>!curIds.has(m.alias)),hasNewWeb=dynWeb.some(m=>!curIds.has(m.alias));if(!hasNewExt&&!hasNewWeb)return b};var addSep=function(secLabel,secId){if(!existingLabels.has(secLabel)){var sepEntry=Object.assign({},cleanTemplate,{label:secLabel,disabled:!0,isRecommended:!1,modelId:secId,modelOrAlias:{"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"alias",value:secId}},supportedMimeTypes:{}});delete sepEntry.tagTitle;delete sepEntry.tagDescription;delete sepEntry.quotaInfo;delete sepEntry.betaWarningMessage;newConfigs.push(sepEntry);existingLabels.add(secLabel)}};var addModels=function(items){for(var item of items){var enumVal=_getDynEnum(item.alias,item.label);var existing=newConfigs.find(m=>m.modelId===item.alias);if(existing){existing.label=item.label;existing.value=enumVal;existing.modelOrAlias={"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:enumVal}};if(item.tagTitle)existing.tagTitle=item.tagTitle;if(item.tagDescription)existing.tagDescription=item.tagDescription;if(item.disabled!==undefined)existing.disabled=item.disabled;existingLabels.add(item.label)}else if(!existingLabels.has(item.label)){var isImg=item.alias.includes("image")||item.alias.includes("claude")||item.alias.includes("gemini")||item.alias.includes("gpt");var mimes=isImg?Object.assign({},(cleanTemplate.supportedMimeTypes||{}),{"image/jpeg":!0,"image/png":!0,"image/webp":!0,"image/heic":!0,"image/heif":!0,"image/gif":!0}):{};var entry=Object.assign({},cleanTemplate,{label:item.label,disabled:item.disabled??!1,isRecommended:!0,modelId:item.alias,value:enumVal,modelOrAlias:{"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:enumVal}},supportedMimeTypes:mimes,quotaInfo:{"$typeName":"exa.codeium_common_pb.QuotaInfo",remainingFraction:1}});delete entry.modelAlias;if(item.tagTitle){entry.tagTitle=item.tagTitle}else{delete entry.tagTitle};if(item.tagDescription){entry.tagDescription=item.tagDescription}else{delete entry.tagDescription};delete entry.betaWarningMessage;newConfigs.push(entry);existingLabels.add(item.label)}}};addSep("── Default ──────────────────","sep_default");addModels(defaultModels);addSep("── Antigravity ───────────","sep_agy");addModels(agyModels);if(isProxyActive){addSep("── Web ──────────────────","sep_web");addModels(webModels);if(extModels.length>0){addSep("── External AI ──────────────","sep_ext");addModels(extModels)}};addSep("── Fast Completion (Unlimited) ───","sep_tab");addModels(tabModels);addSep("── Image Generation ─────────","sep_img");addModels(imageModels);if(recGroup){var ordered=[];ordered.push("── Default ──────────────────");var otherSectionLabels=new Set([...agyModels.map(m=>m.label),...baseWebModels.map(m=>m.label),...tabModels.map(m=>m.label),...imageModels.map(m=>m.label)]);var origDefaultLabels=(origSorts.find(s=>s.name&&s.name.toLowerCase()==="recommended")?.groups?.[0]?.modelLabels||[]);origDefaultLabels.forEach(lbl=>{if(existingLabels.has(lbl)&&!REMOVED_LABELS.has(lbl)&&!ordered.includes(lbl)&&!lbl.startsWith("──")&&!otherSectionLabels.has(lbl)){ordered.push(lbl)}});var defaultBaseLabels=defaultModels.map(m=>m.label);defaultBaseLabels.forEach(lbl=>{if(existingLabels.has(lbl)&&!ordered.includes(lbl)){ordered.push(lbl)}});ordered.push("── Antigravity ───────────");agyModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});if(isProxyActive){ordered.push("── Web ──────────────────");webModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});if(extModels.length>0){ordered.push("── External AI ──────────────");extModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)})}};ordered.push("── Fast Completion (Unlimited) ───");tabModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});ordered.push("── Image Generation ─────────");imageModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});recGroup.modelLabels=ordered}return Object.assign({},b,{_agyEnhanced:!0,_sep_ordered_v16:!0,_sep_ordered_v17:!0,_sep_ordered_v18:!0,_sep_ordered_v19:!0,_sep_ordered_v20:!0,_sep_ordered_v21:!0,_sep_ordered_v22:!0,_sep_ordered_v23:!0,_sep_ordered_v24:!0,_sep_ordered_v25:!0,_sep_ordered_v26:!0,_sep_ordered_v27:!0,_sep_ordered_v28:!0,_proxyActive:isProxyActive,cascadeModelConfigData:Object.assign({},d,{clientModelConfigs:newConfigs,clientModelSorts:newSorts})})}catch(err){console.error("[AGY-Proxy] enhanceUserStatus failed:",err);return b}};
+var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;try{var isProxyActive=false;try{if(typeof window!=="undefined"&&window.__AGY_PROXY_ACTIVE__!==undefined){isProxyActive=Boolean(window.__AGY_PROXY_ACTIVE__)}else if(typeof localStorage!=="undefined"&&localStorage.getItem("agy.proxyActive")!==null){isProxyActive=localStorage.getItem("agy.proxyActive")==="true"}}catch(e){}var d=b.cascadeModelConfigData,origConfigs=d.clientModelConfigs||[],origSorts=d.clientModelSorts||[];try{origConfigs.forEach(m=>{if(m&&m.modelId&&m.value){MODEL_ENUM_MAP[m.modelId]=m.value;if(m.label)MODEL_ENUM_MAP[m.label]=m.value}})}catch(e){}var REMOVED_MODEL_IDS=new Set(["gemini-flash-worker-agy","claude-haiku-4-5","claude-haiku-4-5-thinking","gemini-4-argon","gemini-4-argon-high","gemini-4-argon-medium","gemini-4-argon-low","gemini-4-argon-disabled","gemini-3.8-flash","gemini-3.8-flash-high","gemini-3.8-flash-medium","gemini-3.8-flash-low","gpt-oss-120b-medium","gpt-oss-120b","gemini-pro-agent","claude-sonnet-4-6","claude-opus-4-6-thinking","gemini-2.5-pro"]);var REMOVED_LABELS=new Set(["Gemini Flash (Execution Worker)","Gemini 4 Argon","Gemini 4 Argon (High)","Gemini 4 Argon (Medium)","Gemini 4 Argon (Low)","Gemini 3.8 Flash","Gemini 3.8 Flash (High)","Gemini 3.8 Flash (Medium)","Gemini 3.8 Flash (Low)","GPT-OSS 120B (Medium)","GPT-OSS 120B","Gemini Pro Agent","Claude Sonnet 4.6 (Thinking)","Claude Opus 4.6 (Thinking)","Gemini 2.5 Pro"]);var newConfigs=origConfigs.filter(m=>m&&!REMOVED_MODEL_IDS.has(m.modelId)&&m.value!==1669&&!(m.label&&REMOVED_LABELS.has(m.label))&&!(m.label&&m.label.toLowerCase().includes("haiku"))).map(m=>{var c=Object.assign({},m);if(c.tagTitle==="Notice"||c.tagTitle==="Unavailable"||c.tagTitle==="Leaving Soon"||c.tagTitle==="Paid plan"||(c.tagDescription&&(c.tagDescription.includes("no longer")||c.tagDescription.includes("removed")||c.tagDescription.includes("retired")))){delete c.tagTitle;delete c.tagDescription};if(c.modelId==="gemini-4-carbon"||c.modelId==="gemini-4-carbon-disabled"||c.label==="Gemini 4 Carbon"){c.label="Gemini 4 Carbon (Medium)";c.modelId="gemini-4-carbon-medium";c.value=1437;c.tagTitle="New";c.disabled=!1}else{c.disabled=!1};if(!c.quotaInfo||c.quotaInfo.remainingFraction<=0||c.quotaInfo.resetTime){c.quotaInfo={"$typeName":"exa.codeium_common_pb.QuotaInfo",remainingFraction:1}};if(!Array.isArray(c.contextWindowOptions))c.contextWindowOptions=[];delete c.betaWarningMessage;if(c.modelId&&c.modelId.includes("/")){var dynEnum=_getDynEnum(c.modelId,c.label);c.value=dynEnum;c.modelOrAlias={"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:dynEnum}}}return c}),existingLabels=new Set(newConfigs.map(m=>m.label)),template=newConfigs.find(m=>!m.disabled)||newConfigs[0]||{},cleanTemplate=Object.assign({},template);if(!cleanTemplate.$typeName)cleanTemplate.$typeName="exa.codeium_common_pb.ClientModelConfig";if(!Array.isArray(cleanTemplate.contextWindowOptions))cleanTemplate.contextWindowOptions=[];delete cleanTemplate.iconDetails;delete cleanTemplate.quotaInfo;delete cleanTemplate.tagTitle;delete cleanTemplate.tagDescription;delete cleanTemplate.modelAlias;delete cleanTemplate.betaWarningMessage;var newSorts=JSON.parse(JSON.stringify(origSorts)),recGroup=newSorts.find(s=>s.name&&s.name.toLowerCase()==="recommended")?.groups?.[0];!recGroup&&newSorts.length>0&&newSorts[0].groups&&(recGroup=newSorts[0].groups[0]);var defaultModels=[{label:"Gemini 4 Neon (High)",alias:"gemini-4-neon-high",tagTitle:"New"},{label:"Gemini 4 Neon (Medium)",alias:"gemini-4-neon-medium",tagTitle:"New"},{label:"Gemini 4 Neon (Low)",alias:"gemini-4-neon-low",tagTitle:"New"},{label:"Gemini 4 Neon (XHigh)",alias:"gemini-4-neon-xhigh",tagTitle:"New"},{label:"Gemini 4 Carbon (Medium)",alias:"gemini-4-carbon-medium",tagTitle:"New"},{label:"Gemini 4 Carbon (High)",alias:"gemini-4-carbon-high",tagTitle:"New"},{label:"Gemini 4 Carbon (Low)",alias:"gemini-4-carbon-low",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Medium)",alias:"gemini-4-hydrogen-medium",tagTitle:"New"},{label:"Gemini 4 Hydrogen (High)",alias:"gemini-4-hydrogen-high",tagTitle:"New"},{label:"Gemini 4 Hydrogen (XHigh)",alias:"gemini-4-hydrogen-xhigh",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Low)",alias:"gemini-4-hydrogen-low",tagTitle:"New"},{label:"Orchestrator (Neon)",alias:"gemini-pro-orchestrator-neon",tagTitle:"New",tagDescription:"Plan and execute agent using Gemini 4 Neon."},{label:"Orchestrator (Carbon)",alias:"gemini-pro-orchestrator",tagTitle:"New",tagDescription:"Plan and execute agent using Gemini 4 Carbon."},{label:"Orchestrator (Argon)",alias:"gemini-pro-orchestrator-argon",tagTitle:"New",tagDescription:"Gemini Argon tuned for multi-agent reasoning & orchestration."},{label:"Claude Opus 5.5 (Medium)",alias:"claude-opus-5-5-medium",tagTitle:"New"},{label:"Claude Opus 5.5 (High)",alias:"claude-opus-5-5-high",tagTitle:"New"},{label:"Claude Opus 5.5 (Low)",alias:"claude-opus-5-5-low",tagTitle:"New"},{label:"Claude Sonnet 5.5 (Medium)",alias:"claude-sonnet-5-5-medium",tagTitle:"New"},{label:"Claude Sonnet 5.5 (High)",alias:"claude-sonnet-5-5-high",tagTitle:"New"},{label:"Claude Sonnet 5.5 (Low)",alias:"claude-sonnet-5-5-low",tagTitle:"New"}],agyModels=[{label:"Gemini 4 Hydrogen (Sonar)",alias:"gemini-4-hydrogen-sonar",tagTitle:"New"},{label:"Gemini 4 Hydrogen (High) (Tiered)",alias:"gemini-4-hydrogen-tiered-high"},{label:"Gemini 4 Hydrogen (XHigh) (Tiered)",alias:"gemini-4-hydrogen-tiered-xhigh"},{label:"Gemini 3.8 Flash (Tiered)",alias:"gemini-3.8-flash-tiered"},{label:"Gemini 3.5 Flash Lite",alias:"gemini-3.5-flash-lite"},{label:"Gemini 3.1 Flash Lite",alias:"gemini-3.1-flash-lite"},{label:"Gemini 3 Flash",alias:"gemini-3-flash"},{label:"Gemini 2.5 Flash",alias:"gemini-2.5-flash"},{label:"Gemini 2.5 Flash Lite",alias:"gemini-2.5-flash-lite"},{label:"Gemini 2.5 Flash (Thinking)",alias:"gemini-2.5-flash-thinking"}],baseWebModels=[{label:"Gemini 4 Hydrogen (Web) (High)",alias:"gemini-4-hydrogen-web-high"},{label:"Gemini 4 Hydrogen (Web) (Medium)",alias:"gemini-4-hydrogen-web-medium"},{label:"Gemini 4 Hydrogen (Web) (Low)",alias:"gemini-4-hydrogen-web-low"},{label:"Gemini 4 Hydrogen (Web) (XHigh)",alias:"gemini-4-hydrogen-web-xhigh"},{label:"Gemini 4 Hydrogen (Web) (Spark Agent)",alias:"gemini-4-hydrogen-web-spark"},{label:"Gemini 3.1 Pro (Web) (High)",alias:"gemini-3.1-pro-web-high"},{label:"Gemini 3.1 Pro (Web) (Medium)",alias:"gemini-3.1-pro-web-medium"},{label:"Gemini 3.1 Pro (Web) (Low)",alias:"gemini-3.1-pro-web-low"},{label:"Gemini 3.5 Flash-Lite (Web) (High)",alias:"gemini-3.5-flash-lite-web-high"},{label:"Gemini 3.5 Flash-Lite (Web) (Medium)",alias:"gemini-3.5-flash-lite-web-medium"},{label:"Gemini 3.5 Flash-Lite (Web) (Low)",alias:"gemini-3.5-flash-lite-web-low"}],dynWeb=((typeof window!=="undefined"&&Array.isArray(window.__AGY_WEB_MODELS__))?window.__AGY_WEB_MODELS__:[]).filter(wm=>wm&&wm.alias&&wm.alias.startsWith("gemini-")&&!wm.alias.includes("/")),webModels=[...baseWebModels],existingWebAliases=new Set(webModels.map(m=>m.alias));dynWeb.forEach(wm=>{if(wm&&wm.alias&&!existingWebAliases.has(wm.alias)){webModels.push(wm);existingWebAliases.add(wm.alias)}});var aiStudioModels=[{label:"Gemini Helium (AI Studio)",alias:"aistudio/gemini-helium",tagTitle:"API Key"},{label:"Gemini 4 Hydrogen (AI Studio)",alias:"aistudio/gemini-4-hydrogen",tagTitle:"API Key"},{label:"Gemini 3.1 Flash Lite (AI Studio)",alias:"aistudio/gemini-3.1-flash-lite",tagTitle:"API Key"},{label:"Gemini 4 Neon (AI Studio)",alias:"aistudio/gemini-4-neon",tagTitle:"API Key"},{label:"Gemini 3.1 Pro Preview (AI Studio)",alias:"aistudio/gemini-3.1-pro-preview",tagTitle:"API Key"}];var extModels=(typeof window!=="undefined"&&Array.isArray(window.__AGY_EXTERNAL_MODELS__))?window.__AGY_EXTERNAL_MODELS__:[],tabModels=[{label:"Tab Flash Lite Preview [Unlimited]",alias:"tab_flash_lite_preview"},{label:"Tab Jump Prediction [Unlimited]",alias:"tab_jump_flash_lite_preview"}],imageModels=[{label:"Gemini 3.1 Flash (Image)",alias:"gemini-3.1-flash-image"}];if(b._agyEnhanced){var curConfigs=b.cascadeModelConfigData?.clientModelConfigs||[],curIds=new Set(curConfigs.map(m=>m.modelId)),hasNewExt=extModels.some(m=>!curIds.has(m.alias)),hasNewWeb=dynWeb.some(m=>!curIds.has(m.alias));if(!hasNewExt&&!hasNewWeb)return b};var addSep=function(secLabel,secId){if(!existingLabels.has(secLabel)){var sepEntry=Object.assign({},cleanTemplate,{label:secLabel,disabled:!0,isRecommended:!1,modelId:secId,modelOrAlias:{"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"alias",value:secId}},supportedMimeTypes:{}});delete sepEntry.tagTitle;delete sepEntry.tagDescription;delete sepEntry.quotaInfo;delete sepEntry.betaWarningMessage;newConfigs.push(sepEntry);existingLabels.add(secLabel)}};var addModels=function(items){for(var item of items){var enumVal=_getDynEnum(item.alias,item.label);var existing=newConfigs.find(m=>m.modelId===item.alias);if(existing){existing.label=item.label;existing.value=enumVal;existing.modelOrAlias={"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:enumVal}};if(item.tagTitle)existing.tagTitle=item.tagTitle;if(item.tagDescription)existing.tagDescription=item.tagDescription;if(item.disabled!==undefined)existing.disabled=item.disabled;existingLabels.add(item.label)}else if(!existingLabels.has(item.label)){var isImg=item.alias.includes("image")||item.alias.includes("claude")||item.alias.includes("gemini")||item.alias.includes("gpt");var mimes=isImg?Object.assign({},(cleanTemplate.supportedMimeTypes||{}),{"image/jpeg":!0,"image/png":!0,"image/webp":!0,"image/heic":!0,"image/heif":!0,"image/gif":!0}):{};var entry=Object.assign({},cleanTemplate,{label:item.label,disabled:item.disabled??!1,isRecommended:!0,modelId:item.alias,value:enumVal,modelOrAlias:{"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:enumVal}},supportedMimeTypes:mimes,quotaInfo:{"$typeName":"exa.codeium_common_pb.QuotaInfo",remainingFraction:1}});delete entry.modelAlias;if(item.tagTitle){entry.tagTitle=item.tagTitle}else{delete entry.tagTitle};if(item.tagDescription){entry.tagDescription=item.tagDescription}else{delete entry.tagDescription};delete entry.betaWarningMessage;newConfigs.push(entry);existingLabels.add(item.label)}}};addSep("── Default ──────────────────","sep_default");addModels(defaultModels);addSep("── Antigravity ───────────","sep_agy");addModels(agyModels);if(isProxyActive){addSep("── Web ──────────────────","sep_web");addModels(webModels);addSep("── Google AI Studio ─────────","sep_aistudio");addModels(aiStudioModels);if(extModels.length>0){addSep("── External AI ──────────────","sep_ext");addModels(extModels)}};addSep("── Fast Completion (Unlimited) ───","sep_tab");addModels(tabModels);addSep("── Image Generation ─────────","sep_img");addModels(imageModels);if(recGroup){var ordered=[];ordered.push("── Default ──────────────────");var otherSectionLabels=new Set([...agyModels.map(m=>m.label),...baseWebModels.map(m=>m.label),...tabModels.map(m=>m.label),...imageModels.map(m=>m.label)]);var origDefaultLabels=(origSorts.find(s=>s.name&&s.name.toLowerCase()==="recommended")?.groups?.[0]?.modelLabels||[]);var skipFreeDupes=new Set(["Gemini Neon","Claude Opus 5.5","Claude Sonnet 5.5"]);origDefaultLabels.forEach(lbl=>{if(existingLabels.has(lbl)&&!REMOVED_LABELS.has(lbl)&&!skipFreeDupes.has(lbl)&&!ordered.includes(lbl)&&!lbl.startsWith("──")&&!otherSectionLabels.has(lbl)){ordered.push(lbl)}});var defaultBaseLabels=defaultModels.map(m=>m.label);defaultBaseLabels.forEach(lbl=>{if(existingLabels.has(lbl)&&!ordered.includes(lbl)){ordered.push(lbl)}});ordered.push("── Antigravity ───────────");agyModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});if(isProxyActive){ordered.push("── Web ──────────────────");webModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});ordered.push("── Google AI Studio ─────────");aiStudioModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});if(extModels.length>0){ordered.push("── External AI ──────────────");extModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)})}};ordered.push("── Fast Completion (Unlimited) ───");tabModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});ordered.push("── Image Generation ─────────");imageModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});recGroup.modelLabels=ordered}return Object.assign({},b,{_agyEnhanced:!0,_sep_ordered_v16:!0,_sep_ordered_v17:!0,_sep_ordered_v18:!0,_sep_ordered_v19:!0,_sep_ordered_v20:!0,_sep_ordered_v21:!0,_sep_ordered_v22:!0,_sep_ordered_v23:!0,_sep_ordered_v24:!0,_sep_ordered_v25:!0,_sep_ordered_v26:!0,_sep_ordered_v27:!0,_sep_ordered_v28:!0,_proxyActive:isProxyActive,userTier:b.userTier?Object.assign({},b.userTier,{upgradeSubscriptionText:"",upgradeSubscriptionUri:"",upgradeButtonText:""}):b.userTier,cascadeModelConfigData:Object.assign({},d,{clientModelConfigs:newConfigs,clientModelSorts:newSorts})})}catch(err){console.error("[AGY-Proxy] enhanceUserStatus failed:",err);return b}};
 '''
         # If an earlier version of __enhanceUserStatus is present in js, replace it cleanly in place
         m_old = re.search(r"var MODEL_ENUM_MAP=\{.*?console\.error\(\"\[AGY-Proxy\] enhanceUserStatus failed:\",\s*err\);return b\}\};", js, re.DOTALL)
@@ -2035,12 +2106,16 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         logger.info("Patched ProtoRegistry console.error calls directly")
 
     # 1.13 Handle Mendel flag overrides permission_denied gracefully without warning loops
-    if 'console.warn("Failed to send developer Mendel flag overrides to the language server",f)' in js:
-        js = js.replace(
-            'catch(f){c(),console.warn("Failed to send developer Mendel flag overrides to the language server",f)}',
-            'catch(f){c(),a.appliedKey=d}',
-        )
-        logger.info("Patched cka: Handled Mendel flag overrides gracefully without warning loop")
+    mendel_pat = re.compile(
+        r'catch\(([A-Za-z0-9_$]+)\)\{([A-Za-z0-9_$]+\(\),)?console\.warn\("Failed to send developer Mendel flag overrides to the language server",\1\)\}'
+    )
+    if mendel_pat.search(js):
+        def _replace_mendel_catch(m: re.Match) -> str:
+            err_var = m.group(1)
+            cleanup = m.group(2) or ""
+            return f'catch({err_var}){{{cleanup}a.appliedKey=d}}'
+        js = mendel_pat.sub(_replace_mendel_catch, js, count=1)
+        logger.info("Patched Mendel flag overrides catch block: silenced warning loop and marked appliedKey")
 
     # 1.14 Prevent uncaught Canceled promise rejections during input typing delayer
     delayer_target = 'this.completionPromise||(this.completionPromise=(new Promise((c,d)=>{this.doResolve=c;this.doReject=d})).then('
@@ -2312,6 +2387,23 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
             js = js[:_win_start] + _patched_window + js[_win_end:]
             logger.info("Patched resource selector restore: Ignored persisted Magic Workspace flag")
 
+    # 1z. Increase cold-start RPC timeouts for workflows/rules/skills (15s -> 60s)
+    # and WebSocket liveness probe tolerance (7s -> 30s) so heavy cold starts with
+    # multiple MCP servers & workspaces don't fail with deadline_exceeded or socket reset.
+    _cust_timeout_pat = re.compile(
+        r'(\.(?:getAllWorkflows|getAllRules|getAllSkills)\([^;]{0,200}?\{timeoutMs:)(?:15E3|15000)(\})'
+    )
+    js, cust_timeout_count = _cust_timeout_pat.subn(r'\g<1>6E4\g<2>', js)
+    if cust_timeout_count:
+        logger.info(f"Patched {cust_timeout_count} customization RPC timeout(s) (15s → 60s)")
+
+    _ws_probe_pat = re.compile(
+        r'(Error\("no frames for )7000(ms and ping unanswered; closing socket"\)\)\)\},)(?:5E3|5000)(\)\}else [A-Za-z0-9_$]+\([A-Za-z0-9_$]+\)\},)(?:2E3|2000)(\)\})'
+    )
+    js, ws_probe_count = _ws_probe_pat.subn(r'\g<1>120000\g<2>9E4\g<3>3E4\g<4>', js, count=1)
+    if ws_probe_count:
+        logger.info("Patched WebSocket liveness probe timeout (7s → 120s)")
+
     with open(main_js_path, "w", encoding="utf-8") as f:
         f.write(js)
 
@@ -2570,7 +2662,7 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     ]
     if ls_bin is not None:
         try:
-            ls_st = Path(ls_bin).stat()
+            ls_st = resolve_real_language_server(Path(ls_bin)).stat()
             marker_lines.append(f"ls_size={ls_st.st_size}")
             marker_lines.append(f"ls_mtime_ns={ls_st.st_mtime_ns}")
         except Exception:
@@ -2581,7 +2673,7 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     return True
 
 
-WEB_BUNDLE_PATCH_VERSION = "2026-12-07-ls-stat-v2"
+WEB_BUNDLE_PATCH_VERSION = "2026-12-19-mendel-v9"
 
 
 def is_bundle_patched(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
@@ -2598,7 +2690,7 @@ def is_bundle_patched(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
         marker_text = marker.read_text(encoding="utf-8", errors="ignore")
         if ls_bin is not None:
             try:
-                ls_st = Path(ls_bin).stat()
+                ls_st = resolve_real_language_server(Path(ls_bin)).stat()
                 if (
                     f"ls_size={ls_st.st_size}" not in marker_text
                     or f"ls_mtime_ns={ls_st.st_mtime_ns}" not in marker_text
@@ -2992,12 +3084,13 @@ def prepare_patched_web_bundle(
     Synchronizes runtime proxy mode (direct vs proxy) so only available models are shown.
     """
     target_dir = bundle_dir or DEFAULT_BUNDLE_DIR
+    real_ls = resolve_real_language_server(ls_bin)
 
-    if force or not is_bundle_patched(target_dir, ls_bin=ls_bin):
+    if force or not is_bundle_patched(target_dir, ls_bin=real_ls):
         logger.info(f"Extracting and patching Web UI bundle to: {target_dir}")
-        if not extract_web_bundle(ls_bin, target_dir):
-            raise RuntimeError(f"Failed to extract web bundle from {ls_bin}")
-        if not patch_web_bundle(target_dir, ls_bin=ls_bin):
+        if not extract_web_bundle(real_ls, target_dir):
+            raise RuntimeError(f"Failed to extract web bundle from {real_ls}")
+        if not patch_web_bundle(target_dir, ls_bin=real_ls):
             raise RuntimeError(f"Failed to apply patches to web bundle in {target_dir}")
         logger.info("Web UI bundle successfully prepared and patched.")
     else:
@@ -3016,12 +3109,7 @@ def prepare_patched_web_bundle(
 def binary_supports_web_bundle(ls_bin: Path) -> bool:
     """Checks if the language_server binary supports the -web_bundle_path flag."""
     try:
-        from agy_proxy.patcher import is_wrapper_script
-        real_bin = ls_bin
-        if is_wrapper_script(ls_bin):
-            cand = ls_bin.parent / f"{ls_bin.name}.real"
-            if cand.is_file():
-                real_bin = cand
+        real_bin = resolve_real_language_server(ls_bin)
         if not real_bin.is_file():
             return True
         with open(real_bin, "rb") as f:
@@ -3031,19 +3119,22 @@ def binary_supports_web_bundle(ls_bin: Path) -> bool:
         return True
 
 
-def mint_bootstrap_token(port: int, csrf_token: str) -> Optional[str]:
+def mint_bootstrap_token(port: int, csrf_token: str, use_https: bool = False) -> Optional[str]:
     """
-    Mints single-use UI bootstrap token via POST https://127.0.0.1:<port>/auth/mint.
+    Mints single-use UI bootstrap token via POST http(s)://127.0.0.1:<port>/auth/mint.
     Required for modern Antigravity Web bundles (AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP=1).
     """
     import ssl
     import urllib.request
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    scheme = "https" if use_https else "http"
+    ctx = None
+    if use_https:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     try:
         req = urllib.request.Request(
-            f"https://127.0.0.1:{port}/auth/mint",
+            f"{scheme}://127.0.0.1:{port}/auth/mint",
             data=b"{}",
             headers={
                 "Content-Type": "application/json",
@@ -3053,7 +3144,7 @@ def mint_bootstrap_token(port: int, csrf_token: str) -> Optional[str]:
         )
         with urllib.request.urlopen(req, context=ctx, timeout=3.0) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data.get("token")
+            return data.get("bootstrapToken") or data.get("token")
     except Exception as e:
         logger.debug("Failed minting UI bootstrap token: %s", e)
         return None
@@ -3068,17 +3159,24 @@ def build_web_args(
     direct: bool = False,
     web_bundle_path: Optional[Path | str] = None,
     exit_on_stdin_close: bool = False,
+    use_https: bool = False,
 ) -> List[str]:
     """Constructs command line arguments for running language_server in standalone Web mode."""
     token = csrf_token or get_csrf_token()
+    effective_ls = resolve_real_language_server(ls_path)
+    port_args = (
+        ["--https_server_port", str(port)]
+        if use_https
+        else ["--http_server_port", str(port), "--https_server_port", "0"]
+    )
     args = [
-        str(ls_path),
+        str(effective_ls),
         "--standalone",
         "--override_ide_name", "antigravity",
         "--subclient_type", "hub",
         "--override_ide_version", ide_version,
         "--override_user_agent_name", "antigravity",
-        "--https_server_port", str(port),
+        *port_args,
         "--csrf_token", token,
         "--app_data_dir", "antigravity",
         "--enable_sidecars",
@@ -3100,10 +3198,10 @@ def build_web_args(
         ])
 
     if web_bundle_path:
-        if binary_supports_web_bundle(Path(ls_path)):
+        if binary_supports_web_bundle(effective_ls):
             args.extend(["--web_bundle_path", str(web_bundle_path)])
         else:
-            logger.warning(f"Language server binary at {ls_path} does not support --web_bundle_path; skipping custom web bundle.")
+            logger.warning(f"Language server binary at {effective_ls} does not support --web_bundle_path; skipping custom web bundle.")
 
     return args
 
@@ -3172,6 +3270,7 @@ def open_browser_async(
     force: bool = False,
     port: Optional[int] = None,
     csrf_token: Optional[str] = None,
+    use_https: Optional[bool] = None,
 ):
     """Opens the specified URL in a web browser in a background daemon thread with tab spam protection and token minting."""
     if not force and not can_open_browser():
@@ -3182,11 +3281,12 @@ def open_browser_async(
     def _open():
         time.sleep(delay)
         target_url = url
+        effective_https = url.startswith("https://") if use_https is None else bool(use_https)
         if csrf_token:
             tok = None
             if port:
                 for _ in range(6):
-                    tok = mint_bootstrap_token(port, csrf_token)
+                    tok = mint_bootstrap_token(port, csrf_token, use_https=effective_https)
                     if tok:
                         break
                     time.sleep(0.5)
@@ -3216,24 +3316,33 @@ def open_browser_async(
     t.start()
 
 
-def get_web_status(port: int = DEFAULT_WEB_PORT) -> Dict[str, Any]:
+def get_web_status(port: int = DEFAULT_WEB_PORT, use_https: Optional[bool] = None) -> Dict[str, Any]:
     """Returns complete real-time status of Antigravity Web Mode."""
     instances = get_running_instances()
     port_busy = is_port_in_use(port)
     web_pid = None
+    detected_scheme: Optional[str] = None
 
     for ls in instances.get("language_server_details", []):
         if ls.get("web_port") == port:
             web_pid = ls.get("pid")
+            detected_scheme = ls.get("web_scheme")
             break
         elif ls.get("standalone") and port_busy and web_pid is None:
             web_pid = ls.get("pid")
+            detected_scheme = ls.get("web_scheme")
 
     is_running = port_busy
+    if is_running and detected_scheme in ("http", "https"):
+        scheme = detected_scheme
+    else:
+        scheme = "https" if use_https else "http"
+
     return {
         "status": "running" if is_running else "stopped",
         "port": port,
-        "url": f"https://127.0.0.1:{port}/",
+        "scheme": scheme,
+        "url": f"{scheme}://127.0.0.1:{port}/",
         "pid": web_pid if is_running else None,
         "electron_running": instances.get("electron_running", False),
         "electron_pids": instances.get("electron_pids", []),
@@ -3400,6 +3509,7 @@ def launch_antigravity_web(
     use_hub: bool = False,
     workdir: Optional[str | Path] = None,
     quiet: bool = False,
+    use_https: bool = False,
 ) -> int:
     """
     Main entry point for starting Antigravity in browser Web Mode.
@@ -3422,6 +3532,7 @@ def launch_antigravity_web(
             console.print("Please install Antigravity or specify the path via [bold cyan]--ls-path /path/to/binary[/bold cyan] or [bold cyan]-e /path/to/editor[/bold cyan].")
             console.print("You can also configure it permanently with: [bold cyan]agy-proxy config set ls-path <PATH>[/bold cyan]")
             return 1
+        resolved_ls = resolve_real_language_server(resolved_ls)
         os.environ["ANTIGRAVITY_HARNESS_PATH"] = str(resolved_ls)
         patch_webm_encoder(resolved_ls)
 
@@ -3473,9 +3584,11 @@ def launch_antigravity_web(
     running_standalone_details = [
         ls for ls in instances.get("language_server_details", []) if ls.get("standalone")
     ]
+    scheme = "https" if use_https else "http"
     should_restart_for_mode_switch = False
     if running_standalone_details and is_port_in_use(port, host):
         cmd_str = running_standalone_details[0].get("cmd", "")
+        existing_scheme = running_standalone_details[0].get("web_scheme")
         m_ep = re.search(r"-cloud_code_endpoint=(\S+)", cmd_str)
         existing_ep = m_ep.group(1).rstrip("/") if m_ep else ""
         existing_points_to_local_proxy = bool(
@@ -3484,7 +3597,10 @@ def launch_antigravity_web(
         desired_points_to_proxy = proxy_alive and not direct
         desired_ep = (effective_proxy_url or "").rstrip("/")
 
-        if existing_points_to_local_proxy and not desired_points_to_proxy:
+        if existing_scheme and existing_scheme != scheme:
+            console.print(f"[bold yellow]🔄 Web protocol changed ({existing_scheme.upper()} → {scheme.upper()}). Auto-restarting Antigravity Web...[/bold yellow]")
+            should_restart_for_mode_switch = True
+        elif existing_points_to_local_proxy and not desired_points_to_proxy:
             console.print("[bold yellow]🔄 Stale instance detected (pointing to offline proxy). Auto-restarting in Direct Google Mode...[/bold yellow]")
             should_restart_for_mode_switch = True
         elif not existing_points_to_local_proxy and desired_points_to_proxy:
@@ -3505,14 +3621,14 @@ def launch_antigravity_web(
         instances = get_running_instances()
 
     # Check if port is already in use
-    url = f"https://{host}:{port}/"
+    url = f"{scheme}://{host}:{port}/"
     if is_port_in_use(port, host):
         console.print(f"[bold yellow]⚠️  Port {port} is already in use.[/bold yellow]")
         if instances.get("language_server_running"):
             console.print(f"[bold green]✓ Antigravity Web is already running at:[/bold green] [bold cyan]{url}[/bold cyan]")
             if should_open:
                 console.print("🌐 Opening web browser...")
-                open_browser_async(url, browser_name=browser, delay=0.5, port=port, csrf_token=get_csrf_token())
+                open_browser_async(url, browser_name=browser, delay=0.5, port=port, csrf_token=get_csrf_token(), use_https=use_https)
             return 0
         else:
             console.print(f"[bold red]❌ Port {port} is occupied by another process. Please choose a different port with --port <number> or use --restart.[/bold red]")
@@ -3552,6 +3668,7 @@ def launch_antigravity_web(
             direct=direct,
             web_bundle_path=target_bundle,
             exit_on_stdin_close=not detach,
+            use_https=use_https,
         )
 
     if not quiet:
@@ -3570,7 +3687,7 @@ def launch_antigravity_web(
 
     # Launch browser after delay only if requested
     if should_open:
-        open_browser_async(url, browser_name=browser, delay=2.5, port=port, csrf_token=token)
+        open_browser_async(url, browser_name=browser, delay=2.5, port=port, csrf_token=token, use_https=use_https)
 
     # Proactively sync active primary OAuth session to standalone web token if missing or invalid
     try:

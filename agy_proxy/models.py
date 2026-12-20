@@ -95,6 +95,17 @@ MODEL_ALIASES: dict[str, str] = {
     "gemini-4-carbon-disabled": "gemini-4-carbon-high",
     "carbon": "gemini-4-carbon-high",
 
+    # Gemini Helium (v2.42.0 CloudCode models)
+    "gemini-helium": "gemini-helium-high",
+    "gemini-helium-high": "gemini-helium-high",
+    "gemini-helium-medium": "gemini-helium-medium",
+    "gemini-helium-low": "gemini-helium-low",
+    "gemini-helium-xhigh": "gemini-helium-xhigh",
+    "gemini-helium-tiered-high": "gemini-helium-tiered-high",
+    "gemini-helium-tiered-xhigh": "gemini-helium-tiered-xhigh",
+    "gemini-helium-disabled": "gemini-helium-high",
+    "helium": "gemini-helium-high",
+
     # Antigravity Orchestrator & Worker (v2.31.0 / v2.34.0 CloudCode models)
     "gemini-pro-orchestrator": "gemini-pro-orchestrator",
     "gemini-pro-orchestrator-argon": "gemini-pro-orchestrator-argon",
@@ -1808,11 +1819,11 @@ ARGON_MODELS: set[str] = {
 
 
 def is_argon_model(model_name: str | None) -> bool:
-    """Checks whether the requested model is a Gemini 4 Neon, Argon, Carbon, or Hydrogen variant."""
+    """Checks whether the requested model is a Gemini 4 Neon, Argon, Carbon, Hydrogen, or Helium variant."""
     if not model_name or model_name.lower() in ("default", "gemini", "gemini-flash", "gemini-pro", "3p", "claude"):
         return False
     norm = normalize_model_name(model_name)
-    return "argon" in norm or "carbon" in norm or "hydrogen" in norm or "neon" in norm
+    return "argon" in norm or "carbon" in norm or "hydrogen" in norm or "neon" in norm or "helium" in norm
 
 
 def is_neon_model(model_name: str | None) -> bool:
@@ -1839,8 +1850,16 @@ def is_carbon_model(model_name: str | None) -> bool:
     return "carbon" in norm
 
 
+def is_helium_model(model_name: str | None) -> bool:
+    """Checks whether the requested model is a Gemini Helium variant."""
+    if not model_name:
+        return False
+    norm = normalize_model_name(model_name)
+    return "helium" in norm
+
+
 def resolve_cloudcode_argon_model(model_name: str) -> str:
-    """Maps bare 'gemini-4-neon' to 'gemini-4-neon-medium', bare 'gemini-4-argon' (or '-disabled') to 'gemini-4-argon-high', carbon to 'gemini-4-carbon-disabled', and hydrogen to 'gemini-4-hydrogen-medium'."""
+    """Maps bare 'gemini-4-neon' to 'gemini-4-neon-medium', bare 'gemini-4-argon' (or '-disabled') to 'gemini-4-argon-high', carbon to 'gemini-4-carbon-disabled', hydrogen to 'gemini-4-hydrogen-medium', and helium to 'gemini-helium-high'."""
     if model_name in ("gemini-4-neon", "gemini-4-neon-disabled"):
         return "gemini-4-neon-medium"
     if model_name in ("gemini-4-argon", "gemini-4-argon-disabled"):
@@ -1849,6 +1868,8 @@ def resolve_cloudcode_argon_model(model_name: str) -> str:
         return "gemini-4-carbon-disabled"
     if model_name in ("gemini-4-hydrogen", "gemini-4-hydrogen-disabled"):
         return "gemini-4-hydrogen-medium"
+    if model_name in ("gemini-helium", "gemini-helium-disabled"):
+        return "gemini-helium-high"
     return model_name
 
 
@@ -1908,7 +1929,7 @@ class ThinkingLevel(str, Enum):
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
-    EXTRA_HIGH = "extra_high"
+    EXTRA_HIGH = "xhigh"
     MAX = "max"
     MODEL_DEFAULT = "model_default"
 

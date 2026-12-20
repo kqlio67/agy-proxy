@@ -135,6 +135,32 @@ class AntigravityOAuthSession(AccountSession):
                             "(credential store entry missing); re-add the account instead of retrying."
                         )
                     resp = await client.post(OAUTH_TOKEN_URL, data=data, timeout=30.0)
+                    if resp.status_code == 401 and "unauthorized_client" in (resp.text or "").lower():
+                        alt_is_gcp = self.client_id != GCP_TOS_CLIENT_ID
+                        alt_cid = GCP_TOS_CLIENT_ID if alt_is_gcp else DEFAULT_CLIENT_ID
+                        alt_csec = GCP_TOS_CLIENT_SECRET if alt_is_gcp else DEFAULT_CLIENT_SECRET
+                        alt_data = {
+                            **data,
+                            "client_id": alt_cid,
+                            "client_secret": alt_csec,
+                        }
+                        logger.warning(
+                            "[%s] OAuth client_id mismatch (unauthorized_client); retrying refresh with %s client...",
+                            self.email,
+                            "GCP ToS" if alt_is_gcp else "default consumer",
+                        )
+                        alt_resp = await client.post(OAUTH_TOKEN_URL, data=alt_data, timeout=30.0)
+                        if alt_resp.status_code == 200:
+                            resp = alt_resp
+                            self.client_id = alt_cid
+                            self.client_secret = alt_csec
+                            self.is_gcp_tos = alt_is_gcp
+                            logger.info(
+                                "[%s] Recovered OAuth refresh using %s client_id (is_gcp_tos=%s).",
+                                self.email,
+                                "GCP ToS" if alt_is_gcp else "default consumer",
+                                alt_is_gcp,
+                            )
                     if resp.status_code != 200:
                         logger.error("[%s] Token refresh failed [%d]: %s", self.email, resp.status_code, resp.text)
                         exc = RuntimeError(f"Token refresh failed ({resp.status_code}): {resp.text}")
@@ -462,6 +488,7 @@ class AntigravityOAuthSession(AccountSession):
             is_hydrogen_model,
             is_neon_model,
             is_carbon_model,
+            is_helium_model,
             is_deepagent_model,
             is_gemini_web_model,
             resolve_cloudcode_argon_model,
@@ -500,7 +527,8 @@ class AntigravityOAuthSession(AccountSession):
             any(sub in (g.get("displayName") or "").lower() for sub in ("claude", "gpt", "3p", "anthropic", "sonnet", "opus"))
             for g in qs_groups
         )
-        is_starter_tier = (
+        has_known_tier = bool(getattr(self, "tier_info", None) or getattr(self, "licenses", None))
+        is_starter_tier = has_known_tier and (
             self.tier_id in ("free-tier", "g1-plus-tier")
             or self.tier_badge in ("Free Tier", "Antigravity Starter Quota")
         )
@@ -511,6 +539,8 @@ class AntigravityOAuthSession(AccountSession):
                 return True
             if avail:
                 return norm in enabled_avail_keys or has_enabled_5_5_in_avail
+            if is_starter_tier:
+                return False
             if qs_groups and not qs_has_3p:
                 return False
             # For unconfirmed accounts with no catalog fetched yet: allow trying unless marked unsupported
@@ -523,6 +553,8 @@ class AntigravityOAuthSession(AccountSession):
                     return True
                 if not has_enabled_3p_in_avail:
                     return False
+            if is_starter_tier:
+                return False
             if has_5_5:
                 return False
             if qs_groups and not qs_has_3p:
@@ -532,6 +564,8 @@ class AntigravityOAuthSession(AccountSession):
         # 4b. Other 3P/Claude models when catalog or quota summary explicitly shows Gemini-only (e.g. free tier)
         if is_3p_model(norm):
             if avail and norm not in enabled_avail_keys and not has_enabled_3p_in_avail:
+                return False
+            if is_starter_tier and not has_enabled_3p_in_avail:
                 return False
             if qs_groups and not qs_has_3p:
                 return False
@@ -557,11 +591,12 @@ class AntigravityOAuthSession(AccountSession):
             # When catalog is not yet populated: allow trying by default (consumer and enterprise accounts support Hydrogen)
             return True
 
-        # 5b. Gemini 4 Neon & Carbon models: first-class CloudCode models (allow trying when catalog is empty or lacks family entries)
-        if is_neon_model(norm) or is_carbon_model(norm):
+        # 5b. Gemini 4 Neon, Carbon & Helium models: first-class CloudCode models (allow trying when catalog is empty or lacks family entries)
+        if is_neon_model(norm) or is_carbon_model(norm) or is_helium_model(norm):
             if str(model_name).strip().lower() in (
                 "gemini-4-neon-disabled",
                 "gemini-4-carbon-disabled",
+                "gemini-helium-disabled",
             ):
                 return False
             if avail:
@@ -581,11 +616,23 @@ class AntigravityOAuthSession(AccountSession):
                     )
                     if is_neon_model(norm)
                     else (
-                        "gemini-4-carbon-high",
-                        "gemini-4-carbon-medium",
-                        "gemini-4-carbon-low",
-                        "gemini-4-carbon-xhigh",
-                        "gemini-4-carbon",
+                        (
+                            "gemini-4-carbon-high",
+                            "gemini-4-carbon-medium",
+                            "gemini-4-carbon-low",
+                            "gemini-4-carbon-xhigh",
+                            "gemini-4-carbon",
+                        )
+                        if is_carbon_model(norm)
+                        else (
+                            "gemini-helium-high",
+                            "gemini-helium-medium",
+                            "gemini-helium-low",
+                            "gemini-helium-xhigh",
+                            "gemini-helium-tiered-high",
+                            "gemini-helium-tiered-xhigh",
+                            "gemini-helium",
+                        )
                     )
                 )
                 present = [m for m in variants if m in avail]
@@ -796,7 +843,8 @@ class AntigravityOAuthSession(AccountSession):
         no_3p_in_qs = bool(qs_groups) and not found_3p
         no_3p_in_avail = bool(avail) and not has_3p_in_avail and not effective_supports_5_5
         has_fetched_tier = bool(getattr(self, "tier_info", None) or getattr(self, "licenses", None))
-        is_starter_tier = (
+        has_known_tier = bool(getattr(self, "tier_info", None) or getattr(self, "licenses", None))
+        is_starter_tier = has_known_tier and (
             self.tier_id in ("free-tier", "g1-plus-tier")
             or self.tier_badge in ("Free Tier", "Antigravity Starter Quota")
         )

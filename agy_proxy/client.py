@@ -34,7 +34,6 @@ from agy_proxy.models import (
     normalize_model_name,
     DEFAULT_MODEL,
     is_claude_5_5_model,
-    get_claude_fallback_model,
 )
 from agy_proxy.compactor import (
     GOOGLE_CASCADE_CHECKPOINTER_PROMPT,
@@ -1183,59 +1182,6 @@ class CloudCodeClient:
 
         # If all accounts failed
         if last_error:
-            if is_claude_5_5_model(model_name):
-                status_code = getattr(getattr(last_error, "response", None), "status_code", None)
-                is_recoverable = (
-                    status_code in (404, 429)
-                    or "not found" in str(last_error).lower()
-                    or "404" in str(last_error)
-                    or "429" in str(last_error)
-                    or "quota" in str(last_error).lower()
-                )
-                if is_recoverable:
-                    fallback_m = get_claude_fallback_model(model_name)
-                    reason_msg = "reached quota limits (HTTP 429)" if status_code == 429 or "429" in str(last_error) else "is not enabled (HTTP 404)"
-                    logger.warning(
-                        "[Model Fallback] ⚠️ Claude 5.5 (%s) %s across accounts in the pool. 🔄 Auto-falling back to Claude 4.6 (%s) so generation continues without error!",
-                        model_name,
-                        reason_msg,
-                        fallback_m,
-                    )
-                    logger.info("[Model Fallback] %s active (Antigravity CloudCode - Fallback from %s)", fallback_m, model_name)
-
-                    def fb_payload_builder(proj: str):
-                        base = payload_builder_fn(proj)
-                        if isinstance(base, dict):
-                            p_copy = copy.deepcopy(base)
-                            p_copy["model"] = fallback_m
-                            if "request" in p_copy and isinstance(p_copy["request"], dict):
-                                p_copy["request"]["model"] = fallback_m
-                                if "thinkingConfig" in p_copy["request"] and isinstance(p_copy["request"]["thinkingConfig"], dict):
-                                    p_copy["request"]["thinkingConfig"].pop("thinkingLevel", None)
-                                if "generationConfig" in p_copy["request"] and isinstance(p_copy["request"]["generationConfig"], dict):
-                                    gc = p_copy["request"]["generationConfig"]
-                                    if "thinkingConfig" in gc and isinstance(gc["thinkingConfig"], dict):
-                                        gc["thinkingConfig"].pop("thinkingLevel", None)
-                            return p_copy
-                        return base
-
-                    async for chunk in self._post_sse_stream_with_failover(
-                        endpoint,
-                        fb_payload_builder,
-                        model_name=fallback_m,
-                        timeout=timeout,
-                        session_key=session_key,
-                        specific_account_id=specific_account_id,
-                        client_path=client_path,
-                        is_streaming=is_streaming,
-                        is_subcall=True,
-                    ):
-                        yield chunk
-                    if not is_subcall:
-                        recorded = True
-                    logger.info("[Model Fallback] ✅ Fallback to %s succeeded! Generation completed seamlessly.", fallback_m)
-                    return
-
             from agy_proxy.models import is_claude_4_6_model, get_claude_5_5_upgrade_model
             if is_claude_4_6_model(model_name):
                 last_err_str = str(last_error).lower()
