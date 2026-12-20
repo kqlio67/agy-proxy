@@ -175,10 +175,6 @@ if [ "${AGY_RECONNECT:-0}" = "1" ]; then
         done
 
         if [ "$ready" -eq 1 ]; then
-            if [ "${START_WEB:-0}" -eq 1 ]; then
-                echo -e "\n\033[0;36m[agy-proxy]\033[0m \033[1;36m🌐 Starting Antigravity Web Mode alongside proxy...\033[0m" >&2
-                "$PYTHON_BIN" -m agy_proxy.cli web --detach >/dev/null 2>&1 || true
-            fi
             current_pids=$(get_ls_pids)
             for pid in $current_pids; do
                 if is_direct_or_old_ls "$pid" "$PROXY_PORT"; then
@@ -188,19 +184,6 @@ if [ "${AGY_RECONNECT:-0}" = "1" ]; then
                 fi
             done
         fi
-    ) &
-    WATCHER_PID=$!
-elif [ "${START_WEB:-0}" -eq 1 ]; then
-    (
-        for i in {1..40}; do
-            if curl -sf --max-time 1 "${CHECK_URL}/health" >/dev/null 2>&1 || \
-               curl -sf --max-time 1 "${CHECK_URL}/api/info" >/dev/null 2>&1; then
-                echo -e "\n\033[0;36m[agy-proxy]\033[0m \033[1;36m🌐 Starting Antigravity Web Mode alongside proxy...\033[0m" >&2
-                "$PYTHON_BIN" -m agy_proxy.cli web --detach >/dev/null 2>&1 || true
-                break
-            fi
-            sleep 0.25
-        done
     ) &
     WATCHER_PID=$!
 fi
@@ -225,6 +208,9 @@ fi
 CLEANED_UP=0
 # Graceful stop for watcher mode: stop background jobs cleanly
 cleanup_on_stop() {
+    # Immediately disarm signal traps to prevent re-entrant SIGINT (^C^C) from
+    # corrupting GNU Bash's function frame stack (pop_var_context bug).
+    trap - EXIT INT TERM
     if [ "$CLEANED_UP" -eq 1 ]; then
         return
     fi

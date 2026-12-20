@@ -216,11 +216,14 @@ class AntigravityOAuthSession(AccountSession):
 
     async def get_auth_headers(self) -> dict[str, str]:
         token = await self.get_valid_token()
-        return {
+        headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "User-Agent": USER_AGENT,
         }
+        if (getattr(self, "auth_method", "consumer") or "consumer") == "consumer":
+            headers["X-Aicode-Account-Track"] = "consumer"
+        return headers
 
     async def fetch_user_info(self) -> dict[str, Any]:
         """Fetches Google user info (email, name, picture)."""
@@ -298,6 +301,31 @@ class AntigravityOAuthSession(AccountSession):
 
         return self.project_id
 
+    @staticmethod
+    def _extract_validation_url(body_or_text: Any) -> str | None:
+        """Extracts Google's account verification URL from a VALIDATION_REQUIRED 403 response."""
+        data = body_or_text
+        if isinstance(body_or_text, str):
+            import json
+            try:
+                data = json.loads(body_or_text)
+            except Exception:
+                return None
+        if not isinstance(data, dict):
+            return None
+        details = data.get("error", {}).get("details", [])
+        if not isinstance(details, list):
+            return None
+        for detail in details:
+            if not isinstance(detail, dict):
+                continue
+            meta = detail.get("metadata")
+            if isinstance(meta, dict):
+                url = meta.get("validation_url")
+                if isinstance(url, str) and url.startswith("http"):
+                    return url
+        return None
+
     async def onboard_user(self, tier_id: str = "free-tier") -> bool:
         """
         Enrolls/onboards account into Gemini Code Assist (aicode-consumers project).
@@ -315,7 +343,11 @@ class AntigravityOAuthSession(AccountSession):
             if resp.status_code in (200, 409):
                 logger.info("[%s] Successfully onboarded to %s in %s (status %d)", self.email, tier_id, self.project_id, resp.status_code)
                 return True
-            logger.warning("[%s] onboardUser returned %d: %s", self.email, resp.status_code, resp.text[:200])
+            val_url = self._extract_validation_url(resp.text)
+            if val_url:
+                logger.warning("[%s] onboardUser returned %d (verification required). Verify account here: %s", self.email, resp.status_code, val_url)
+            else:
+                logger.warning("[%s] onboardUser returned %d: %s", self.email, resp.status_code, resp.text[:200])
         except Exception as e:
             logger.debug("[%s] onboardUser failed: %s", self.email, e)
         return False
@@ -435,6 +467,9 @@ class AntigravityOAuthSession(AccountSession):
                     self.disabled_reason = "TOS_VIOLATION: Service disabled by Google"
                     self.quota_summary = {"error": "TOS_VIOLATION"}
                     return self.quota_summary
+                val_url = self._extract_validation_url(body)
+                if val_url:
+                    logger.warning("[%s] Account verification required (403). Verify account here: %s", self.email, val_url)
         except Exception as e:
             logger.debug("[%s] retrieveUserQuotaSummary error: %s", self.email, e)
         return self.quota_summary
@@ -723,9 +758,59 @@ class AntigravityOAuthSession(AccountSession):
             for group in qs_groups:
                 g_name = (group.get("displayName") or "").lower()
                 buckets = group.get("buckets", [])
+                bucket_ids = [str(b.get("bucketId", "")).lower() for b in buckets]
+                has_3p_bucket = any(
+                    any(sub in bid for sub in ("claude", "gpt", "3p", "anthropic", "sonnet", "opus"))
+                    for bid in bucket_ids
+                )
+                has_gemini_bucket = any(
+                    "gemini" in bid and "argon" not in bid
+                    for bid in bucket_ids
+                )
+                if has_3p_bucket and has_gemini_bucket:
+                    def _apply_bucket_min(target_key: str, b_list: list[dict[str, Any]]) -> None:
+                        valid = [b for b in b_list if "remainingFraction" in b]
+                        if not valid:
+                            return
+                        min_b = min(valid, key=lambda x: float(x.get("remainingFraction", 1.0)))
+                        frac = max(0.0, min(1.0, float(min_b.get("remainingFraction", 1.0))))
+                        desc = min_b.get("description") or group.get("description", "")
+                        res[target_key]["fraction"] = frac
+                        res[target_key]["percent"] = round(frac * 100, 2)
+                        res[target_key]["reset_time"] = min_b.get("resetTime")
+                        res[target_key]["description"] = desc
+                        win_payload = {
+                            "fraction": frac,
+                            "percent": round(frac * 100, 2),
+                            "reset_time": min_b.get("resetTime"),
+                            "description": desc,
+                        }
+                        res[target_key]["5h"] = dict(win_payload)
+                        res[target_key]["weekly"] = dict(win_payload)
+
+                    gemini_bs = [
+                        b for b in buckets
+                        if "gemini" in str(b.get("bucketId", "")).lower()
+                        and "argon" not in str(b.get("bucketId", "")).lower()
+                    ]
+                    tp_bs = [
+                        b for b in buckets
+                        if any(sub in str(b.get("bucketId", "")).lower() for sub in ("claude", "gpt", "3p", "anthropic", "sonnet", "opus"))
+                    ]
+                    argon_bs = [b for b in buckets if "argon" in str(b.get("bucketId", "")).lower()]
+                    _apply_bucket_min("gemini", gemini_bs)
+                    if tp_bs:
+                        found_3p = True
+                        res["3p"]["available"] = True
+                        _apply_bucket_min("3p", tp_bs)
+                    if argon_bs:
+                        res["argon"]["has_dedicated_bucket"] = True
+                        _apply_bucket_min("argon", argon_bs)
+                    continue
+
                 is_argon_grp = (
                     "argon" in g_name
-                    or any("argon" in str(b.get("bucketId", "")).lower() for b in buckets)
+                    or any("argon" in bid for bid in bucket_ids)
                 )
                 if is_argon_grp:
                     key = "argon"

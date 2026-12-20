@@ -125,8 +125,16 @@ class AIStudioApiKeySession(AccountSession):
 
     def is_model_supported(self, model_name: str) -> bool:
         """Google AI Studio API Key accounts only support Gemini models, never Claude, 3P, or Gemini Web Argon models."""
-        from agy_proxy.models import is_3p_model, is_argon_model, is_helium_model, is_hydrogen_model
-        if is_3p_model(model_name) or (is_argon_model(model_name) and not is_hydrogen_model(model_name) and not is_helium_model(model_name)):
+        from agy_proxy.models import is_3p_model, is_argon_model, is_helium_model, is_hydrogen_model, is_neon_model
+        raw = str(model_name or "").strip().lower()
+        if raw.startswith("aistudio/"):
+            return not is_3p_model(raw[len("aistudio/"):])
+        if is_3p_model(model_name) or (
+            is_argon_model(model_name)
+            and not is_hydrogen_model(model_name)
+            and not is_helium_model(model_name)
+            and not is_neon_model(model_name)
+        ):
             return False
         return True
 

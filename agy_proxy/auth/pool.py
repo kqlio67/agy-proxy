@@ -1293,7 +1293,10 @@ class AccountPool:
         is_g4_cloudcode = (not is_web) and (
             is_hydrogen_model(norm_model) or is_neon_model(norm_model) or is_carbon_model(norm_model) or is_helium_model(norm_model)
         )
-        if is_web:
+        is_aistudio = str(model or "").strip().lower().startswith("aistudio/")
+        if is_aistudio:
+            active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "api_key"]
+        elif is_web:
             active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "gemini_web"]
         elif is_g4_cloudcode:
             # Non-web Gemini 4 Neon/Carbon/Hydrogen models must route to CloudCode OAuth,
@@ -1355,7 +1358,6 @@ class AccountPool:
                 active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") != "gemini_web"]
 
         # For Claude 5.5 models: prioritize confirmed accounts first, or auto-fallback to 4.6
-        is_aistudio = str(model or "").strip().lower().startswith("aistudio/")
         is_c55 = is_claude_5_5_model(norm_model)
         if is_c55:
             confirmed = [
@@ -1495,6 +1497,9 @@ class AccountPool:
         if is_aistudio:
             # Explicit Google AI Studio model request (aistudio/<model>): only route to enabled API key accounts
             active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "api_key"]
+            available = [acc for acc in available if getattr(acc, "auth_method", "") == "api_key"]
+            if not available and active_pool:
+                available = list(active_pool)
             auth_priority = {"api_key": 0, "consumer": 1, "gemini_web": 2}
         elif is_web:
             # For Gemini Web models, gemini_web browser session is the native engine
@@ -1511,7 +1516,7 @@ class AccountPool:
             preferred_account_id
             and any(a.account_id == preferred_account_id for a in available)
             and (allow_web_preferred or not any(getattr(a, "auth_method", "") == "gemini_web" and a.account_id == preferred_account_id for a in available))
-            and (not has_healthy_oauth or not any(getattr(a, "auth_method", "") == "api_key" and a.account_id == preferred_account_id for a in available))
+            and (is_aistudio or not has_healthy_oauth or not any(getattr(a, "auth_method", "") == "api_key" and a.account_id == preferred_account_id for a in available))
         ):
             preferred = [a for a in available if a.account_id == preferred_account_id]
             rest = [a for a in available if a.account_id != preferred_account_id]
@@ -2496,7 +2501,7 @@ class AuthManager:
 
     async def close(self):
         for acc in self.pool.accounts.values():
-            await acc.close()
+            await acc.close(force=True)
 
     async def refresh_access_token(self, force: bool = False) -> str:
         return await self.primary_account.refresh_access_token(force=force)

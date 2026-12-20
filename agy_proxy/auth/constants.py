@@ -48,7 +48,7 @@ _os_name = "darwin" if platform.system().lower() == "darwin" else "linux"
 _arch_name = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "amd64"
 USER_AGENT = os.environ.get(
     "AGY_USER_AGENT",
-    f"antigravity/hub/2.42.0 (aidev_client; os_type={_os_name}; arch={_arch_name}; cl=1044616450)",
+    f"antigravity/hub/2.42.0 (aidev_client; os_type={_os_name}; arch={_arch_name}; cl=1047352452)",
 )
 
 DEFAULT_TOKEN_FILE = Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"

@@ -378,6 +378,7 @@ def sync_jetski_standalone_token(pool, token_path: Path | None = None) -> int:
             email = claims.get("email")
         auth_method = data.get("auth_method") or "consumer"
         is_gcp_tos = auth_method == "workforce" or bool(data.get("is_gcp_tos", False))
+        is_unified_file = bool(data.get("unified")) or path.name.endswith("-unified")
 
         if not refresh_token and not access_token:
             return 0
@@ -404,8 +405,11 @@ def sync_jetski_standalone_token(pool, token_path: Path | None = None) -> int:
 
         from agy_proxy.auth.base import AccountSession
 
-        client_id = GCP_TOS_CLIENT_ID if is_gcp_tos else DEFAULT_CLIENT_ID
-        client_secret = GCP_TOS_CLIENT_SECRET if is_gcp_tos else DEFAULT_CLIENT_SECRET
+        # Antigravity v2.42+ unified session files (*-unified) use GCP_TOS_CLIENT_ID (884354919052-...)
+        # even when auth_method is "consumer".
+        use_unified_client = is_gcp_tos or is_unified_file
+        client_id = GCP_TOS_CLIENT_ID if use_unified_client else DEFAULT_CLIENT_ID
+        client_secret = GCP_TOS_CLIENT_SECRET if use_unified_client else DEFAULT_CLIENT_SECRET
 
         acc = AccountSession(
             account_id=acc_id,
@@ -473,7 +477,13 @@ def _write_single_standalone_token_file(account: Any, path: Path, unified: bool 
         prev_email = data.get("id_token_email")
         if acc_email:
             data["id_token_email"] = acc_email
-        data["auth_method"] = "workforce" if getattr(account, "client_id", None) == GCP_TOS_CLIENT_ID else "consumer"
+        raw_auth_method = getattr(account, "auth_method", "consumer") or "consumer"
+        if unified:
+            # Antigravity v2.42+ unified session schema always stores "consumer" for consumer OAuth
+            # even when backed by the unified 884354919052-... client_id.
+            data["auth_method"] = raw_auth_method
+        else:
+            data["auth_method"] = "workforce" if getattr(account, "client_id", None) == GCP_TOS_CLIENT_ID else raw_auth_method
 
         import secrets
         if unified:

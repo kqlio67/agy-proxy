@@ -348,7 +348,7 @@ async def handle_auth_list():
             tier_display = "[bold magenta]Google AI Ultra[/bold magenta]"
         elif tid == "g1-pro-tier":
             tier_display = "[bold cyan]Google AI Pro[/bold cyan]"
-        elif tid == "standard-tier" or getattr(acc, "is_gcp_tos", False):
+        elif tid == "standard-tier":
             tier_display = "[blue]GCP Enterprise[/blue]"
         else:
             tier_info = getattr(acc, "tier_info", {}) or {}
@@ -2056,7 +2056,7 @@ def build_parser() -> argparse.ArgumentParser:
     auth_parser = subparsers.add_parser("auth", aliases=["accounts"], help="Manage Antigravity Google accounts in pool")
     auth_subparsers = auth_parser.add_subparsers(dest="auth_action", help="Auth action")
     auth_login_p = auth_subparsers.add_parser("login", help="Log in a Google account via browser OAuth PKCE")
-    auth_login_p.add_argument("--gcp-tos", dest="gcp_tos", action="store_true", default=False, help="Authenticate using Google Cloud ToS / Enterprise OAuth client (cloudcode-pa)")
+    auth_login_p.add_argument("--gcp-tos", dest="gcp_tos", action="store_true", default=False, help="Authenticate using Antigravity v2.42+ unified / GCP ToS OAuth client (884354919052-...)")
     auth_subparsers.add_parser("list", help="List all accounts and quotas in pool")
 
     # accounts / auth export

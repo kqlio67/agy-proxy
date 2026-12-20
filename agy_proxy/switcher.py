@@ -165,7 +165,12 @@ def format_antigravity_token_payload(account: AccountSession, unified: bool = Fa
         "expiry": expiry_iso,
     }
     raw_auth_method = getattr(account, "auth_method", "consumer") or "consumer"
-    auth_method = "workforce" if getattr(account, "client_id", None) == GCP_TOS_CLIENT_ID else raw_auth_method
+    if unified:
+        # Antigravity v2.42+ unified session schema uses auth_method="consumer" even with
+        # the unified 884354919052-... OAuth client_id.
+        auth_method = raw_auth_method
+    else:
+        auth_method = "workforce" if getattr(account, "client_id", None) == GCP_TOS_CLIENT_ID else raw_auth_method
 
     if unified:
         import secrets
@@ -261,7 +266,18 @@ async def activate_account_in_antigravity(
     for dest in destinations:
         tmp_dest: Path | None = None
         try:
-            payload = format_antigravity_token_payload(account, unified=True) if dest.name.endswith("-unified") else legacy_payload
+            is_unified_dest = dest.name.endswith("-unified")
+            if is_unified_dest and getattr(account, "client_id", None) != GCP_TOS_CLIENT_ID:
+                logger.warning(
+                    "Account %s uses legacy OAuth client_id (%s), but %s is an Antigravity v2.42+ unified slot "
+                    "that refreshes with %s. Access token will fail with unauthorized_client when it expires (~1h); "
+                    "sign in via official Antigravity IDE to obtain a unified-compatible refresh token.",
+                    account.email,
+                    getattr(account, "client_id", None) or "default",
+                    dest.name,
+                    GCP_TOS_CLIENT_ID,
+                )
+            payload = format_antigravity_token_payload(account, unified=True) if is_unified_dest else legacy_payload
             dest.parent.mkdir(parents=True, exist_ok=True)
             try:
                 os.chmod(dest.parent, 0o700)

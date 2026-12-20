@@ -997,7 +997,7 @@ def create_app(
 
         for acc in pool.accounts.values():
             try:
-                await acc.close()
+                await acc.close(force=True)
             except Exception:
                 pass
 
@@ -5693,7 +5693,7 @@ def create_app(
                 dur_ms = (time.time() - t0) * 1000
                 backend_provider = (
                     "Google AI Studio"
-                    if (getattr(acc_obj, "auth_method", None) == "aistudio" or getattr(acc_obj, "is_aistudio", False))
+                    if (getattr(acc_obj, "auth_method", None) in ("aistudio", "api_key") or getattr(acc_obj, "is_aistudio", False))
                     else "Google CloudCode"
                 )
                 prompt_tokens = 0
@@ -6531,6 +6531,157 @@ def create_app(
                         }
                     })
 
+            # ── Google AI Studio API Key handling for generation ─────────────────
+            if getattr(acc, "auth_method", "") == "api_key":
+                if not is_generation:
+                    continue
+
+                from agy_proxy.models import apply_aistudio_thinking_config
+                clean_model = CloudCodeClient._map_to_aistudio_model(
+                    req_model,
+                    getattr(acc, "available_models", {}) or {},
+                )
+
+                raw_inner = (
+                    candidate_body.get("request", candidate_body)
+                    if isinstance(candidate_body, dict)
+                    else {}
+                )
+                ai_req_body = dict(raw_inner) if isinstance(raw_inner, dict) else {}
+                if isinstance(candidate_body, dict):
+                    for inner_k in ("contents", "tools", "toolConfig", "generationConfig", "systemInstruction", "safetySettings"):
+                        if inner_k in candidate_body and inner_k not in ai_req_body:
+                            ai_req_body[inner_k] = candidate_body[inner_k]
+
+                for cc_only_k in ("sessionId", "session_id", "model", "project", "labels", "requestId", "user_prompt_id", "requestType"):
+                    ai_req_body.pop(cc_only_k, None)
+
+                if "contents" in ai_req_body and isinstance(ai_req_body["contents"], list):
+                    _sanitize_roles(ai_req_body["contents"])
+                    try:
+                        from agy_proxy.converters.common import ensure_tool_pairing_integrity
+                        ai_req_body["contents"] = ensure_tool_pairing_integrity(
+                            ai_req_body["contents"],
+                            model=clean_model,
+                        )
+                    except Exception as sanitize_err:
+                        logger.warning("[%s] Failed to sanitize AI Studio contents: %s", acc_label, sanitize_err)
+
+                if "systemInstruction" in ai_req_body:
+                    si = ai_req_body["systemInstruction"]
+                    if isinstance(si, dict) and isinstance(si.get("parts"), list):
+                        from agy_proxy.converters.common import clean_system_prompt_text
+                        for part in si["parts"]:
+                            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                                part["text"] = clean_system_prompt_text(part["text"])
+
+                from agy_proxy.converters.common import get_safety_settings
+                ai_req_body["safetySettings"] = get_safety_settings()
+                apply_aistudio_thinking_config(ai_req_body, req_model, clean_model)
+
+                is_sse_ai = query_params.get("alt") == "sse" or "alt=sse" in str(request.url) or "stream" in (action or action_path or "").lower()
+                ai_url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:streamGenerateContent?alt=sse"
+                    if is_sse_ai
+                    else f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+                )
+                tc_log = (ai_req_body.get("generationConfig") or {}).get("thinkingConfig") or {}
+                th_tag = f" [thinking={tc_log.get('thinkingLevel') or ('OFF' if tc_log.get('thinkingBudget') == 0 else 'default')}]"
+                logger.info("[%s] %s [requested: %s]%s (Google AI Studio API Key)", acc_label, clean_model, req_model, th_tag)
+
+                try:
+                    ai_headers = await acc.get_auth_headers()
+                    ai_client = await acc.get_http_client()
+                    timeout_obj = httpx.Timeout(timeout_sec, connect=20.0, read=timeout_sec, write=120.0, pool=60.0)
+                    if is_sse_ai:
+                        ai_req = ai_client.build_request("POST", ai_url, headers=ai_headers, json=ai_req_body, timeout=timeout_obj)
+                        ai_resp = await ai_client.send(ai_req, stream=True)
+                        if ai_resp.status_code != 200:
+                            await ai_resp.aread()
+                    else:
+                        ai_resp = await ai_client.post(ai_url, headers=ai_headers, json=ai_req_body, timeout=timeout_obj)
+                except Exception as ai_net_err:
+                    if not is_last:
+                        logger.warning("[%s] Google AI Studio network error (%s). Failing over...", acc_label, ai_net_err)
+                        continue
+                    return JSONResponse(status_code=502, content={"error": {"code": 502, "message": f"Google AI Studio connection error: {ai_net_err}", "status": "UNAVAILABLE"}})
+
+                if ai_resp.status_code == 429 and not is_last:
+                    from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
+                    err_hint = _extract_error_message(ai_resp)
+                    cd_dur = get_rate_limit_cooldown_seconds(ai_resp, err_message=err_hint, account=acc, model=req_model)
+                    if cd_dur <= 0:
+                        cd_dur = 60.0
+                    logger.warning("[%s] Google AI Studio 429 (%s). Failing over to next API key...", acc_label, err_hint)
+                    acc.mark_rate_limited(req_model, duration=cd_dur)
+                    if is_sse_ai:
+                        await ai_resp.aclose()
+                    continue
+
+                if ai_resp.status_code in (401, 403, 404, 500, 502, 503, 504) and not is_last:
+                    err_hint = _extract_error_message(ai_resp)
+                    logger.warning("[%s] Google AI Studio HTTP %d (%s). Failing over...", acc_label, ai_resp.status_code, err_hint)
+                    if is_sse_ai:
+                        await ai_resp.aclose()
+                    continue
+
+                if ai_resp.status_code >= 400:
+                    err_hint = _extract_error_message(ai_resp)
+                    _record_cloudcode_traffic(acc, ai_resp.status_code, err_msg=err_hint)
+                    raw_err = ai_resp.content
+                    if is_sse_ai:
+                        await ai_resp.aclose()
+                    return Response(content=raw_err, status_code=ai_resp.status_code, media_type="application/json")
+
+                acc.total_requests = getattr(acc, "total_requests", 0) + 1
+                acc.last_used_timestamp = time.time()
+                acc.last_used_model = req_model
+                acc.last_client_type = "Google AI Studio"
+
+                if is_sse_ai:
+                    async def sse_stream_aistudio():
+                        collected_tail: list[str] = []
+                        try:
+                            async for raw_line in ai_resp.aiter_lines():
+                                if raw_line.startswith("data:"):
+                                    data_str = raw_line[5:].strip()
+                                    if not data_str or data_str == "[DONE]":
+                                        continue
+                                    try:
+                                        parsed = json.loads(data_str)
+                                        if isinstance(parsed, dict) and "response" not in parsed:
+                                            wrapped = {"response": parsed}
+                                        else:
+                                            wrapped = parsed
+                                        out_line = f"data: {json.dumps(wrapped)}\n\n"
+                                        if "usageMetadata" in data_str:
+                                            collected_tail.append(data_str)
+                                        yield out_line
+                                    except Exception:
+                                        yield f"{raw_line}\n\n"
+                        finally:
+                            await ai_resp.aclose()
+                            _record_cloudcode_traffic(acc, 200, raw_text="\n".join(collected_tail))
+
+                    return StreamingResponse(
+                        sse_stream_aistudio(),
+                        media_type="text/event-stream",
+                        headers={
+                            "Content-Type": "text/event-stream",
+                            "Cache-Control": "no-cache",
+                            "Connection": "keep-alive",
+                            "X-Accel-Buffering": "no",
+                        },
+                    )
+                else:
+                    try:
+                        parsed_body = ai_resp.json()
+                    except Exception:
+                        parsed_body = {}
+                    wrapped_body = parsed_body if (isinstance(parsed_body, dict) and "response" in parsed_body) else {"response": parsed_body}
+                    _record_cloudcode_traffic(acc, 200, data_dict=wrapped_body)
+                    return JSONResponse(status_code=200, content=wrapped_body)
+
             # ── Non-gemini_web accounts: normalize web alias, wrap request, and fallback Argon if needed ──
             if getattr(acc, "auth_method", "") != "gemini_web":
                 target_m = req_model
@@ -7283,6 +7434,11 @@ def create_app(
                         return JSONResponse(status_code=200, content=cached_data)
                     else:
                         logger.error("[%s] CloudCode Error %d: %s", acc_label, resp.status_code, err_summary)
+                        if resp.status_code == 403:
+                            from agy_proxy.auth.oauth import AntigravityOAuthSession
+                            _val_url = AntigravityOAuthSession._extract_validation_url(getattr(resp, "text", ""))
+                            if _val_url:
+                                logger.warning("[%s] Account verification required. Verify here: %s", acc_label, _val_url)
                         logger.debug("[%s] CloudCode raw error response: %s", acc_label, resp.text)
 
                 # Success tracking

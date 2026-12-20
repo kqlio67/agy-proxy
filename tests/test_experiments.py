@@ -360,8 +360,8 @@ def test_enhance_list_experiments_input_immutability():
 def test_v2_26_0_updates():
     """Verify v2.29.0, v2.31.0, v2.33.0 & v2.34.0 User-Agent, experiment IDs, and experimental flags."""
     from agy_proxy.auth.constants import USER_AGENT
-    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1"))
-    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027", "1038497264", "1044351596", "1044616450"))
+    assert any(v in USER_AGENT for v in ("2.29.0", "2.31.0", "2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0"))
+    assert any(cl in USER_AGENT for cl in ("1006921819", "1013060670", "1017595969", "1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027", "1038497264", "1044351596", "1044616450", "1047352452"))
 
     payload = get_default_experiments_payload()
     exp_ids = payload["experimentIds"]
@@ -915,9 +915,9 @@ def test_v2_39_0_updates():
     from agy_proxy.web_launcher import DEFAULT_IDE_VERSION
     from agy_proxy.experiments import CURATED_EXPERIMENT_IDS, CURATED_SAFE_FLAGS
 
-    assert "2.41.1" in USER_AGENT
-    assert "cl=1044616450" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.41.1"
+    assert "2.42.0" in USER_AGENT
+    assert "cl=1047352452" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.42.0"
 
     for exp_id in (106469651, 106621671, 107226067, 107226082):
         assert exp_id in CURATED_EXPERIMENT_IDS
@@ -998,9 +998,9 @@ def test_v2_39_0_updates():
     from agy_proxy.web_launcher import DEFAULT_IDE_VERSION
     from agy_proxy.experiments import CURATED_EXPERIMENT_IDS, CURATED_SAFE_FLAGS
 
-    assert "2.41.1" in USER_AGENT
-    assert "cl=1044616450" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.41.1"
+    assert "2.42.0" in USER_AGENT
+    assert "cl=1047352452" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.42.0"
 
     for exp_id in (106469651, 106621671, 107226067, 107226082):
         assert exp_id in CURATED_EXPERIMENT_IDS
@@ -1045,8 +1045,8 @@ def test_v2_33_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1"))
-    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027", "1038497264", "1044351596", "1044616450"))
+    assert any(v in USER_AGENT for v in ("2.33.0", "2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0"))
+    assert any(cl in USER_AGENT for cl in ("1023160026", "1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027", "1038497264", "1044351596", "1044616450", "1047352452"))
 
     # 2. Curated safe flags
     v2_33_flags = [
@@ -1079,9 +1079,9 @@ def test_v2_39_0_updates():
     from agy_proxy.web_launcher import DEFAULT_IDE_VERSION
     from agy_proxy.experiments import CURATED_EXPERIMENT_IDS, CURATED_SAFE_FLAGS
 
-    assert "2.41.1" in USER_AGENT
-    assert "cl=1044616450" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.41.1"
+    assert "2.42.0" in USER_AGENT
+    assert "cl=1047352452" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.42.0"
 
     for exp_id in (106469651, 106621671, 107226067, 107226082):
         assert exp_id in CURATED_EXPERIMENT_IDS
@@ -1184,8 +1184,8 @@ def test_v2_34_0_flags_and_capabilities():
     )
 
     # 1. User-Agent
-    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1"))
-    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027", "1038497264", "1044351596", "1044616450"))
+    assert any(v in USER_AGENT for v in ("2.34.0", "2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0"))
+    assert any(cl in USER_AGENT for cl in ("1026637980", "1029194470", "1029311855", "1031268331", "1033035865", "1035709027", "1038497264", "1044351596", "1044616450", "1047352452"))
 
     # 2. Curated flags
     assert "enable-orchestrator-model-selection" in CURATED_SAFE_FLAGS
@@ -1245,9 +1245,9 @@ def test_v2_35_1_flags_and_capabilities():
         enhance_list_experiments,
     )
 
-    assert any(v in USER_AGENT for v in ("2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1"))
-    assert any(cl in USER_AGENT for cl in ("1029194470", "1029311855", "1031268331", "1033035865", "1035709027", "1038497264", "1044351596", "1044616450"))
-    assert DEFAULT_IDE_VERSION in ("2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1")
+    assert any(v in USER_AGENT for v in ("2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0"))
+    assert any(cl in USER_AGENT for cl in ("1029194470", "1029311855", "1031268331", "1033035865", "1035709027", "1038497264", "1044351596", "1044616450", "1047352452"))
+    assert DEFAULT_IDE_VERSION in ("2.35.1", "2.35.2", "2.36.0", "2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0")
     assert _BUILD_TAG.startswith(("2.35.1-", "2.35.2-", "2.36.0-", "2.37.0-"))
 
     assert 107102962 in CURATED_EXPERIMENT_IDS
@@ -1274,9 +1274,9 @@ def test_v2_39_0_updates():
     from agy_proxy.web_launcher import DEFAULT_IDE_VERSION
     from agy_proxy.experiments import CURATED_EXPERIMENT_IDS, CURATED_SAFE_FLAGS
 
-    assert "2.41.1" in USER_AGENT
-    assert "cl=1044616450" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.41.1"
+    assert "2.42.0" in USER_AGENT
+    assert "cl=1047352452" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.42.0"
 
     for exp_id in (106469651, 106621671, 107226067, 107226082):
         assert exp_id in CURATED_EXPERIMENT_IDS
@@ -1328,9 +1328,9 @@ def test_v2_35_2_flags_and_capabilities():
         enhance_list_experiments,
     )
 
-    assert any(v in USER_AGENT for v in ("2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1"))
-    assert any(cl in USER_AGENT for cl in ("1033035865", "1035709027", "1038497264", "1044351596", "1044616450"))
-    assert DEFAULT_IDE_VERSION in ("2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1")
+    assert any(v in USER_AGENT for v in ("2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0"))
+    assert any(cl in USER_AGENT for cl in ("1033035865", "1035709027", "1038497264", "1044351596", "1044616450", "1047352452"))
+    assert DEFAULT_IDE_VERSION in ("2.37.0", "2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0")
     assert _BUILD_TAG == "2.37.0-6712985268387840"
 
     assert "enable-mdm-auth-controls-and-allowed-domains" in BLOCKLIST_FLAGS
@@ -1352,9 +1352,9 @@ def test_v2_39_0_updates():
     from agy_proxy.web_launcher import DEFAULT_IDE_VERSION
     from agy_proxy.experiments import CURATED_EXPERIMENT_IDS, CURATED_SAFE_FLAGS
 
-    assert "2.41.1" in USER_AGENT
-    assert "cl=1044616450" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.41.1"
+    assert "2.42.0" in USER_AGENT
+    assert "cl=1047352452" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.42.0"
 
     for exp_id in (106469651, 106621671, 107226067, 107226082):
         assert exp_id in CURATED_EXPERIMENT_IDS
@@ -1471,9 +1471,9 @@ def test_v2_38_0_updates():
     from agy_proxy.web_launcher import DEFAULT_IDE_VERSION
     from agy_proxy.experiments import CURATED_EXPERIMENT_IDS, CURATED_SAFE_FLAGS
 
-    assert any(v in USER_AGENT for v in ("2.38.0", "2.39.0", "2.41.0", "2.41.1"))
-    assert any(cl in USER_AGENT for cl in ("cl=1035709027", "cl=1038497264", "cl=1044351596", "cl=1044616450"))
-    assert DEFAULT_IDE_VERSION in ("2.38.0", "2.39.0", "2.41.0", "2.41.1")
+    assert any(v in USER_AGENT for v in ("2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0"))
+    assert any(cl in USER_AGENT for cl in ("cl=1035709027", "cl=1038497264", "cl=1044351596", "cl=1044616450", "cl=1047352452"))
+    assert DEFAULT_IDE_VERSION in ("2.38.0", "2.39.0", "2.41.0", "2.41.1", "2.42.0")
 
     for exp_id in (1714244, 107207563, 107207573):
         assert exp_id in CURATED_EXPERIMENT_IDS
@@ -1499,9 +1499,9 @@ def test_v2_39_0_updates():
     from agy_proxy.web_launcher import DEFAULT_IDE_VERSION
     from agy_proxy.experiments import CURATED_EXPERIMENT_IDS, CURATED_SAFE_FLAGS
 
-    assert "2.41.1" in USER_AGENT
-    assert "cl=1044616450" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.41.1"
+    assert "2.42.0" in USER_AGENT
+    assert "cl=1047352452" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.42.0"
 
     for exp_id in (106469651, 106621671, 107226067, 107226082):
         assert exp_id in CURATED_EXPERIMENT_IDS
@@ -1656,9 +1656,9 @@ def test_v2_41_1_flags_and_version():
         NON_BOOL_OPTIMIZATIONS,
     )
 
-    assert "2.41.1" in USER_AGENT
-    assert "cl=1044616450" in USER_AGENT
-    assert DEFAULT_IDE_VERSION == "2.41.1"
+    assert "2.42.0" in USER_AGENT
+    assert "cl=1047352452" in USER_AGENT
+    assert DEFAULT_IDE_VERSION == "2.42.0"
     for eid in (107208446, 107208460, 107262555):
         assert eid in CURATED_EXPERIMENT_IDS
     for bflag in (

@@ -121,39 +121,95 @@ class CloudCodeClient:
     @staticmethod
     def _map_to_aistudio_model(model: str, available_models: dict[str, Any]) -> str:
         """
-        Intelligently maps Antigravity model names (e.g. gemini-3.7-flash-high)
-        to the best supported model in Google AI Studio (e.g. gemini-3.7-flash, gemini-3.6-flash, etc.).
+        Intelligently maps Antigravity / AI Studio model names (e.g. aistudio/gemini-4-hydrogen-xhigh,
+        gemini-3.7-flash-high) to the exact supported model ID in Google AI Studio.
         """
-        m = model.replace("models/", "").strip().lower()
+        m = str(model or "").strip().lower()
+        if m.startswith("aistudio/"):
+            m = m[len("aistudio/"):]
+        if m.startswith("models/"):
+            m = m[len("models/"):]
+
+        # Strip explicit thinking / routing suffixes cleanly from the end
+        base = m
+        for suffix in (
+            "-extra-high",
+            "-xhigh",
+            "-extra-low",
+            "-minimal",
+            "-medium",
+            "-med",
+            "-high",
+            "-low",
+            "-disabled",
+            "-none",
+            "-off",
+            "-tiered",
+            "-agent",
+        ):
+            if base.endswith(suffix):
+                base = base[: -len(suffix)]
+                break
+
         if not available_models:
             # Fallback sane defaults if available_models is empty
-            if "3.8" in m:
+            if "helium" in base:
+                return "gemini-helium"
+            if "hydrogen" in base:
+                return "gemini-4-hydrogen"
+            if "neon" in base:
+                return "gemini-4-neon"
+            if "carbon" in base:
+                return "gemini-4-carbon"
+            if "3.1-flash-lite" in base:
+                return "gemini-3.1-flash-lite"
+            if "3.1-pro" in base:
+                return "gemini-3.1-pro-preview"
+            if "3.8" in base:
                 return "gemini-3.8-flash"
-            if "3.7" in m:
+            if "3.7" in base:
                 return "gemini-3.7-flash"
-            if "3.6" in m:
+            if "3.6" in base:
                 return "gemini-3.6-flash"
-            if "pro" in m:
+            if "pro" in base:
                 return "gemini-3.1-pro-preview"
             return "gemini-3.8-flash"
 
         if m in available_models:
             return m
+        if base in available_models:
+            return base
 
-        # Strip suffixes
-        for suffix in ["-high", "-medium", "-low", "-extra-low", "-tiered", "-agent", "-preview"]:
-            stripped = m.replace(suffix, "")
-            if stripped in available_models:
-                return stripped
+        # Also try stripping -preview if base has it
+        if base.endswith("-preview") and base[: -len("-preview")] in available_models:
+            return base[: -len("-preview")]
+
+        # Explicit Gemini 4 / Helium families
+        if "helium" in base:
+            for cand in ("gemini-helium", "gemini-4-helium"):
+                if cand in available_models:
+                    return cand
+        if "hydrogen" in base and "gemini-4-hydrogen" in available_models:
+            return "gemini-4-hydrogen"
+        if "neon" in base and "gemini-4-neon" in available_models:
+            return "gemini-4-neon"
+        if "carbon" in base and "gemini-4-carbon" in available_models:
+            return "gemini-4-carbon"
+        if "3.1-flash-lite" in base:
+            for cand in ("gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview"):
+                if cand in available_models:
+                    return cand
+        if "3.1-pro" in base and "gemini-3.1-pro-preview" in available_models:
+            return "gemini-3.1-pro-preview"
 
         # Google AI Studio deprecated gemini-2.5-flash for new users, recommending 3.7/3.8
-        if "3.8" in m:
+        if "3.8" in base:
             if "gemini-3.8-flash" in available_models:
                 return "gemini-3.8-flash"
             if "gemini-3.7-flash" in available_models:
                 return "gemini-3.7-flash"
 
-        if "2.5" in m:
+        if "2.5" in base:
             if "gemini-3.8-flash" in available_models:
                 return "gemini-3.8-flash"
             if "gemini-3.7-flash" in available_models:
@@ -161,19 +217,19 @@ class CloudCodeClient:
             if "gemini-3.6-flash" in available_models:
                 return "gemini-3.6-flash"
 
-        if "3.7" in m and "gemini-3.7-flash" in available_models:
+        if "3.7" in base and "gemini-3.7-flash" in available_models:
             return "gemini-3.7-flash"
-        if "3.6" in m and "gemini-3.6-flash" in available_models:
+        if "3.6" in base and "gemini-3.6-flash" in available_models:
             return "gemini-3.6-flash"
-        if "3.5" in m and "gemini-3.5-flash" in available_models:
+        if "3.5" in base and "gemini-3.5-flash" in available_models:
             return "gemini-3.5-flash"
-        if "lite" in m and "gemini-3.1-flash-lite" in available_models:
+        if "lite" in base and "gemini-3.1-flash-lite" in available_models:
             return "gemini-3.1-flash-lite"
-        if "pro" in m and "gemini-3.1-pro-preview" in available_models:
+        if "pro" in base and "gemini-3.1-pro-preview" in available_models:
             return "gemini-3.1-pro-preview"
-        if "flash" in m and "gemini-3.8-flash" in available_models:
+        if "flash" in base and "gemini-3.8-flash" in available_models:
             return "gemini-3.8-flash"
-        if "flash" in m and "gemini-3.7-flash" in available_models:
+        if "flash" in base and "gemini-3.7-flash" in available_models:
             return "gemini-3.7-flash"
 
         if "gemini-3.8-flash" in available_models:
@@ -877,11 +933,17 @@ class CloudCodeClient:
                         # Route to Google AI Studio REST API
                         payload = payload_builder_fn("google-ai-studio")
                         backend_m = payload.get("model", model_name)
-                        clean_model = self._map_to_aistudio_model(backend_m, acc.available_models)
+                        clean_model = self._map_to_aistudio_model(model_name or backend_m, acc.available_models)
 
                         req_body = dict(payload.get("request", payload))
                         req_body.pop("sessionId", None)
                         req_body.pop("session_id", None)
+                        req_body.pop("model", None)
+                        req_body.pop("project", None)
+                        req_body.pop("labels", None)
+
+                        from agy_proxy.models import apply_aistudio_thinking_config
+                        apply_aistudio_thinking_config(req_body, model_name or backend_m, clean_model)
 
                         # Try Google Native Context Caching for large prompts
                         try:

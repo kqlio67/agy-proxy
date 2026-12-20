@@ -1959,7 +1959,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           </div>
           <label class="flex items-center space-x-2 pt-1.5 text-slate-300 cursor-pointer select-none">
             <input type="checkbox" id="oauthGcpTosCheckbox" onchange="initOAuthFlow(true)" class="rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-0">
-            <span>Enterprise / GCP ToS OAuth (<code class="font-mono text-blue-300">cloudcode-pa</code>)</span>
+            <span>Unified OAuth (<code class="font-mono text-blue-300">884354919052</code> · v2.42+)</span>
           </label>
         </div>
 
@@ -6562,7 +6562,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       if (tid === 'free-tier' && !isApiKey && !isWeb) {
         if (tierDisplay.toLowerCase().includes('ultra')) tid = 'g1-ultra-tier';
         else if (tierDisplay.toLowerCase().includes('pro')) tid = 'g1-pro-tier';
-        else if (tierDisplay.toLowerCase().includes('enterprise') || acc.is_gcp_tos) tid = 'standard-tier';
+        else if (tierDisplay.toLowerCase().includes('enterprise')) tid = 'standard-tier';
       }
 
       let authBadgeHtml = '';
@@ -6595,7 +6595,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       }
 
       const gcpTosBadgeHtml = (Boolean(acc.is_gcp_tos) && !isApiKey && !isWeb)
-        ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 font-semibold border border-blue-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Routed via GCP ToS endpoint (cloudcode-pa.googleapis.com)"><i class="fa-solid fa-building-shield text-blue-400 text-[9px]"></i><span>GCP ToS</span></span>'
+        ? '<span class="text-[9px] sm:text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 font-semibold border border-blue-500/30 flex items-center gap-1 shrink-0 shadow-sm" title="Unified OAuth client 884354919052 (Antigravity v2.42+)"><i class="fa-solid fa-shield-halved text-blue-400 text-[9px]"></i><span>Unified</span></span>'
         : '';
       const aiCreditsTotal = (acc.ai_credits && Number(acc.ai_credits.total) > 0) ? Number(acc.ai_credits.total) : 0;
       const aiCreditsBadgeHtml = (aiCreditsTotal > 0 && !isApiKey && !isWeb)
@@ -6776,7 +6776,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       }
 
       const gcpTosBadgeHtml = (Boolean(acc.is_gcp_tos) && !isApiKey && !isWeb)
-        ? '<span class="text-[9px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 font-semibold border border-blue-500/30 inline-flex items-center gap-1 shadow-sm" title="Routed via GCP ToS endpoint (cloudcode-pa.googleapis.com)"><i class="fa-solid fa-building-shield text-blue-400 text-[8px]"></i><span>GCP ToS</span></span>'
+        ? '<span class="text-[9px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 font-semibold border border-blue-500/30 inline-flex items-center gap-1 shadow-sm" title="Unified OAuth client 884354919052 (Antigravity v2.42+)"><i class="fa-solid fa-shield-halved text-blue-400 text-[8px]"></i><span>Unified</span></span>'
         : '';
       const aiCreditsTotal = (acc.ai_credits && Number(acc.ai_credits.total) > 0) ? Number(acc.ai_credits.total) : 0;
       const aiCreditsBadgeHtml = (aiCreditsTotal > 0 && !isApiKey && !isWeb)

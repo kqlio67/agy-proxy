@@ -3173,7 +3173,7 @@ class TestGcpTosAndAiCredits(unittest.TestCase):
                 self.assertTrue(acc.is_gcp_tos)
                 self.assertEqual(acc.client_id, GCP_TOS_CLIENT_ID)
                 self.assertEqual(acc.cloudcode_base_url, CLOUDCODE_GCP_TOS_BASE_URL)
-                self.assertEqual(acc.tier_badge, "GCP Enterprise")
+                self.assertEqual(acc.tier_badge, "Free Tier")
 
             # Verify accounts.json preserves is_gcp_tos across reload
             reloaded_pool = AccountPool(accounts_file=self.accounts_file)

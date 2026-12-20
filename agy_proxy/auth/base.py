@@ -332,7 +332,7 @@ class BaseAccountSession:
             return "Google AI Ultra"
         if tid == "g1-pro-tier":
             return "Google AI Pro"
-        if tid == "standard-tier" or getattr(self, "is_gcp_tos", False):
+        if tid == "standard-tier":
             return "GCP Enterprise"
         return "Free Tier"
 

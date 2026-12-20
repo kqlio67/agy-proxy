@@ -1484,7 +1484,7 @@ def test_is_bundle_patched_tracks_real_binary_stat(tmp_path):
 
 
 def test_patch_web_bundle_raises_rpc_and_ws_liveness_timeouts(tmp_path):
-    """patch_web_bundle raises workflows/rules/skills RPC timeouts (15s->60s) and WS liveness probe (7s->30s)."""
+    """patch_web_bundle raises workflows/rules/skills RPC timeouts (15s->60s) and keeps localhost WS alive when idle."""
     from agy_proxy.web_launcher import patch_web_bundle
 
     bundle = tmp_path / "web_ui"
@@ -1496,9 +1496,11 @@ def test_patch_web_bundle_raises_rpc_and_ws_liveness_timeouts(tmp_path):
         'getAllRules:async v=>x.getAllRules(Ac(eha,{workspaceUris:v}),{timeoutMs:15E3}),'
         'getAllSkills:async(v,x,y)=>z.getAllSkills(Ac(gha,{workspaceUris:v,includeShadowed:x}),{timeoutMs:15E3})'
         '};'
-        'function i6b(a,b){a.probeTimer=setTimeout(()=>{if(b){a.probeTimer=setTimeout(()=>{'
-        '(h6b(a),a.options.recordError?.(dh.WEBSOCKET_LIVENESS_PROBE_FAILED,'
-        'Error("no frames for 7000ms and ping unanswered; closing socket")))},5E3)}else h6b(a)},2E3)}',
+        'function i6b(a,b){a.probeTimer=setTimeout(()=>{if(b){var d=a.inboundFrameSeq;a.probeTimer=setTimeout(()=>{'
+        'a.inboundFrameSeq!==d?i6b(a,b):(h6b(a),b.close(),aP(a,b,"liveness probe timed out"),a.options.recordError?.(dh.WEBSOCKET_LIVENESS_PROBE_FAILED,'
+        'Error("no frames for 7000ms and ping unanswered; closing socket")))},5E3)}else h6b(a)},2E3)}'
+        'const t={dialTimeoutMs:4E3,initialDialTimeoutMs:7E3};'
+        'const f={showHeadCustomizationsInMainScreen:!0};',
         encoding="utf-8",
     )
 
@@ -1506,8 +1508,13 @@ def test_patch_web_bundle_raises_rpc_and_ws_liveness_timeouts(tmp_path):
     patched_js = (bundle / "main.js").read_text(encoding="utf-8")
     assert "{timeoutMs:15E3}" not in patched_js
     assert patched_js.count("{timeoutMs:6E4}") == 3
-    assert "no frames for 120000ms and ping unanswered; closing socket" in patched_js
-    assert "},9E4)}else h6b(a)},3E4)}" in patched_js
+    assert "liveness probe timed out" not in patched_js
+    assert "a.inboundFrameSeq!==d?i6b(a,b):i6b(a,b)},9E4)}else h6b(a)},3E4)}" in patched_js
+    assert "dialTimeoutMs:3E4,initialDialTimeoutMs:3E4" in patched_js
+    assert "showHeadCustomizationsInMainScreen:!1" in patched_js
+    assert "showHeadCustomizationsInMainScreen:!0" not in patched_js
+    patched_html = (bundle / "index.html").read_text(encoding="utf-8")
+    assert 'addEventListener("unload"' not in patched_html
 
     import subprocess
     res = subprocess.run(["node", "--check", str(bundle / "main.js")], capture_output=True, text=True)

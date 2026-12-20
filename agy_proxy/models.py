@@ -710,6 +710,32 @@ CLOUDCODE_PLACEHOLDER_MAP: dict[str, str] = {
     "gemini-4-hydrogen-web-xhigh": "MODEL_PLACEHOLDER_M554",
     "gemini-4-hydrogen-web-spark": "MODEL_PLACEHOLDER_M555",
     "gemini-4-hydrogen-web-task": "MODEL_PLACEHOLDER_M555",
+    # Bare AI Studio aliases (placed BEFORE explicit -high variants so REVERSE_PLACEHOLDER_MAP keeps the -high suffix)
+    "aistudio/gemini-helium": "MODEL_PLACEHOLDER_M580",
+    "aistudio/gemini-4-hydrogen": "MODEL_PLACEHOLDER_M584",
+    "aistudio/gemini-4-neon": "MODEL_PLACEHOLDER_M588",
+    "aistudio/gemini-3.1-pro-preview": "MODEL_PLACEHOLDER_M592",
+    "aistudio/gemini-3.1-flash-lite": "MODEL_PLACEHOLDER_M595",
+    # Google AI Studio API Key models with thinking levels (M580..M598 -> enums 1580..1598)
+    "aistudio/gemini-helium-high": "MODEL_PLACEHOLDER_M580",
+    "aistudio/gemini-helium-medium": "MODEL_PLACEHOLDER_M581",
+    "aistudio/gemini-helium-low": "MODEL_PLACEHOLDER_M582",
+    "aistudio/gemini-helium-xhigh": "MODEL_PLACEHOLDER_M583",
+    "aistudio/gemini-4-hydrogen-high": "MODEL_PLACEHOLDER_M584",
+    "aistudio/gemini-4-hydrogen-medium": "MODEL_PLACEHOLDER_M585",
+    "aistudio/gemini-4-hydrogen-low": "MODEL_PLACEHOLDER_M586",
+    "aistudio/gemini-4-hydrogen-xhigh": "MODEL_PLACEHOLDER_M587",
+    "aistudio/gemini-4-neon-high": "MODEL_PLACEHOLDER_M588",
+    "aistudio/gemini-4-neon-medium": "MODEL_PLACEHOLDER_M589",
+    "aistudio/gemini-4-neon-low": "MODEL_PLACEHOLDER_M590",
+    "aistudio/gemini-4-neon-xhigh": "MODEL_PLACEHOLDER_M591",
+    "aistudio/gemini-3.1-pro-preview-high": "MODEL_PLACEHOLDER_M592",
+    "aistudio/gemini-3.1-pro-preview-medium": "MODEL_PLACEHOLDER_M593",
+    "aistudio/gemini-3.1-pro-preview-low": "MODEL_PLACEHOLDER_M594",
+    "aistudio/gemini-3.1-flash-lite-high": "MODEL_PLACEHOLDER_M595",
+    "aistudio/gemini-3.1-flash-lite-medium": "MODEL_PLACEHOLDER_M596",
+    "aistudio/gemini-3.1-flash-lite-low": "MODEL_PLACEHOLDER_M597",
+    "aistudio/gemini-3.1-flash-lite-off": "MODEL_PLACEHOLDER_M598",
     # External Web & API models (Language Server protobuf placeholder range M1000..M1650 -> enums 2000..2650)
     "chatgpt-web/gpt-4o": "MODEL_PLACEHOLDER_M1000",
     "chatgpt-web/gpt-4o-mini": "MODEL_PLACEHOLDER_M1001",
@@ -1871,6 +1897,77 @@ def resolve_cloudcode_argon_model(model_name: str) -> str:
     if model_name in ("gemini-helium", "gemini-helium-disabled"):
         return "gemini-helium-high"
     return model_name
+
+
+def parse_aistudio_thinking_effort(model_name: str | None) -> str | None:
+    """
+    Extracts an explicit thinking effort suffix from an AI Studio or Gemini model ID.
+    Returns one of: 'xhigh', 'high', 'medium', 'low', 'minimal', 'off', or None.
+    """
+    if not model_name:
+        return None
+    m = str(model_name).strip().lower()
+    if m.startswith("aistudio/"):
+        m = m[len("aistudio/"):]
+    if m.startswith("models/"):
+        m = m[len("models/"):]
+    for suffix, effort in (
+        ("-extra-high", "xhigh"),
+        ("-xhigh", "xhigh"),
+        ("-extra-low", "low"),
+        ("-minimal", "minimal"),
+        ("-medium", "medium"),
+        ("-med", "medium"),
+        ("-high", "high"),
+        ("-low", "low"),
+        ("-disabled", "off"),
+        ("-none", "off"),
+        ("-off", "off"),
+    ):
+        if m.endswith(suffix):
+            return effort
+    return None
+
+
+def apply_aistudio_thinking_config(
+    req_body: dict[str, Any],
+    model_name: str | None,
+    clean_model: str | None = None,
+) -> None:
+    """
+    Applies the model's explicit thinking level/off suffix to generationConfig.thinkingConfig
+    in the exact format accepted by Google AI Studio (generativelanguage.googleapis.com/v1beta).
+    """
+    if not isinstance(req_body, dict):
+        return
+    effort = parse_aistudio_thinking_effort(model_name)
+    gen_cfg = req_body.get("generationConfig")
+    if effort is not None:
+        if not isinstance(gen_cfg, dict):
+            gen_cfg = {}
+            req_body["generationConfig"] = gen_cfg
+        tc = gen_cfg.get("thinkingConfig")
+        if not isinstance(tc, dict):
+            tc = {}
+            gen_cfg["thinkingConfig"] = tc
+        if effort == "off":
+            tc["includeThoughts"] = False
+            tc["thinkingBudget"] = 0
+            tc.pop("thinkingLevel", None)
+        else:
+            tc["includeThoughts"] = True
+            tc["thinkingLevel"] = effort.upper()
+            # Gemini Developer API rejects setting both thinkingBudget and thinkingLevel together
+            tc.pop("thinkingBudget", None)
+    elif isinstance(gen_cfg, dict):
+        tc = gen_cfg.get("thinkingConfig")
+        if isinstance(tc, dict):
+            if "thinkingLevel" in tc and "thinkingBudget" in tc:
+                tc.pop("thinkingBudget", None)
+            elif tc.get("thinkingBudget") == -1:
+                tc.pop("thinkingBudget", None)
+                tc.setdefault("includeThoughts", True)
+                tc.setdefault("thinkingLevel", "HIGH")
 
 
 def is_gemini_web_model(model_name: str | None) -> bool:
