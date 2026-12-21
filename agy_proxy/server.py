@@ -1783,7 +1783,7 @@ def create_app(
                             }
                         }
                         async with httpx.AsyncClient(timeout=1.5) as http_client:
-                            cc_base = get_cloudcode_base_url(True) if getattr(acc, "is_gcp_tos", False) else CLOUDCODE_BASE_URL
+                            cc_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
                             resp = await http_client.post(
                                 f"{cc_base}/v1internal:countTokens",
                                 headers=headers,
@@ -5615,11 +5615,7 @@ def create_app(
                             "contents": contents,
                         }
                     }
-                    cc_base = (
-                        get_cloudcode_base_url(True)
-                        if getattr(acc, "is_gcp_tos", False)
-                        else CLOUDCODE_BASE_URL
-                    )
+                    cc_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
                     async with httpx.AsyncClient(timeout=2.0) as http_client:
                         resp = await http_client.post(
                             f"{cc_base}/v1internal:countTokens",
@@ -6448,11 +6444,7 @@ def create_app(
             return f"{base}/v1internal"
 
         def _acc_cc_base(acc_obj) -> str:
-            return (
-                get_cloudcode_base_url(True)
-                if getattr(acc_obj, "is_gcp_tos", False)
-                else CLOUDCODE_BASE_URL
-            )
+            return getattr(acc_obj, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
 
         last_error = ""
         consecutive_dns_errors = 0

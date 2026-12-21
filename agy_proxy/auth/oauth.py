@@ -244,10 +244,11 @@ class AntigravityOAuthSession(AccountSession):
     @property
     def cloudcode_base_url(self) -> str:
         """Returns the CloudCode base URL appropriate for consumer or GCP ToS accounts."""
-        if getattr(self, "is_gcp_tos", False):
-            return get_cloudcode_base_url(True)
         if CLOUDCODE_BASE_URL != "https://daily-cloudcode-pa.googleapis.com":
             return CLOUDCODE_BASE_URL
+        proj = (getattr(self, "project_id", None) or "").strip()
+        if getattr(self, "is_gcp_tos", False) and proj and proj != "aicode-consumers":
+            return get_cloudcode_base_url(True)
         return get_cloudcode_base_url(False)
 
     async def initialize_project(self, force: bool = False) -> str:

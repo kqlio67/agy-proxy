@@ -967,11 +967,7 @@ class CloudCodeClient:
                         url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:streamGenerateContent?alt=sse&key={acc.refresh_token}"
                     elif acc.auth_method in ("consumer", "workforce", "service_account") or getattr(acc, "refresh_token", None):
                         project = await acc.initialize_project()
-                        upstream_base = (
-                            get_cloudcode_base_url(True)
-                            if getattr(acc, "is_gcp_tos", False)
-                            else CLOUDCODE_BASE_URL
-                        )
+                        upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
                         url = f"{upstream_base}/{endpoint}"
                         payload = payload_builder_fn(project)
                         from agy_proxy.models import is_argon_model, resolve_cloudcode_argon_model

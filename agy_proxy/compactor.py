@@ -1036,11 +1036,7 @@ async def _call_summarizer_llm(
                     "userAgent": "antigravity",
                     "requestType": "checkpoint",
                 }
-                upstream_base = (
-                    get_cloudcode_base_url(True)
-                    if getattr(acc, "is_gcp_tos", False)
-                    else CLOUDCODE_BASE_URL
-                )
+                upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
                 resp = await client.post(
                     f"{upstream_base}/v1internal:generateContent",
                     headers=headers,

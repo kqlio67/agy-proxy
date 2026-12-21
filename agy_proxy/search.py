@@ -145,7 +145,7 @@ async def search_google_grounding(
         from agy_proxy.auth import CLOUDCODE_BASE_URL, get_cloudcode_base_url
         headers = await acc.get_auth_headers()
         client = await acc.get_http_client()
-        upstream_base = get_cloudcode_base_url(True) if getattr(acc, "is_gcp_tos", False) else CLOUDCODE_BASE_URL
+        upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
         payload = {
             "project": acc.project_id or "aicode-consumers",
             "request": {
@@ -319,7 +319,7 @@ async def rewrite_uri(
             return None
         from agy_proxy.auth import CLOUDCODE_BASE_URL, USER_AGENT, get_cloudcode_base_url
         token = await acc.get_valid_token()
-        upstream_base = get_cloudcode_base_url(True) if getattr(acc, "is_gcp_tos", False) else CLOUDCODE_BASE_URL
+        upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -360,7 +360,7 @@ async def fetch_url_via_trawler(
             return None
         from agy_proxy.auth import CLOUDCODE_BASE_URL, USER_AGENT, get_cloudcode_base_url
         token = await acc.get_valid_token()
-        upstream_base = get_cloudcode_base_url(True) if getattr(acc, "is_gcp_tos", False) else CLOUDCODE_BASE_URL
+        upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
