@@ -170,10 +170,12 @@ agy-proxy patch install -y
 
 ## 📚 Complete Documentation Index
 
-All in-depth technical guides, configuration references, and tutorials are organized inside the [`docs/`](docs/) directory:
+All in-depth technical guides, configuration references, and tutorials are organized inside the [`docs/`](docs/README.md) directory (browse the full **[Documentation Tree](docs/README.md)**):
 
 | Section | Topic | Description |
 | :--- | :--- | :--- |
+| 🪶 | [Lite LS Guide (No-Electron · Zero Telemetry)](docs/LITE_LS_GUIDE.md) | Lightweight Python replacement for `language_server` with PTY, Git, MCP, FTS5 search, pooled quotas, System Prompt Control, and read-only Antigravity chat import. |
+| 🔄 | [Upgrading to a New Antigravity Version](docs/UPGRADING_ANTIGRAVITY.md) | Separate update checklists for `agy-proxy`, `lite_ls`, and `web_ui`. |
 | 💻 | [Antigravity CLI & ACP Guide](docs/antigravity_cli.md) | Official `agy` v1.5.5 runner, ACP stdio server for Zed & Neovim, autonomous execution. |
 | 🖥️ | [Antigravity IDE Integration](docs/antigravity_ide.md) | Zero-Patch mode, SQLite Protobuf state sync, Dual OAuth, and binary patcher. |
 | 🚀 | [Web Mode & Patched Hub](docs/web_mode.md) | No-Electron optimization, unlocked Web Terminal, File Explorer, Battle Mode, v2.41.1 dynamic models. |
@@ -215,6 +217,9 @@ Configure your clients using any of these supported model identifiers:
 ```bash
 # Start proxy server on default port 8000:
 agy-proxy start
+
+# Start proxy + lightweight Lite LS (No-Electron, zero telemetry):
+agy-proxy --lite-ls
 
 # Start Antigravity in browser Web mode:
 agy-proxy web

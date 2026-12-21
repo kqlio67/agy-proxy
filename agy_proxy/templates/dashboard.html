@@ -164,6 +164,13 @@
           <span class="hidden md:inline">Antigravity Web</span>
         </a>
 
+        <!-- Lite LS Quick Button -->
+        <a id="liteLsNavBtn" href="http://127.0.0.1:45901/" target="_blank" rel="noopener noreferrer" class="flex items-center space-x-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition shadow-sm shrink-0" title="Open Lite LS Web UI (No-Electron · Zero Telemetry)">
+          <span class="w-2 h-2 rounded-full bg-slate-500 shrink-0" id="liteLsNavDot"></span>
+          <i class="fa-solid fa-feather text-[11px]"></i>
+          <span class="hidden md:inline">Lite LS</span>
+        </a>
+
         <!-- Add Account Button -->
         <button onclick="openAddAccountModal()" class="flex items-center space-x-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white transition shadow-md shadow-emerald-950/30 shrink-0 active:scale-95" title="Add Account or AI Studio Key">
           <i class="fa-solid fa-plus text-[11px]"></i>
@@ -1001,6 +1008,10 @@
             <i class="fa-solid fa-globe text-cyan-400 group-hover:scale-110 transition text-xs"></i>
             <span class="font-bold text-white">Antigravity Web</span>
           </button>
+          <button onclick="copySnippet('litels')" class="px-3 py-2 rounded-xl glass-pill hover:bg-emerald-500/20 hover:text-white hover:border-emerald-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy Lite LS launcher command (No-Electron · Zero Telemetry)">
+            <i class="fa-solid fa-feather text-emerald-400 group-hover:scale-110 transition text-xs"></i>
+            <span class="font-bold text-white">Lite LS</span>
+          </button>
           <button onclick="copySnippet('baseurl')" class="px-3 py-2 rounded-xl glass-pill hover:bg-indigo-500/20 hover:text-white hover:border-indigo-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy API Base URL for Cursor/Cline">
             <i class="fa-solid fa-link text-cyan-400 group-hover:scale-110 transition text-xs"></i>
             <span class="font-bold text-white">Base URL (:8000/v1)</span>
@@ -1205,14 +1216,18 @@
               <span class="text-slate-400">Live Status:</span>
               <span id="webModeLiveStatus" class="font-mono text-cyan-300 font-semibold">Checking...</span>
             </div>
-            <div class="grid grid-cols-2 gap-2">
-              <button onclick="triggerWebLaunch(false)" id="startWebBtn" class="py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm" title="Launch Antigravity Web in detached browser mode">
+            <div class="grid grid-cols-3 gap-1.5">
+              <button onclick="triggerWebLaunch(false)" id="startWebBtn" class="py-1.5 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Launch Antigravity Web in detached browser mode">
                 <i class="fa-solid fa-play text-[10px]"></i>
-                <span>Start Web</span>
+                <span>Start</span>
               </button>
-              <button onclick="triggerWebLaunch(true)" id="restartWebBtn" class="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border border-slate-700 font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm" title="Force restart Antigravity Web Mode">
+              <button onclick="triggerWebLaunch(true)" id="restartWebBtn" class="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border border-slate-700 font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Force restart Antigravity Web Mode">
                 <i class="fa-solid fa-rotate text-[10px]"></i>
                 <span>Restart</span>
+              </button>
+              <button onclick="triggerWebStop()" id="stopWebBtn" class="py-1.5 px-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Stop Antigravity Web Mode">
+                <i class="fa-solid fa-stop text-[10px]"></i>
+                <span>Stop</span>
               </button>
             </div>
             <div class="flex items-center space-x-2">
@@ -1237,6 +1252,60 @@ agy-proxy web
 
 # Patched Web Hub (Terminal & Models):
 agy-proxy web --patched -k -o</pre>
+          </div>
+        </div>
+
+        <!-- 0b. Lite LS (No-Electron · Zero Telemetry) -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-emerald-500/30 space-y-3 flex flex-col hover:border-emerald-500/60 transition group shadow-md shadow-emerald-950/20">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-emerald-600/20 text-emerald-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-feather"></i>
+                </div>
+                <span>Lite LS</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold font-mono">Zero Telemetry</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Lightweight Python LS with PTY, Git, MCP, pooled quotas &amp; System Prompt Control.</p>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between text-[11px] px-2 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
+              <span class="text-slate-400">Live Status:</span>
+              <span id="liteLsQuickStatus" class="font-mono text-slate-400 font-semibold">Checking...</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="triggerLiteLsStart(false)" class="py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm" title="Start Lite LS">
+                <i class="fa-solid fa-play text-[10px]"></i>
+                <span>Start</span>
+              </button>
+              <button onclick="triggerLiteLsStart(true)" class="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border border-slate-700 font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm" title="Restart Lite LS">
+                <i class="fa-solid fa-rotate text-[10px]"></i>
+                <span>Restart</span>
+              </button>
+            </div>
+            <div class="flex items-center space-x-2">
+              <a id="liteLsQuickOpenBtn" href="http://127.0.0.1:45901/" target="_blank" rel="noopener noreferrer" class="flex-1 py-1.5 px-3 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm pointer-events-none opacity-50">
+                <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                <span>Open Web UI</span>
+              </a>
+              <button onclick="copySnippet('litels', this)" class="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-mono text-xs transition border border-slate-700 flex items-center space-x-1" title="Copy CLI launch command">
+                <i class="fa-regular fa-copy"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeLiteLs', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-emerald-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeLiteLs" class="text-emerald-300 font-mono text-[11px] overflow-x-auto custom-scrollbar pr-12"># Start Proxy + Lite LS:
+agy-proxy --lite-ls
+
+# Custom port:
+agy-proxy --lite-ls --lite-ls-port 45901</pre>
           </div>
         </div>
 
@@ -1539,8 +1608,54 @@ https://your-tunnel.trycloudflare.com/v1</pre>
   <!-- TAB 6: SETTINGS -->
   <div id="tabContent-settings" class="hidden space-y-6">
 
+    <!-- 0. Quick Process Control & Section Jumps -->
+    <div class="p-4 sm:p-5 rounded-3xl glass-card space-y-3 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/25 to-transparent pointer-events-none"></div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <i class="fa-solid fa-sliders text-indigo-400 text-sm"></i>
+          <h2 class="text-sm font-bold text-white">Processes &amp; Quick Controls</h2>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+          <button type="button" onclick="document.getElementById('settingsSectionRouting')?.scrollIntoView({behavior:'smooth',block:'start'})" class="px-2.5 py-1 rounded-lg glass-pill text-slate-300 hover:text-white transition">Routing</button>
+          <button type="button" onclick="document.getElementById('settingsSectionWeb')?.scrollIntoView({behavior:'smooth',block:'start'})" class="px-2.5 py-1 rounded-lg glass-pill text-cyan-300 hover:text-white transition">Antigravity Web</button>
+          <button type="button" onclick="document.getElementById('settingsSectionLiteLs')?.scrollIntoView({behavior:'smooth',block:'start'})" class="px-2.5 py-1 rounded-lg glass-pill text-emerald-300 hover:text-white transition">Lite LS &amp; Prompt</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <div class="p-3 rounded-2xl glass-well border border-cyan-500/20 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-slate-500 shrink-0" id="procStripWebDot"></span>
+            <div class="min-w-0">
+              <div class="font-semibold text-white truncate">Antigravity Web <span class="font-mono text-[10px] text-cyan-300">:44741</span></div>
+              <div class="text-[10px] font-mono text-slate-400" id="procStripWebMeta">Checking...</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="triggerWebLaunch(false)" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition" title="Start Antigravity Web"><i class="fa-solid fa-play text-[10px]"></i></button>
+            <button onclick="triggerWebLaunch(true)" class="px-2.5 py-1 rounded-lg glass-pill text-amber-300 hover:bg-slate-700/60 font-semibold transition" title="Restart Antigravity Web"><i class="fa-solid fa-rotate text-[10px]"></i></button>
+            <button onclick="triggerWebStop()" class="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 font-semibold transition" title="Stop Antigravity Web"><i class="fa-solid fa-stop text-[10px]"></i> Stop</button>
+          </div>
+        </div>
+        <div class="p-3 rounded-2xl glass-well border border-emerald-500/20 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-slate-500 shrink-0" id="procStripLiteDot"></span>
+            <div class="min-w-0">
+              <div class="font-semibold text-white truncate">Lite LS <span class="font-mono text-[10px] text-emerald-300">:45901</span></div>
+              <div class="text-[10px] font-mono text-slate-400" id="procStripLiteMeta">Checking...</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="triggerLiteLsStart(false)" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition" title="Start Lite LS"><i class="fa-solid fa-play text-[10px]"></i></button>
+            <button onclick="triggerLiteLsStart(true)" class="px-2.5 py-1 rounded-lg glass-pill text-amber-300 hover:bg-slate-700/60 font-semibold transition" title="Restart Lite LS"><i class="fa-solid fa-rotate text-[10px]"></i></button>
+            <button onclick="triggerLiteLsStop()" class="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 font-semibold transition" title="Stop Lite LS"><i class="fa-solid fa-stop text-[10px]"></i> Stop</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 1. Gateway Routing Strategy & Load Balancing -->
-    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+    <div id="settingsSectionRouting" class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
       <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
       <div class="flex items-center justify-between border-b border-white/[0.08] pb-3">
         <div>
@@ -1644,7 +1759,7 @@ https://your-tunnel.trycloudflare.com/v1</pre>
     </div>
 
     <!-- 2. Antigravity Web Mode Management -->
-    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+    <div id="settingsSectionWeb" class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
       <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
@@ -1685,6 +1800,10 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           <i class="fa-solid fa-rotate text-xs"></i>
           <span>Restart Web Mode</span>
         </button>
+        <button onclick="triggerWebStop()" class="px-4 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 text-xs font-semibold flex items-center space-x-2 transition">
+          <i class="fa-solid fa-stop text-xs"></i>
+          <span>Stop Web Mode</span>
+        </button>
         <a id="settingsWebOpenBtn" href="http://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl glass-pill hover:bg-indigo-600/30 text-indigo-300 text-xs font-semibold flex items-center space-x-2 transition">
           <i class="fa-solid fa-arrow-up-right-from-square text-xs"></i>
           <span>Open in Browser</span>
@@ -1693,6 +1812,90 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           <input type="checkbox" id="useHubModeCheckbox" class="rounded bg-slate-800 border-slate-700 text-cyan-600 focus:ring-0">
           <span>Use <code class="font-mono text-cyan-300">agy --hub</code> (v2.6+)</span>
         </label>
+      </div>
+    </div>
+
+    <!-- 2b. Lite LS (No-Electron · Zero Telemetry) -->
+    <div id="settingsSectionLiteLs" class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/25 to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-feather mr-2 text-emerald-400"></i> Lite LS (No-Electron · Zero Telemetry)
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Lightweight Python language server compatible with the Antigravity Web UI.</p>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-mono font-medium glass-pill text-slate-400">
+            <span class="w-2 h-2 rounded-full bg-slate-500" id="liteLsDot"></span>
+            <span id="liteLsStatusText">Checking...</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Endpoint URL</div>
+          <div class="font-mono text-emerald-300 font-semibold truncate" id="liteLsUrl">http://127.0.0.1:45901/</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Process ID (PID)</div>
+          <div class="font-mono text-slate-200 font-semibold" id="liteLsPid">Stopped</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Version · Trajectories</div>
+          <div class="font-mono text-slate-200 font-semibold" id="liteLsMeta">—</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5 pt-1">
+        <button onclick="triggerLiteLsStart(false)" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold flex items-center space-x-1.5 transition shadow active:scale-95">
+          <i class="fa-solid fa-play text-[10px]"></i>
+          <span>Start</span>
+        </button>
+        <button onclick="triggerLiteLsStop()" class="px-3.5 py-2 rounded-xl glass-pill hover:bg-rose-600/30 text-rose-300 text-xs font-semibold flex items-center space-x-1.5 transition">
+          <i class="fa-solid fa-stop text-[10px]"></i>
+          <span>Stop</span>
+        </button>
+        <button onclick="triggerLiteLsStart(true)" class="px-3.5 py-2 rounded-xl glass-pill hover:bg-slate-700/60 text-slate-200 text-xs font-semibold flex items-center space-x-1.5 transition">
+          <i class="fa-solid fa-rotate text-[10px]"></i>
+          <span>Restart</span>
+        </button>
+        <a id="liteLsOpenBtn" href="http://127.0.0.1:45901/" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl glass-pill hover:bg-emerald-600/25 text-emerald-300 text-xs font-semibold flex items-center space-x-1.5 transition pointer-events-none opacity-50">
+          <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+          <span>Open UI</span>
+        </a>
+      </div>
+
+      <!-- Compact System Prompt Control -->
+      <div class="pt-3 border-t border-white/[0.08] space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center space-x-2">
+            <span class="text-xs font-bold text-slate-200">System Prompt Control</span>
+            <span id="liteLsPromptStatus" class="text-[11px] font-mono text-slate-400"></span>
+          </div>
+          <div class="flex items-center space-x-3">
+            <select id="liteLsPromptMode" class="bg-slate-900/90 border border-white/[0.12] rounded-lg px-2.5 py-1 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500/50">
+              <option value="default">default</option>
+              <option value="append">append</option>
+              <option value="replace">replace</option>
+              <option value="empty">empty</option>
+            </select>
+            <label class="inline-flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
+              <input type="checkbox" id="liteLsIncludeRules" checked class="rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-0">
+              <span>Include Workspace Rules</span>
+            </label>
+          </div>
+        </div>
+        <textarea id="liteLsPromptText" rows="3" placeholder="Custom system prompt text (used in append or replace mode)..." class="w-full rounded-xl bg-slate-950/80 border border-white/[0.10] px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500/50 resize-y"></textarea>
+        <div class="flex items-center justify-end space-x-2">
+          <button onclick="loadLiteLsSystemPrompt()" class="px-3 py-1.5 rounded-lg glass-pill hover:bg-slate-700/60 text-slate-300 text-xs font-semibold transition">
+            Reload
+          </button>
+          <button onclick="saveLiteLsSystemPrompt()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition shadow active:scale-95">
+            Save Prompt
+          </button>
+        </div>
       </div>
     </div>
 
@@ -3213,6 +3416,9 @@ https://your-tunnel.trycloudflare.com/v1</pre>
       } else if (param === 'agyweb') {
         text = `agy-proxy web`;
         name = 'Antigravity Web launcher';
+      } else if (param === 'litels') {
+        text = `agy-proxy --lite-ls`;
+        name = 'Lite LS launcher';
       } else if (param === 'baseurl') {
         text = `${origin}/v1`;
         name = 'Base URL';
@@ -3275,6 +3481,10 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             cardStatus.innerHTML = `<span class="text-emerald-400 flex items-center space-x-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>Online (${safeWebUrl})</span></span>`;
           }
           if (sDot) sDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+          const psDot = document.getElementById('procStripWebDot');
+          const psMeta = document.getElementById('procStripWebMeta');
+          if (psDot) psDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0';
+          if (psMeta) psMeta.innerText = data.pid ? `Running · PID ${data.pid}` : 'Running';
           if (sText) {
             sText.innerText = 'Online (Running)';
             sText.className = 'text-emerald-400 font-bold';
@@ -3307,6 +3517,10 @@ https://your-tunnel.trycloudflare.com/v1</pre>
             sText.className = 'text-slate-400';
           }
           if (sPid) sPid.innerText = 'Stopped';
+          const psDot = document.getElementById('procStripWebDot');
+          const psMeta = document.getElementById('procStripWebMeta');
+          if (psDot) psDot.className = 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+          if (psMeta) psMeta.innerText = 'Stopped';
           if (sOpenBtn) {
             sOpenBtn.removeAttribute('href');
             sOpenBtn.classList.add('pointer-events-none', 'opacity-50');
@@ -3332,6 +3546,200 @@ https://your-tunnel.trycloudflare.com/v1</pre>
           setTimeout(checkAntigravityWebStatus, 1500);
         } else {
           showToast(data.detail || data.error || 'Failed to start Web Mode', 'error');
+        }
+      } catch (err) {
+        showToast(`Error: ${err.message}`, 'error');
+      }
+    }
+
+    // Stop Antigravity Web Mode (standalone language_server)
+    async function triggerWebStop() {
+      try {
+        showToast('Stopping Antigravity Web Mode...', 'info');
+        const res = await fetch('/api/web/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ port: 44741 })
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'ok') {
+          const n = data.count || 0;
+          showToast(n > 0 ? `Stopped Antigravity Web (${n} process${n === 1 ? '' : 'es'})` : 'No running Antigravity Web process found', 'success');
+          setTimeout(checkAntigravityWebStatus, 800);
+        } else {
+          showToast(data.detail || data.error || 'Failed to stop Web Mode', 'error');
+        }
+      } catch (err) {
+        showToast(`Error: ${err.message}`, 'error');
+      }
+    }
+
+    // Real-time Lite LS Status Checker & Controls
+    let _liteLsPromptLoaded = false;
+    async function checkLiteLsStatus() {
+      try {
+        const res = await fetch('/api/lite-ls/status');
+        if (!res.ok) return;
+        const data = await res.json();
+        const dot = document.getElementById('liteLsDot');
+        const text = document.getElementById('liteLsStatusText');
+        const urlEl = document.getElementById('liteLsUrl');
+        const pidEl = document.getElementById('liteLsPid');
+        const metaEl = document.getElementById('liteLsMeta');
+        const openBtn = document.getElementById('liteLsOpenBtn');
+        const navBtn = document.getElementById('liteLsNavBtn');
+        const navDot = document.getElementById('liteLsNavDot');
+        const quickStatus = document.getElementById('liteLsQuickStatus');
+        const quickOpenBtn = document.getElementById('liteLsQuickOpenBtn');
+
+        const url = data.url || 'http://127.0.0.1:45901/';
+        if (urlEl) urlEl.innerText = url;
+        if (navBtn) navBtn.href = url;
+
+        if (data.running) {
+          if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+          if (navDot) navDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0';
+          const plDot = document.getElementById('procStripLiteDot');
+          const plMeta = document.getElementById('procStripLiteMeta');
+          if (plDot) plDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0';
+          if (plMeta) plMeta.innerText = data.pid ? `Running · PID ${data.pid}` : 'Running';
+          if (navBtn) navBtn.title = `Lite LS is RUNNING on ${url} (PID: ${data.pid || 'N/A'}) · Zero Telemetry`;
+          if (quickStatus) {
+            quickStatus.innerText = data.pid ? `Online (PID ${data.pid})` : 'Online';
+            quickStatus.className = 'font-mono text-emerald-400 font-semibold';
+          }
+          if (quickOpenBtn) {
+            quickOpenBtn.href = url;
+            quickOpenBtn.classList.remove('pointer-events-none', 'opacity-50');
+          }
+          if (text) {
+            text.innerText = 'Online (Running)';
+            text.className = 'text-emerald-400 font-bold';
+          }
+          if (pidEl) pidEl.innerText = data.pid ? `PID ${data.pid}` : 'Active';
+          if (metaEl) {
+            const ver = data.version ? `v${data.version}` : '—';
+            const traj = (data.trajectories !== null && data.trajectories !== undefined) ? `${data.trajectories} traj` : '—';
+            metaEl.innerText = `${ver} · ${traj}`;
+          }
+          if (openBtn) {
+            openBtn.href = url;
+            openBtn.classList.remove('pointer-events-none', 'opacity-50');
+          }
+          if (!_liteLsPromptLoaded) {
+            _liteLsPromptLoaded = true;
+            loadLiteLsSystemPrompt();
+          }
+        } else {
+          _liteLsPromptLoaded = false;
+          if (dot) dot.className = 'w-2 h-2 rounded-full bg-slate-500';
+          if (navDot) navDot.className = 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+          const plDot = document.getElementById('procStripLiteDot');
+          const plMeta = document.getElementById('procStripLiteMeta');
+          if (plDot) plDot.className = 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+          if (plMeta) plMeta.innerText = 'Stopped';
+          if (navBtn) navBtn.title = 'Lite LS is stopped (run: agy-proxy --lite-ls)';
+          if (quickStatus) {
+            quickStatus.innerText = 'Stopped';
+            quickStatus.className = 'font-mono text-slate-400 font-semibold';
+          }
+          if (quickOpenBtn) quickOpenBtn.classList.add('pointer-events-none', 'opacity-50');
+          if (text) {
+            text.innerText = 'Offline (Stopped)';
+            text.className = 'text-slate-400';
+          }
+          if (pidEl) pidEl.innerText = 'Stopped';
+          if (metaEl) metaEl.innerText = '—';
+          if (openBtn) openBtn.classList.add('pointer-events-none', 'opacity-50');
+        }
+      } catch (e) {}
+    }
+
+    async function triggerLiteLsStart(restart = false) {
+      try {
+        showToast(restart ? 'Restarting Lite LS...' : 'Starting Lite LS...', 'info');
+        const res = await fetch('/api/lite-ls/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ restart: restart })
+        });
+        const data = await res.json();
+        if (res.ok && data.running) {
+          showToast(restart ? 'Lite LS restarted!' : 'Lite LS is online!', 'success');
+          _liteLsPromptLoaded = false;
+          checkLiteLsStatus();
+        } else {
+          showToast(data.detail || data.error || 'Failed to start Lite LS', 'error');
+        }
+      } catch (err) {
+        showToast(`Error: ${err.message}`, 'error');
+      }
+    }
+
+    async function triggerLiteLsStop() {
+      try {
+        showToast('Stopping Lite LS...', 'info');
+        const res = await fetch('/api/lite-ls/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          showToast('Lite LS stopped.', 'success');
+          _liteLsPromptLoaded = false;
+          checkLiteLsStatus();
+        } else {
+          showToast(data.detail || data.error || 'Failed to stop Lite LS', 'error');
+        }
+      } catch (err) {
+        showToast(`Error: ${err.message}`, 'error');
+      }
+    }
+
+    async function loadLiteLsSystemPrompt() {
+      const statusEl = document.getElementById('liteLsPromptStatus');
+      try {
+        const res = await fetch('/api/lite-ls/system-prompt');
+        if (!res.ok) return;
+        const data = await res.json();
+        const modeEl = document.getElementById('liteLsPromptMode');
+        const rulesEl = document.getElementById('liteLsIncludeRules');
+        const textEl = document.getElementById('liteLsPromptText');
+        if (data.available) {
+          if (modeEl && data.mode) modeEl.value = data.mode;
+          if (rulesEl) rulesEl.checked = data.includeWorkspaceRules !== false;
+          if (textEl) textEl.value = data.text || '';
+          if (statusEl) statusEl.innerText = 'Synced';
+        } else if (statusEl) {
+          statusEl.innerText = data.message || 'Offline';
+        }
+      } catch (e) {
+        if (statusEl) statusEl.innerText = 'Unavailable';
+      }
+    }
+
+    async function saveLiteLsSystemPrompt() {
+      const modeEl = document.getElementById('liteLsPromptMode');
+      const rulesEl = document.getElementById('liteLsIncludeRules');
+      const textEl = document.getElementById('liteLsPromptText');
+      const statusEl = document.getElementById('liteLsPromptStatus');
+      try {
+        const res = await fetch('/api/lite-ls/system-prompt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: modeEl ? modeEl.value : 'default',
+            includeWorkspaceRules: rulesEl ? Boolean(rulesEl.checked) : true,
+            text: textEl ? textEl.value : ''
+          })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          if (statusEl) statusEl.innerText = `Saved (${data.mode})`;
+          showToast(`Lite LS system prompt saved (${data.mode})`, 'success');
+        } else {
+          showToast(data.detail || 'Failed to save system prompt', 'error');
         }
       } catch (err) {
         showToast(`Error: ${err.message}`, 'error');
@@ -10666,8 +11074,12 @@ ${data.stderr || data.stdout || data.error || data.detail || res.statusText}`;
       if (!document.hidden) updateCacheStats();
     }, 15000);
     checkAntigravityWebStatus();
+    checkLiteLsStatus();
     setInterval(() => {
-      if (!document.hidden) checkAntigravityWebStatus();
+      if (!document.hidden) {
+        checkAntigravityWebStatus();
+        checkLiteLsStatus();
+      }
     }, 20000);
     setInterval(() => {
       if (!document.hidden && currentActiveTab === 'settings') {
@@ -10678,6 +11090,7 @@ ${data.stderr || data.stdout || data.error || data.detail || res.statusText}`;
       if (!document.hidden) {
         updateCacheStats();
         checkAntigravityWebStatus();
+        checkLiteLsStatus();
         if (currentActiveTab === 'settings') {
           pollProcessStatus();
           loadSuiteStatus();

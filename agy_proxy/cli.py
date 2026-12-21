@@ -37,6 +37,8 @@ def print_banner(
     web_port: int = 44741,
     web_patched: bool = False,
     web_https: bool = False,
+    lite_ls_enabled: bool = False,
+    lite_ls_port: int = 45901,
 ):
     try:
         term_cols, term_lines = shutil.get_terminal_size(fallback=(80, 24))
@@ -74,6 +76,23 @@ def print_banner(
         else:
             hint = " [dim](run: agy-proxy --web -P)[/dim]" if not is_compact else ""
             table.add_row("Antigravity Web:", f"[dim]{web_st['url']}{hint}[/dim]")
+    except Exception:
+        pass
+    try:
+        from agy_proxy.lite_ls_launcher import get_lite_ls_status
+        lite_st = get_lite_ls_status(port=lite_ls_port)
+        lite_url = lite_st.get("url") or f"http://127.0.0.1:{lite_ls_port}/"
+        if lite_ls_enabled:
+            table.add_row(
+                "Lite LS Web:",
+                f"[bold green]{lite_url}[/bold green] [dim](No-Electron · Zero Telemetry · Auto-start)[/dim]",
+            )
+        elif lite_st.get("running"):
+            mode_suffix = " [dim](Active · No-Electron · Zero Telemetry)[/dim]" if not is_compact else " [dim](Active)[/dim]"
+            table.add_row("Lite LS Web:", f"[bold green]{lite_url}[/bold green]{mode_suffix}")
+        else:
+            hint = " [dim](run: agy-proxy --lite-ls)[/dim]" if not is_compact else ""
+            table.add_row("Lite LS Web:", f"[dim]{lite_url}{hint}[/dim]")
     except Exception:
         pass
 
@@ -2625,6 +2644,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Force restart Antigravity Web UI if already running when using --web",
     )
     parser.add_argument(
+        "--lite-ls",
+        action="store_true",
+        default=False,
+        help="Also launch Lite LS (standalone browser mode, zero telemetry, no Electron) alongside the proxy",
+    )
+    parser.add_argument(
+        "--lite-ls-port",
+        type=int,
+        default=45901,
+        help="Port for Lite LS when using --lite-ls (default: 45901)",
+    )
+    parser.add_argument(
         "--dashboard-user",
         type=str,
         default=None,
@@ -3135,6 +3166,8 @@ def _run_main():
         web_port=int(getattr(args, "web_port", 44741)),
         web_patched=bool(getattr(args, "patched", False)),
         web_https=bool(getattr(args, "web_https", False)),
+        lite_ls_enabled=bool(getattr(args, "lite_ls", False)),
+        lite_ls_port=int(getattr(args, "lite_ls_port", 45901)),
     )
 
     # Run Uvicorn with graceful shutdown handling
@@ -3176,6 +3209,9 @@ def _run_main():
         clear_proxy_runtime_state = None
 
     web_started_here = False
+    lite_ls_started_here = False
+    lite_ls_port_val = int(getattr(args, "lite_ls_port", 45901))
+
     if getattr(args, "web", False):
         import threading
         import time
@@ -3225,12 +3261,51 @@ def _run_main():
 
         threading.Thread(target=_launch_web_when_ready, daemon=True, name="agy-web-autolaunch").start()
 
+    if getattr(args, "lite_ls", False):
+        import threading
+        import time
+
+        def _launch_lite_ls_when_ready():
+            nonlocal lite_ls_started_here
+            deadline = time.time() + 15.0
+            while not getattr(server, "started", False) and time.time() < deadline:
+                if getattr(server, "should_exit", False):
+                    return
+                time.sleep(0.15)
+            if getattr(server, "should_exit", False):
+                return
+            try:
+                from agy_proxy.lite_ls_launcher import start_lite_ls
+                try:
+                    from agy_proxy.web_launcher import _normalize_local_host
+                    local_host = _normalize_local_host(args.host)
+                except Exception:
+                    local_host = "127.0.0.1" if args.host in ("0.0.0.0", "::", "") else args.host
+                proxy_url = f"http://{local_host}:{int(args.port)}"
+                st = start_lite_ls(port=lite_ls_port_val, proxy_url=proxy_url)
+                if st.get("running"):
+                    if not st.get("already_running"):
+                        lite_ls_started_here = True
+                    console.print(
+                        f"[bold green]✓ Lite LS Web ready:[/bold green] "
+                        f"[bold cyan]{st['url']}[/bold cyan] [dim](No-Electron · Zero Telemetry)[/dim]"
+                    )
+                else:
+                    console.print(
+                        f"[bold red]Failed to launch Lite LS:[/bold red] {st.get('error', 'unknown error')}"
+                    )
+            except Exception as e:
+                console.print(f"[bold red]Failed to launch Lite LS:[/bold red] {e}")
+
+        threading.Thread(target=_launch_lite_ls_when_ready, daemon=True, name="agy-lite-ls-autolaunch").start()
+
+    if getattr(args, "web", False) or getattr(args, "lite_ls", False):
         # Uvicorn re-raises SIGINT with SIG_DFL on exit (bypassing Python finally: blocks),
-        # so also hook server.handle_exit to guarantee Web UI cleanup on Ctrl+C / SIGTERM.
+        # so also hook server.handle_exit to guarantee child UI cleanup on Ctrl+C / SIGTERM.
         _orig_handle_exit = server.handle_exit
 
-        def _handle_exit_with_web(sig, frame):
-            nonlocal web_started_here
+        def _handle_exit_with_children(sig, frame):
+            nonlocal web_started_here, lite_ls_started_here
             if web_started_here:
                 web_started_here = False
                 try:
@@ -3241,9 +3316,19 @@ def _run_main():
                         console.print(f"[dim]Stopped Antigravity Web UI ({len(killed)} process(es)).[/dim]")
                 except Exception:
                     pass
+            if lite_ls_started_here:
+                lite_ls_started_here = False
+                try:
+                    from agy_proxy.lite_ls_launcher import stop_lite_ls
+
+                    res = stop_lite_ls(port=lite_ls_port_val)
+                    if res.get("stopped") and not args.debug:
+                        console.print(f"[dim]Stopped Lite LS (port {lite_ls_port_val}).[/dim]")
+                except Exception:
+                    pass
             return _orig_handle_exit(sig, frame)
 
-        server.handle_exit = _handle_exit_with_web
+        server.handle_exit = _handle_exit_with_children
 
     try:
         server.run()
@@ -3262,6 +3347,15 @@ def _run_main():
                 killed = kill_standalone_instances(port=getattr(args, "web_port", 44741))
                 if killed and not args.debug:
                     console.print(f"[dim]Stopped Antigravity Web UI ({len(killed)} process(es)).[/dim]")
+            except Exception:
+                pass
+        if lite_ls_started_here:
+            try:
+                from agy_proxy.lite_ls_launcher import stop_lite_ls
+
+                res = stop_lite_ls(port=lite_ls_port_val)
+                if res.get("stopped") and not args.debug:
+                    console.print(f"[dim]Stopped Lite LS (port {lite_ls_port_val}).[/dim]")
             except Exception:
                 pass
         if clear_proxy_runtime_state is not None:

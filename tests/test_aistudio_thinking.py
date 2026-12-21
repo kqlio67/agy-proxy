@@ -163,7 +163,7 @@ def test_web_launcher_exposes_aistudio_thinking_variants():
         "aistudio/gemini-3.1-flash-lite-off",
     ):
         assert f'"{alias}"' in src, f"Missing {alias} in web_launcher.py"
-    assert re.search(r'WEB_BUNDLE_PATCH_VERSION\s*=\s*"2026-12-20-aistudio-grouped-v14"', src)
+    assert re.search(r'WEB_BUNDLE_PATCH_VERSION\s*=\s*"2026-12-20-web-grouping-fix-v15"', src)
     assert 'addEventListener("unload"' not in src
     assert 'dialTimeoutMs:3E4,initialDialTimeoutMs:3E4' in src
     assert 'showHeadCustomizationsInMainScreen:!1' in src

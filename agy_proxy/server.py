@@ -2363,6 +2363,222 @@ def create_app(
         req.restart = True
         return await launch_antigravity_web_endpoint(req)
 
+    class WebStopRequest(BaseModel):
+        port: int | None = 44741
+
+    @app.post("/api/web/stop")
+    async def stop_antigravity_web_endpoint(req: WebStopRequest | None = None):
+        """Stops running Antigravity Web Mode (standalone language_server) process(es)."""
+        try:
+            from agy_proxy.web_launcher import kill_standalone_instances
+            port = req.port if req is not None else 44741
+            stopped = await asyncio.to_thread(kill_standalone_instances, port=port)
+            return {
+                "status": "ok",
+                "stopped_pids": stopped,
+                "count": len(stopped),
+                "port": port,
+            }
+        except Exception as e:
+            logger.error("Error stopping Antigravity Web: %s", e)
+            raise HTTPException(status_code=500, detail=str(e))
+
+    # ─── System Instruction Override (v1internal:streamGenerateContent) ───────
+    _sys_inst_override_file = Path.home() / ".config" / "agy-proxy" / "system_instruction_override.json"
+
+    def _load_sys_inst_override() -> dict[str, Any]:
+        default_cfg = {"mode": "passthrough", "text": "", "skipCheckpoints": True}
+        try:
+            if _sys_inst_override_file.is_file():
+                raw = json.loads(_sys_inst_override_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    mode = str(raw.get("mode") or "passthrough").strip().lower()
+                    if mode in {"passthrough", "append", "replace", "strip"}:
+                        return {
+                            "mode": mode,
+                            "text": str(raw.get("text") or ""),
+                            "skipCheckpoints": bool(raw.get("skipCheckpoints", True)),
+                        }
+        except Exception:
+            pass
+        return default_cfg
+
+    def _apply_sys_inst_override(payload: Any) -> Any:
+        if not isinstance(payload, dict):
+            return payload
+        cfg = _load_sys_inst_override()
+        mode = cfg["mode"]
+        if mode == "passthrough":
+            return payload
+        if cfg["skipCheckpoints"] and payload.get("requestType") == "checkpoint":
+            return payload
+        req = payload.get("request")
+        if not isinstance(req, dict):
+            return payload
+        custom = cfg["text"].strip()
+        if mode == "strip":
+            req.pop("systemInstruction", None)
+            req.pop("system_instruction", None)
+        elif mode == "replace":
+            if custom:
+                req["systemInstruction"] = {"role": "user", "parts": [{"text": custom}]}
+                req.pop("system_instruction", None)
+            else:
+                req.pop("systemInstruction", None)
+                req.pop("system_instruction", None)
+        elif mode == "append" and custom:
+            existing = req.get("systemInstruction") or req.get("system_instruction")
+            if isinstance(existing, dict) and isinstance(existing.get("parts"), list):
+                existing["parts"].append({"text": "\n\n" + custom})
+                req["systemInstruction"] = existing
+            else:
+                req["systemInstruction"] = {"role": "user", "parts": [{"text": custom}]}
+        return payload
+
+    @app.get("/api/system-instruction")
+    async def get_system_instruction_override():
+        return _load_sys_inst_override()
+
+    class SystemInstructionOverrideRequest(BaseModel):
+        mode: str = "passthrough"
+        text: str = ""
+        skipCheckpoints: bool = True
+
+    @app.post("/api/system-instruction")
+    async def set_system_instruction_override(req: SystemInstructionOverrideRequest):
+        mode = str(req.mode or "passthrough").strip().lower()
+        if mode not in {"passthrough", "append", "replace", "strip"}:
+            raise HTTPException(status_code=400, detail="mode must be passthrough, append, replace, or strip")
+        cfg = {
+            "mode": mode,
+            "text": str(req.text or ""),
+            "skipCheckpoints": bool(req.skipCheckpoints),
+        }
+        _sys_inst_override_file.parent.mkdir(parents=True, exist_ok=True)
+        _sys_inst_override_file.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        return cfg
+
+    # ─── Lite LS (No-Electron · Zero Telemetry) Control Endpoints ───────────
+
+    class LiteLsStartRequest(BaseModel):
+        port: int = 45901
+        proxy_url: str | None = None
+        restart: bool = False
+        workspace: str | None = None
+
+    class LiteLsStopRequest(BaseModel):
+        port: int = 45901
+
+    class LiteLsSystemPromptRequest(BaseModel):
+        port: int = 45901
+        mode: str = "default"
+        text: str = ""
+        includeWorkspaceRules: bool = True
+
+    @app.get("/api/lite-ls/status")
+    async def get_lite_ls_status_endpoint(port: int = 45901):
+        """Returns the real-time status of lite_ls."""
+        try:
+            from agy_proxy.lite_ls_launcher import get_lite_ls_status
+            return await asyncio.to_thread(get_lite_ls_status, port=port)
+        except Exception as e:
+            return {"running": False, "error": str(e), "port": port}
+
+    @app.post("/api/lite-ls/start")
+    async def start_lite_ls_endpoint(req: LiteLsStartRequest, request: Request):
+        """Starts or restarts lite_ls as a detached subprocess."""
+        try:
+            from agy_proxy.lite_ls_launcher import start_lite_ls
+            proxy_port = request.url.port or 8000
+            proxy_url = req.proxy_url or f"http://127.0.0.1:{proxy_port}"
+            result = await asyncio.to_thread(
+                start_lite_ls,
+                port=req.port,
+                proxy_url=proxy_url,
+                restart=req.restart,
+                workspace=req.workspace,
+            )
+            return result
+        except Exception as e:
+            logger.error("Error starting Lite LS: %s", e)
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/lite-ls/stop")
+    async def stop_lite_ls_endpoint(req: LiteLsStopRequest):
+        """Stops the tracked lite_ls subprocess."""
+        try:
+            from agy_proxy.lite_ls_launcher import stop_lite_ls
+            return await asyncio.to_thread(stop_lite_ls, port=req.port)
+        except Exception as e:
+            logger.error("Error stopping Lite LS: %s", e)
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.get("/api/lite-ls/system-prompt")
+    async def get_lite_ls_system_prompt(port: int = 45901):
+        """Proxies GET /v1/lite/system-prompt from lite_ls when running."""
+        target_url = f"http://127.0.0.1:{int(port)}/v1/lite/system-prompt"
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                resp = await client.get(target_url)
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict):
+                    data.setdefault("running", True)
+                    data.setdefault("available", True)
+                return data
+            return {
+                "running": True,
+                "available": False,
+                "message": f"Lite LS returned HTTP {resp.status_code} for system-prompt.",
+                "mode": "default",
+                "text": "",
+                "includeWorkspaceRules": True,
+                "effectivePreview": "",
+            }
+        except Exception:
+            return {
+                "running": False,
+                "available": False,
+                "message": "Lite LS is not running. Start Lite LS to edit its runtime system prompt.",
+                "mode": "default",
+                "text": "",
+                "includeWorkspaceRules": True,
+                "effectivePreview": "",
+            }
+
+    @app.post("/api/lite-ls/system-prompt")
+    async def set_lite_ls_system_prompt(req: LiteLsSystemPromptRequest):
+        """Proxies POST /v1/lite/system-prompt to lite_ls when running."""
+        target_url = f"http://127.0.0.1:{int(req.port)}/v1/lite/system-prompt"
+        payload = {
+            "mode": req.mode,
+            "text": req.text,
+            "includeWorkspaceRules": req.includeWorkspaceRules,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(target_url, json=payload)
+            if resp.status_code >= 400:
+                detail = resp.text
+                try:
+                    err_json = resp.json()
+                    detail = err_json.get("detail") or err_json.get("error") or detail
+                except Exception:
+                    pass
+                raise HTTPException(status_code=resp.status_code, detail=detail)
+            data = resp.json()
+            if isinstance(data, dict):
+                data.setdefault("running", True)
+                data.setdefault("available", True)
+            return data
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(
+                status_code=503,
+                detail="Lite LS is not running. Start Lite LS before saving its runtime system prompt.",
+            )
+
     @app.post("/api/processes/start")
     async def start_process(req: ProcessActionRequest):
         target = req.target
@@ -5814,6 +6030,7 @@ def create_app(
             and isinstance(body, dict)
             and body.get("requestType") != "checkpoint"
         ):
+            _apply_sys_inst_override(body)
             _last_chat_model = req_model
             if title_session_id:
                 if len(_last_chat_model_by_session) >= 200 and title_session_id not in _last_chat_model_by_session:
