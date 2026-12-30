@@ -1551,8 +1551,17 @@ def handle_patch_command(args: argparse.Namespace) -> None:
     proxy_url = getattr(args, "url", None)
     if not proxy_url:
         host = getattr(args, "host", "127.0.0.1")
-        port = getattr(args, "port", 8000)
-        proxy_url = f"http://{host}:{port}"
+        port_arg = getattr(args, "port", None)
+        if port_arg is not None:
+            proxy_url = f"http://{host}:{port_arg}"
+        else:
+            from agy_proxy.web_launcher import check_proxy_alive, read_proxy_runtime_state
+
+            rt = read_proxy_runtime_state()
+            if rt and rt.get("url") and check_proxy_alive(rt["url"]):
+                proxy_url = rt["url"]
+            else:
+                proxy_url = f"http://{host}:8000"
 
     wait_timeout = 0 if getattr(args, "no_wait", False) else getattr(args, "timeout", 2)
     enable_watchdog = not getattr(args, "no_watchdog", False)
@@ -1565,12 +1574,25 @@ def handle_patch_command(args: argparse.Namespace) -> None:
     )
 
     if action in ("install", "patch"):
-        console.print("[bold cyan]🔧 Patching Antigravity Language Server (Desktop App / Electron)[/bold cyan]")
-        res = patcher.install()
+        use_lite_ls = getattr(args, "lite_ls", False)
+        lite_ls_bin = getattr(args, "lite_ls_bin", None)
+        extract_ui = not getattr(args, "no_extract_ui", False)
+        if use_lite_ls:
+            console.print("[bold cyan]Replacing Antigravity Language Server with pure-Go lite_ls_go[/bold cyan]")
+        else:
+            console.print("[bold cyan]Patching Antigravity Language Server (Desktop App / Electron)[/bold cyan]")
+        res = patcher.install(lite_ls=use_lite_ls, lite_ls_bin=lite_ls_bin, extract_ui=extract_ui)
         if res.get("success"):
-            console.print(f"[bold green]✓ Successfully installed wrapper at:[/bold green] {res.get('ls_file')}")
-            console.print(f"[bold green]✓ Original binary backup at:[/bold green] {res.get('real_file')}")
-            console.print(f"[bold cyan]⚡ Requests will route through:[/bold cyan] {res.get('proxy_url')}")
+            if res.get("mode") == "lite_ls":
+                console.print(f"[bold green]✓ Installed lite_ls_go drop-in at:[/bold green] {res.get('ls_file')}")
+                console.print(f"[bold green]✓ Source binary:[/bold green] {res.get('lite_ls_bin')}")
+                console.print(f"[bold green]✓ Original binary backup at:[/bold green] {res.get('real_file')}")
+                if res.get("ui_extracted"):
+                    console.print(f"[bold green]✓ Extracted Web UI bundle to:[/bold green] {res.get('ui_dir')}")
+            else:
+                console.print(f"[bold green]✓ Successfully installed wrapper at:[/bold green] {res.get('ls_file')}")
+                console.print(f"[bold green]✓ Original binary backup at:[/bold green] {res.get('real_file')}")
+                console.print(f"[bold cyan]⚡ Requests will route through:[/bold cyan] {res.get('proxy_url')}")
             if getattr(args, "yes", False):
                 killed = patcher.kill_running_instances(res.get("real_file"))
                 if killed:
@@ -1608,7 +1630,13 @@ def handle_patch_command(args: argparse.Namespace) -> None:
         pids = info.get("running_pids", [])
         proxy_alive = info.get("proxy_alive", False)
 
-        patch_status = "[bold green]PATCHED (Wrapper Active)[/bold green]" if is_patched else "[bold yellow]ORIGINAL (Unpatched Binary)[/bold yellow]"
+        patch_mode = info.get("patch_mode") or ("wrapper" if is_patched else "original")
+        if patch_mode == "lite_ls":
+            patch_status = "[bold green]PATCHED (lite_ls_go Drop-in)[/bold green]"
+        elif patch_mode == "wrapper":
+            patch_status = "[bold green]PATCHED (Wrapper Active)[/bold green]"
+        else:
+            patch_status = "[bold yellow]ORIGINAL (Unpatched Binary)[/bold yellow]"
         proxy_status = "[bold green]ONLINE[/bold green]" if proxy_alive else "[bold red]OFFLINE (Direct Fallback)[/bold red]"
 
         ide_cfg = AntigravityIDESettingsConfigurator(proxy_url=proxy_url).status()
@@ -2305,7 +2333,7 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--proxy-port", type=int, default=None, help="Antigravity Proxy port override (default: auto-detect)")
     web_parser.add_argument("--open", "-o", action="store_true", default=False, help="Open web browser on startup (default: False, disabled to avoid tab spam)")
     web_parser.add_argument("--no-open", action="store_true", default=False, help="Explicitly prevent opening web browser on startup")
-    web_parser.add_argument("--browser", "-b", type=str, default=None, help="Custom browser executable to open (e.g. google-chrome, chromium, firefox)")
+    web_parser.add_argument("--browser", "-b", type=str, default=os.environ.get("AGY_BROWSER"), help="Custom browser executable to open (defaults to AGY_BROWSER env var)")
     web_parser.add_argument("--kill-electron", "-k", action="store_true", help="Automatically terminate running Electron instances without prompt to free RAM")
     web_parser.add_argument("--ls-path", "--bin", type=str, default=None, help="Explicit path to language_server binary")
     web_parser.add_argument("--editor", "-e", type=str, default=None, help="Path to Antigravity editor root directory (e.g. /opt/Antigravity, /opt/Antigravity IDE, /Applications/Antigravity.app)")
@@ -2314,7 +2342,7 @@ def build_parser() -> argparse.ArgumentParser:
     web_parser.add_argument("--debug", "--verbose", "-v", dest="verbose", action="store_true", help="Show raw language_server debug output in console (default: hidden, logged to file)")
     web_parser.add_argument("--direct", "--no-proxy", "-D", action="store_true", help="Bypass agy-proxy and connect directly to official Google backend")
     web_parser.add_argument("--restart", "-r", action="store_true", help="Force restart Antigravity Web even if already running")
-    web_parser.add_argument("--ide-version", type=str, default="2.42.0", help="Reported IDE version (default: 2.42.0)")
+    web_parser.add_argument("--ide-version", type=str, default="2.43.1", help="Reported IDE version (default: 2.43.1)")
     web_parser.add_argument("--patched", "-P", action="store_true", help="Launch with feature-patched Web UI bundle (unlocks Web Terminal, custom models, and UI enhancements)")
     web_parser.add_argument("--force-patch", "-f", "--force", action="store_true", help="Force re-extraction and re-patching of the Web UI bundle")
     web_parser.add_argument("--bundle-dir", "-d", type=str, default=None, help="Target directory for extracted & patched bundle (default: ~/.config/agy-proxy/web_ui)")
@@ -2329,26 +2357,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     patch_parser.add_argument("-f", "--file", "--path", "--ls-path", dest="ls_path", default=None, help="Direct path to language_server file or editor directory")
     patch_parser.add_argument("-e", "--editor", default=None, help="Path to editor installation root (e.g. /opt/Antigravity)")
-    patch_parser.add_argument("--port", type=int, default=8000, help="Port where agy-proxy is running (default: 8000)")
+    patch_parser.add_argument("--port", type=int, default=None, help="Port where agy-proxy is running (auto-detects active runtime port, fallback 8000)")
     patch_parser.add_argument("--host", default="127.0.0.1", help="Host where agy-proxy is running (default: 127.0.0.1)")
     patch_parser.add_argument("--url", default=None, help="Full proxy URL (e.g. http://127.0.0.1:8000)")
     patch_parser.add_argument("--timeout", type=int, default=2, help="Seconds to wait for agy-proxy before falling back to Google (default: 2)")
     patch_parser.add_argument("--no-wait", action="store_true", help="Disable waiting for agy-proxy before launching")
     patch_parser.add_argument("--no-watchdog", action="store_true", help="Disable background watchdog for dynamic live switching")
+    patch_parser.add_argument("--lite-ls", action="store_true", default=False, help="Replace language_server directly with the pure-Go lite_ls_go binary")
+    patch_parser.add_argument("--lite-ls-bin", default=None, help="Explicit path to lite_ls_go binary when using --lite-ls")
+    patch_parser.add_argument("--no-extract-ui", action="store_true", default=False, help="Skip automatic Web UI extraction when using --lite-ls")
     patch_parser.add_argument("-y", "--yes", action="store_true", help="Automatically confirm prompts")
 
     patch_sub = patch_parser.add_subparsers(dest="patch_action", help="Patch action")
 
-    p_inst = patch_sub.add_parser("install", aliases=["patch"], help="Install wrapper script to route language_server through agy-proxy")
+    p_inst = patch_sub.add_parser("install", aliases=["patch"], help="Install wrapper script or lite_ls_go drop-in binary for language_server")
     p_inst.add_argument("target", nargs="?", default=None, help="Path to editor directory or language_server file")
     p_inst.add_argument("-f", "--file", "--path", "--ls-path", dest="ls_path", default=None, help="Direct path to language_server file or editor directory")
     p_inst.add_argument("-e", "--editor", default=None, help="Path to editor installation root (e.g. /opt/Antigravity)")
-    p_inst.add_argument("--port", type=int, default=8000, help="Port where agy-proxy is running (default: 8000)")
+    p_inst.add_argument("--port", type=int, default=None, help="Port where agy-proxy is running (auto-detects active runtime port, fallback 8000)")
     p_inst.add_argument("--host", default="127.0.0.1", help="Host where agy-proxy is running (default: 127.0.0.1)")
     p_inst.add_argument("--url", default=None, help="Full proxy URL (e.g. http://127.0.0.1:8000)")
     p_inst.add_argument("--timeout", type=int, default=2, help="Seconds to wait for agy-proxy before falling back to Google (default: 2)")
     p_inst.add_argument("--no-wait", action="store_true", help="Disable waiting for agy-proxy before launching")
     p_inst.add_argument("--no-watchdog", action="store_true", help="Disable background watchdog for dynamic live switching")
+    p_inst.add_argument("--lite-ls", action="store_true", default=False, help="Replace language_server directly with the pure-Go lite_ls_go binary")
+    p_inst.add_argument("--lite-ls-bin", default=None, help="Explicit path to lite_ls_go binary when using --lite-ls")
+    p_inst.add_argument("--no-extract-ui", action="store_true", default=False, help="Skip automatic Web UI extraction when using --lite-ls")
     p_inst.add_argument("-y", "--yes", action="store_true", help="Automatically confirm prompts")
 
     p_rest = patch_sub.add_parser("restore", aliases=["unpatch"], help="Restore original language_server binary")
@@ -2656,6 +2690,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Port for Lite LS when using --lite-ls (default: 45901)",
     )
     parser.add_argument(
+        "--fetch-ui",
+        action="store_true",
+        default=False,
+        help="Fetch official Antigravity Web UI (~16 MB via HTTP Range) for --lite-ls if missing",
+    )
+    parser.add_argument(
         "--dashboard-user",
         type=str,
         default=None,
@@ -2934,7 +2974,7 @@ def _run_main():
             ls_path=getattr(args, "ls_path", None),
             editor_path=getattr(args, "editor", None),
             detach=getattr(args, "detach", False),
-            ide_version=getattr(args, "ide_version", "2.42.0"),
+            ide_version=getattr(args, "ide_version", "2.43.1"),
             verbose=getattr(args, "verbose", False),
             direct=getattr(args, "direct", False),
             restart=getattr(args, "restart", False),
@@ -3101,6 +3141,8 @@ def _run_main():
 
     # Filter websocket protocol frame-level dumping
     logging.getLogger("uvicorn.error").addFilter(ws_filter)
+    from agy_proxy.server import install_uvicorn_stream_abort_filter
+    install_uvicorn_stream_abort_filter()
     logging.getLogger("websockets").addFilter(ws_filter)
     logging.getLogger("websockets.client").addFilter(ws_filter)
     logging.getLogger("websockets.server").addFilter(ws_filter)
@@ -3282,7 +3324,11 @@ def _run_main():
                 except Exception:
                     local_host = "127.0.0.1" if args.host in ("0.0.0.0", "::", "") else args.host
                 proxy_url = f"http://{local_host}:{int(args.port)}"
-                st = start_lite_ls(port=lite_ls_port_val, proxy_url=proxy_url)
+                st = start_lite_ls(
+                    port=lite_ls_port_val,
+                    proxy_url=proxy_url,
+                    fetch_ui=bool(getattr(args, "fetch_ui", False)),
+                )
                 if st.get("running"):
                     if not st.get("already_running"):
                         lite_ls_started_here = True

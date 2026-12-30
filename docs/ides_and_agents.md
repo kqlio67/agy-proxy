@@ -13,7 +13,7 @@ Configure popular AI code editors and CLI agents to route through `agy-proxy` us
    http://127.0.0.1:8000/v1
    ```
 4. In the model selector, add custom model names supported by `agy-proxy`:
-   - `gemini-4-neon-high` / `gemini-4-hydrogen-high`
+   - `gemini-helium-medium` (default) / `gemini-4-neon-medium` / `gemini-4-hydrogen-medium`
    - `gemini-3.8-flash-high`
    - `gemini-3.1-pro-high`
    - `claude-sonnet-4-6` / `claude-sonnet-5-5-high`

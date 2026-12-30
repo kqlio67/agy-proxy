@@ -1,0 +1,766 @@
+<div id="tabContent-settings" class="hidden space-y-5">
+
+    <!-- Settings Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
+      <div>
+        <h1 class="text-lg font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-sliders text-indigo-400"></i>
+          <span>Settings</span>
+        </h1>
+        <p class="text-xs text-slate-400 mt-0.5">Organized into focused categories so every routing rule, mode, guard, and compactor option is easy to find.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="settingsActiveSubLabel" class="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-[11px] font-mono glass-pill text-indigo-300 border border-indigo-500/25">
+          Routing &amp; Fallback
+        </span>
+        <button type="button" id="settingsSubBtn-all" onclick="switchSettingsSubTab('all')" class="px-3 py-1.5 rounded-xl glass-pill text-[11px] font-semibold text-slate-300 hover:text-white border border-white/[0.08] transition flex items-center gap-1.5">
+          <i class="fa-solid fa-layer-group text-[10px]"></i>
+          <span>Show All</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Responsive Settings Layout: Sidebar (Desktop) / Pills (Mobile) + Active Panel -->
+    <div class="flex flex-col lg:flex-row gap-5 items-start">
+
+      <!-- Sub-Navigation Menu -->
+      <aside class="w-full lg:w-64 shrink-0 lg:sticky lg:top-20 space-y-2.5">
+        <div class="relative">
+          <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-500 pointer-events-none"></i>
+          <input type="search" id="settingsSearchInput" oninput="filterSettingsNav(this.value)" placeholder="Filter settings..." class="w-full pl-9 pr-3 py-2 rounded-2xl bg-slate-900/70 border border-white/[0.08] text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/50">
+        </div>
+        <nav aria-label="Settings sections" class="p-2.5 rounded-3xl glass-card grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:flex lg:flex-col gap-1.5">
+
+          <div class="hidden lg:block px-3 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Traffic &amp; Models</div>
+
+          <button type="button" id="settingsSubBtn-routing" onclick="switchSettingsSubTab('routing')" class="settings-sub-btn w-full min-w-0 text-left px-2.5 py-2 lg:px-3 lg:py-2.5 rounded-2xl transition flex items-center lg:items-start gap-2.5 lg:gap-3 border border-indigo-500/35 bg-indigo-500/15 text-white">
+            <span class="w-7 h-7 lg:w-8 lg:h-8 rounded-xl bg-indigo-500/20 text-indigo-300 flex items-center justify-center shrink-0 lg:mt-0.5">
+              <i class="fa-solid fa-route text-xs"></i>
+            </span>
+            <span class="min-w-0">
+              <span class="block text-[11px] lg:text-xs font-bold leading-tight truncate">Routing &amp; Fallback</span>
+              <span class="hidden lg:block text-[11px] text-slate-400 mt-0.5 leading-snug">Pool strategy &amp; 429 backup rules</span>
+            </span>
+          </button>
+
+          <div class="hidden lg:block px-3 pt-2.5 pb-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">IDE &amp; Processes</div>
+
+          <button type="button" id="settingsSubBtn-runtime" onclick="switchSettingsSubTab('runtime')" class="settings-sub-btn w-full min-w-0 text-left px-2.5 py-2 lg:px-3 lg:py-2.5 rounded-2xl transition flex items-center lg:items-start gap-2.5 lg:gap-3 border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]">
+            <span class="w-7 h-7 lg:w-8 lg:h-8 rounded-xl bg-cyan-500/15 text-cyan-300 flex items-center justify-center shrink-0 lg:mt-0.5">
+              <i class="fa-solid fa-globe text-xs"></i>
+            </span>
+            <span class="min-w-0">
+              <span class="block text-[11px] lg:text-xs font-bold leading-tight truncate">Web IDE &amp; Lite LS</span>
+              <span class="hidden lg:block text-[11px] text-slate-400 mt-0.5 leading-snug">Browser hub &amp; Go Lite LS</span>
+            </span>
+          </button>
+
+          <button type="button" id="settingsSubBtn-prompt" onclick="switchSettingsSubTab('prompt')" class="settings-sub-btn w-full min-w-0 text-left px-2.5 py-2 lg:px-3 lg:py-2.5 rounded-2xl transition flex items-center lg:items-start gap-2.5 lg:gap-3 border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]">
+            <span class="w-7 h-7 lg:w-8 lg:h-8 rounded-xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center shrink-0 lg:mt-0.5">
+              <i class="fa-solid fa-terminal text-xs"></i>
+            </span>
+            <span class="min-w-0">
+              <span class="block text-[11px] lg:text-xs font-bold leading-tight truncate">System Prompt</span>
+              <span class="hidden lg:block text-[11px] text-slate-400 mt-0.5 leading-snug">Lite LS prompt mode &amp; workspace rules</span>
+            </span>
+          </button>
+
+          <button type="button" id="settingsSubBtn-processes" onclick="switchSettingsSubTab('processes')" class="settings-sub-btn w-full min-w-0 text-left px-2.5 py-2 lg:px-3 lg:py-2.5 rounded-2xl transition flex items-center lg:items-start gap-2.5 lg:gap-3 border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]">
+            <span class="w-7 h-7 lg:w-8 lg:h-8 rounded-xl bg-teal-500/15 text-teal-300 flex items-center justify-center shrink-0 lg:mt-0.5">
+              <i class="fa-solid fa-microchip text-xs"></i>
+            </span>
+            <span class="min-w-0">
+              <span class="block text-[11px] lg:text-xs font-bold leading-tight truncate">Local Processes</span>
+              <span class="hidden lg:block text-[11px] text-slate-400 mt-0.5 leading-snug">Start, restart or stop local services</span>
+            </span>
+          </button>
+
+          <div class="hidden lg:block px-3 pt-2.5 pb-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Safety &amp; Context</div>
+
+          <button type="button" id="settingsSubBtn-guards" onclick="switchSettingsSubTab('guards')" class="settings-sub-btn w-full min-w-0 text-left px-2.5 py-2 lg:px-3 lg:py-2.5 rounded-2xl transition flex items-center lg:items-start gap-2.5 lg:gap-3 border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]">
+            <span class="w-7 h-7 lg:w-8 lg:h-8 rounded-xl bg-amber-500/15 text-amber-300 flex items-center justify-center shrink-0 lg:mt-0.5">
+              <i class="fa-solid fa-shield-halved text-xs"></i>
+            </span>
+            <span class="min-w-0">
+              <span class="block text-[11px] lg:text-xs font-bold leading-tight truncate">Guards &amp; Safety</span>
+              <span class="hidden lg:block text-[11px] text-slate-400 mt-0.5 leading-snug">AI Studio 503 guard &amp; safety levels</span>
+            </span>
+          </button>
+
+          <button type="button" id="settingsSubBtn-compactor" onclick="switchSettingsSubTab('compactor')" class="settings-sub-btn w-full min-w-0 text-left px-2.5 py-2 lg:px-3 lg:py-2.5 rounded-2xl transition flex items-center lg:items-start gap-2.5 lg:gap-3 border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]">
+            <span class="w-7 h-7 lg:w-8 lg:h-8 rounded-xl bg-purple-500/15 text-purple-300 flex items-center justify-center shrink-0 lg:mt-0.5">
+              <i class="fa-solid fa-compress-alt text-xs"></i>
+            </span>
+            <span class="min-w-0">
+              <span class="block text-[11px] lg:text-xs font-bold leading-tight truncate">Context Compactor</span>
+              <span class="hidden lg:block text-[11px] text-slate-400 mt-0.5 leading-snug">Auto-summarize &amp; tool output pruning</span>
+            </span>
+          </button>
+
+          <div class="hidden lg:block px-3 pt-2.5 pb-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">System</div>
+
+          <button type="button" id="settingsSubBtn-system" onclick="switchSettingsSubTab('system')" class="settings-sub-btn w-full min-w-0 text-left px-2.5 py-2 lg:px-3 lg:py-2.5 rounded-2xl transition flex items-center lg:items-start gap-2.5 lg:gap-3 border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]">
+            <span class="w-7 h-7 lg:w-8 lg:h-8 rounded-xl bg-sky-500/15 text-sky-300 flex items-center justify-center shrink-0 lg:mt-0.5">
+              <i class="fa-solid fa-boxes-stacked text-xs"></i>
+            </span>
+            <span class="min-w-0">
+              <span class="block text-[11px] lg:text-xs font-bold leading-tight truncate">System &amp; UI Bundle</span>
+              <span class="hidden lg:block text-[11px] text-slate-400 mt-0.5 leading-snug">Versions, repatch UI &amp; model cache</span>
+            </span>
+          </button>
+
+        </nav>
+      </aside>
+
+      <!-- Active Settings Panels -->
+      <div class="flex-1 min-w-0 w-full space-y-6">
+
+        <!-- SUB-PANEL 1: ROUTING & FALLBACK -->
+        <div id="settingsPanel-routing" class="space-y-6">
+    <!-- 1. Gateway Routing Strategy & Load Balancing -->
+    <div id="settingsSectionRouting" class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-route mr-2 text-indigo-400"></i> Account Pool Routing & Load Balancing
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Control how API and IDE requests are distributed across active accounts in your pool.</p>
+        </div>
+        <span id="settingsCurrentStratBadge" class="text-xs font-mono font-semibold px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 self-start sm:self-auto shrink-0">Primary</span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+        <!-- Strategy 1: Primary Priority -->
+        <div id="stratCard-primary" onclick="setRoutingStrategy('primary')" class="p-4 rounded-2xl glass-well border border-white/[0.08] hover:border-indigo-500/60 transition cursor-pointer space-y-2 flex flex-col justify-between group">
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-white text-xs flex items-center gap-1.5">
+                <i class="fa-solid fa-star text-amber-400 text-xs"></i>
+                <span>Primary Priority</span>
+              </span>
+              <span class="strat-radio w-3.5 h-3.5 rounded-full border border-slate-500 flex items-center justify-center"></span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-relaxed">Routes all traffic to the designated Primary account. Transparently fails over to secondary pool accounts only if 429 quota exhaustion occurs.</p>
+          </div>
+          <div class="text-[10px] text-indigo-400/80 font-mono pt-1">Best for: stable session history</div>
+        </div>
+
+        <!-- Strategy 2: Round-Robin -->
+        <div id="stratCard-round_robin" onclick="setRoutingStrategy('round_robin')" class="p-4 rounded-2xl glass-well border border-white/[0.08] hover:border-emerald-500/60 transition cursor-pointer space-y-2 flex flex-col justify-between group">
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-white text-xs flex items-center gap-1.5">
+                <i class="fa-solid fa-arrows-rotate text-emerald-400 text-xs"></i>
+                <span>Round-Robin Rotation</span>
+              </span>
+              <span class="strat-radio w-3.5 h-3.5 rounded-full border border-slate-500 flex items-center justify-center"></span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-relaxed">Evenly rotates each incoming request across all enabled accounts in round-robin sequence. Maximizes concurrent throughput and prevents single-account quota burn.</p>
+          </div>
+          <div class="text-[10px] text-emerald-400/80 font-mono pt-1">Best for: heavy team / multi-client usage</div>
+        </div>
+
+        <!-- Strategy 3: Balanced LRU -->
+        <div id="stratCard-balanced" onclick="setRoutingStrategy('balanced')" class="p-4 rounded-2xl glass-well border border-white/[0.08] hover:border-cyan-500/60 transition cursor-pointer space-y-2 flex flex-col justify-between group">
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-white text-xs flex items-center gap-1.5">
+                <i class="fa-solid fa-scale-balanced text-cyan-400 text-xs"></i>
+                <span>Balanced (Least Used)</span>
+              </span>
+              <span class="strat-radio w-3.5 h-3.5 rounded-full border border-slate-500 flex items-center justify-center"></span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-relaxed">Routes traffic dynamically to the account with the lowest total request count and oldest last-used timestamp. Balances load adaptively over rolling quota windows.</p>
+          </div>
+          <div class="text-[10px] text-cyan-400/80 font-mono pt-1">Best for: preserving rolling 5h reset buffers</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. Model-to-Model Fallback Rules & Strict Mode Guard -->
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden" id="fallbackRulesContainer">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-route mr-2 text-indigo-400"></i> Model-to-Model Fallback Rules
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Explicit redirection rules. When a specific model hits quota (429) or is unavailable, seamlessly route to your designated backup model.</p>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span id="settingsModelFallbackBadge" class="text-xs font-mono font-semibold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+            Strict Mode (No Silent Downgrade)
+          </span>
+        </div>
+      </div>
+
+      <!-- Master Switch & Actions Toolbar -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl glass-well border border-white/[0.08]">
+        <div class="flex items-center space-x-3 min-w-0">
+          <label class="relative inline-flex items-center cursor-pointer shrink-0">
+            <input type="checkbox" id="settingsToggleModelFallback" aria-label="Enable model fallback rules" onchange="handleModelFallbackSettingsChange()" class="sr-only peer">
+            <div class="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+          </label>
+          <div class="min-w-0">
+            <span class="font-bold text-white text-xs block">Enable Fallback Rules</span>
+            <span class="text-[11px] text-slate-400 truncate block" id="settingsModelFallbackHint">
+              When disabled (Strict Mode), 429 returns an honest error without silent model downgrades.
+            </span>
+          </div>
+        </div>
+        <button type="button" onclick="openAddFallbackRuleModal()" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition flex items-center space-x-1.5 shadow active:scale-95 shrink-0 self-start sm:self-auto">
+          <svg class="w-3 h-3 shrink-0" aria-hidden="true"><use href="#ic-plus"/></svg>
+          <span>Add Fallback Rule</span>
+        </button>
+      </div>
+
+      <!-- Rules Table / Card List -->
+      <div id="fallbackRulesTableContainer" class="space-y-2 pt-1">
+        <!-- Rendered dynamically by renderFallbackRulesList() -->
+      </div>
+    </div>
+
+        </div>
+
+        <!-- SUB-PANEL 2: WEB IDE & LITE LS -->
+        <div id="settingsPanel-runtime" class="hidden space-y-6">
+    <!-- Antigravity Web Mode Management -->
+    <div id="settingsSectionWeb" class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-globe mr-2 text-cyan-400"></i> Antigravity Web Mode (Browser-Based IDE)
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Runs Antigravity language_server in standalone HTTPS Web mode, bypassing the heavy Electron GUI.</p>
+        </div>
+        <div id="settingsWebStatusBadge" class="flex items-center space-x-2">
+          <span class="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-mono font-medium glass-pill text-slate-400">
+            <span class="w-2 h-2 rounded-full bg-slate-500" id="settingsWebDot"></span>
+            <span id="settingsWebStatusText">Checking...</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Web UI URL</div>
+          <div class="font-mono text-cyan-300 font-semibold truncate" id="settingsWebUrl">http://127.0.0.1:44741/</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Process ID (PID)</div>
+          <div class="font-mono text-slate-200 font-semibold" id="settingsWebPid">Stopped</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Memory Footprint</div>
+          <div class="font-mono text-emerald-400 font-semibold" id="settingsWebRam">~1,600 MB RAM Saved</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5 pt-2">
+        <button onclick="triggerWebLaunch(false)" class="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-white text-xs font-semibold flex items-center space-x-2 transition shadow active:scale-95">
+          <i class="fa-solid fa-play text-xs"></i>
+          <span>Start Web Mode</span>
+        </button>
+        <button onclick="triggerWebLaunch(true)" class="px-4 py-2 rounded-xl glass-pill hover:bg-slate-700/60 text-slate-200 text-xs font-semibold flex items-center space-x-2 transition">
+          <i class="fa-solid fa-rotate text-xs"></i>
+          <span>Restart Web Mode</span>
+        </button>
+        <button onclick="triggerWebStop()" class="px-4 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 text-xs font-semibold flex items-center space-x-2 transition">
+          <i class="fa-solid fa-stop text-xs"></i>
+          <span>Stop Web Mode</span>
+        </button>
+        <a id="settingsWebOpenBtn" href="http://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl glass-pill hover:bg-indigo-600/30 text-indigo-300 text-xs font-semibold flex items-center space-x-2 transition">
+          <i class="fa-solid fa-arrow-up-right-from-square text-xs"></i>
+          <span>Open in Browser</span>
+        </a>
+        <label class="inline-flex items-center space-x-2 text-xs text-slate-300 cursor-pointer ml-auto" title="Prefer native Antigravity v2.6+ agy --hub launcher when installed">
+          <input type="checkbox" id="useHubModeCheckbox" class="rounded bg-slate-800 border-slate-700 text-cyan-600 focus:ring-0">
+          <span>Use <code class="font-mono text-cyan-300">agy --hub</code> (v2.6+)</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 2b. Lite LS (No-Electron · Zero Telemetry) -->
+    <div id="settingsSectionLiteLs" class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/25 to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-feather mr-2 text-emerald-400"></i> Lite LS (Pure Go · Zero Telemetry)
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Lightweight Go language server compatible with the Antigravity Web UI.</p>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-mono font-medium glass-pill text-slate-400">
+            <span class="w-2 h-2 rounded-full bg-slate-500" id="liteLsDot"></span>
+            <span id="liteLsStatusText">Checking...</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Endpoint URL</div>
+          <div class="font-mono text-emerald-300 font-semibold truncate" id="liteLsUrl">http://127.0.0.1:45901/</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Process ID (PID)</div>
+          <div class="font-mono text-slate-200 font-semibold" id="liteLsPid">Stopped</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Version · Trajectories</div>
+          <div class="font-mono text-slate-200 font-semibold" id="liteLsMeta">—</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5 pt-1">
+        <button onclick="triggerLiteLsStart(false)" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold flex items-center space-x-1.5 transition shadow active:scale-95">
+          <i class="fa-solid fa-play text-[10px]"></i>
+          <span>Start</span>
+        </button>
+        <button onclick="triggerLiteLsStop()" class="px-3.5 py-2 rounded-xl glass-pill hover:bg-rose-600/30 text-rose-300 text-xs font-semibold flex items-center space-x-1.5 transition">
+          <i class="fa-solid fa-stop text-[10px]"></i>
+          <span>Stop</span>
+        </button>
+        <button onclick="triggerLiteLsStart(true)" class="px-3.5 py-2 rounded-xl glass-pill hover:bg-slate-700/60 text-slate-200 text-xs font-semibold flex items-center space-x-1.5 transition">
+          <i class="fa-solid fa-rotate text-[10px]"></i>
+          <span>Restart</span>
+        </button>
+        <a id="liteLsOpenBtn" href="http://127.0.0.1:45901/" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl glass-pill hover:bg-emerald-600/25 text-emerald-300 text-xs font-semibold flex items-center space-x-1.5 transition pointer-events-none opacity-50">
+          <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+          <span>Open UI</span>
+        </a>
+        <button id="liteLsFetchUiBtn" type="button" onclick="triggerLiteLsFetchUi()" class="px-3.5 py-2 rounded-xl glass-pill hover:bg-cyan-500/20 text-cyan-300 text-xs font-semibold flex items-center space-x-1.5 transition" title="Download only the embedded Antigravity Web UI (~16 MB via HTTP Range)">
+          <i class="fa-solid fa-cloud-arrow-down text-[10px]"></i>
+          <span>Fetch Web UI (~16 MB)</span>
+        </button>
+        <button type="button" onclick="switchSettingsSubTab('prompt')" class="ml-auto px-3 py-2 rounded-xl glass-pill hover:bg-emerald-500/15 text-slate-300 hover:text-emerald-200 text-xs font-semibold flex items-center gap-1.5 transition">
+          <i class="fa-solid fa-terminal text-[10px]"></i>
+          <span>Edit System Prompt</span>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/[0.06] text-xs">
+        <label class="flex items-center justify-between gap-2 p-3 rounded-2xl glass-well border border-white/[0.08]">
+          <span class="text-slate-300 font-semibold">History Mode</span>
+          <select id="liteLsHistoryModeSelect" onchange="onLiteLsHistoryModeChange(this.value)" class="bg-slate-900/90 border border-white/[0.12] rounded-xl px-2.5 py-1 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500/50" title="Shared syncs conversations with ~/.gemini/antigravity; Fresh keeps an isolated history database.">
+            <option value="shared">Shared (Antigravity)</option>
+            <option value="fresh">Fresh (Isolated)</option>
+          </select>
+        </label>
+        <label class="flex items-center justify-between gap-2 p-3 rounded-2xl glass-well border border-white/[0.08]">
+          <span class="text-slate-300 font-semibold">Lite LS Backend</span>
+          <select id="liteLsBackendSelect" onchange="try{localStorage.setItem('agy.liteLsBackend',this.value)}catch(e){}" class="bg-slate-900/90 border border-white/[0.12] rounded-xl px-2.5 py-1 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500/50">
+            <option value="auto">Auto (Go)</option>
+            <option value="go">Go (lite_ls_go)</option>
+          </select>
+        </label>
+        <label class="flex items-center justify-between gap-2 p-3 rounded-2xl glass-well border border-white/[0.08]">
+          <span class="text-slate-300 font-semibold">Lite LS Port</span>
+          <input type="number" id="liteLsPortInput" min="1024" max="65535" value="45901" onchange="onLiteLsPortChange(this.value)" class="w-24 bg-slate-900/90 border border-white/[0.12] rounded-xl px-2.5 py-1 text-xs text-emerald-300 font-mono focus:outline-none focus:border-emerald-500/50" title="Default: 45901. Set any custom port (1024-65535).">
+        </label>
+      </div>
+    </div>
+        </div>
+
+        <!-- SUB-PANEL 3: SYSTEM PROMPT -->
+        <div id="settingsPanel-prompt" class="hidden space-y-6">
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/25 to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-terminal mr-2 text-emerald-400"></i> Lite LS System Prompt Control
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Customize the base system prompt and workspace rules injected by Lite LS on every chat turn.</p>
+        </div>
+        <span id="liteLsPromptStatus" class="text-[11px] font-mono text-slate-400 glass-pill px-3 py-1 rounded-full self-start sm:self-auto">Ready</span>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] flex items-center justify-between gap-3">
+          <div>
+            <div class="font-semibold text-white">Prompt Mode</div>
+            <div class="text-[11px] text-slate-400 mt-0.5"><code class="font-mono text-emerald-300">default</code>, <code class="font-mono text-emerald-300">append</code>, <code class="font-mono text-emerald-300">replace</code>, or <code class="font-mono text-emerald-300">empty</code></div>
+          </div>
+          <select id="liteLsPromptMode" class="bg-slate-900/90 border border-white/[0.12] rounded-xl px-3 py-1.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-emerald-500/50">
+            <option value="default">default</option>
+            <option value="append">append</option>
+            <option value="replace">replace</option>
+            <option value="empty">empty</option>
+          </select>
+        </div>
+        <label class="p-3.5 rounded-2xl glass-well border border-white/[0.08] flex items-center justify-between gap-3 cursor-pointer">
+          <div>
+            <div class="font-semibold text-white">Workspace Rules</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Include project <code class="font-mono text-slate-300">.agent/rules</code> automatically</div>
+          </div>
+          <input type="checkbox" id="liteLsIncludeRules" checked class="w-4 h-4 rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-0">
+        </label>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="liteLsPromptText" class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Custom Prompt Instructions</label>
+        <textarea id="liteLsPromptText" rows="7" placeholder="Custom system prompt text (used in append or replace mode)..." class="w-full rounded-2xl bg-slate-950/80 border border-white/[0.10] px-3.5 py-2.5 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500/50 resize-y"></textarea>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button onclick="loadLiteLsSystemPrompt()" class="px-3.5 py-2 rounded-xl glass-pill hover:bg-slate-700/60 text-slate-300 text-xs font-semibold transition flex items-center gap-1.5">
+          <i class="fa-solid fa-rotate text-[10px]"></i>
+          <span>Reload</span>
+        </button>
+        <button onclick="saveLiteLsSystemPrompt()" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold transition shadow active:scale-95 flex items-center gap-1.5">
+          <i class="fa-solid fa-floppy-disk text-[10px]"></i>
+          <span>Save Prompt</span>
+        </button>
+      </div>
+    </div>
+        </div>
+
+        <!-- SUB-PANEL 4: LOCAL PROCESSES -->
+        <div id="settingsPanel-processes" class="hidden space-y-6">
+    <!-- Unified Process Control Panel -->
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-teal-400/25 to-transparent pointer-events-none"></div>
+      <div class="flex items-center justify-between border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-microchip mr-2 text-teal-400"></i> Local Process Control
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Monitor and control all local Antigravity services from one place.</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+        <!-- Antigravity Web Process -->
+        <div class="p-4 rounded-2xl glass-well border border-cyan-500/20 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-2.5 h-2.5 rounded-full bg-slate-500 shrink-0" id="procStripWebDot"></span>
+            <div class="min-w-0">
+              <div class="font-semibold text-white text-sm truncate">Antigravity Web <span id="procStripWebPort" class="font-mono text-[11px] text-cyan-300">:44741</span></div>
+              <div class="text-[11px] font-mono text-slate-400 mt-0.5 truncate" id="procStripWebMeta">Checking...</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="triggerWebLaunch(false)" class="px-2.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold transition" title="Start Antigravity Web"><i class="fa-solid fa-play text-[10px]"></i></button>
+            <button onclick="triggerWebLaunch(true)" class="px-2.5 py-1.5 rounded-xl glass-pill text-amber-300 hover:bg-slate-700/60 text-xs font-semibold transition" title="Restart Antigravity Web"><i class="fa-solid fa-rotate text-[10px]"></i></button>
+            <button onclick="triggerWebStop()" class="px-2.5 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 text-xs font-semibold transition" title="Stop Antigravity Web"><i class="fa-solid fa-stop text-[10px]"></i></button>
+          </div>
+        </div>
+
+        <!-- Lite LS Process -->
+        <div class="p-4 rounded-2xl glass-well border border-emerald-500/20 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-2.5 h-2.5 rounded-full bg-slate-500 shrink-0" id="procStripLiteDot"></span>
+            <div class="min-w-0">
+              <div class="font-semibold text-white text-sm truncate">Lite LS <span id="procStripLitePort" class="font-mono text-[11px] text-emerald-300">:45901</span></div>
+              <div class="text-[11px] font-mono text-slate-400 mt-0.5 truncate" id="procStripLiteMeta">Checking...</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="triggerLiteLsStart(false)" class="px-2.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold transition" title="Start Lite LS"><i class="fa-solid fa-play text-[10px]"></i></button>
+            <button onclick="triggerLiteLsStart(true)" class="px-2.5 py-1.5 rounded-xl glass-pill text-amber-300 hover:bg-slate-700/60 text-xs font-semibold transition" title="Restart Lite LS"><i class="fa-solid fa-rotate text-[10px]"></i></button>
+            <button onclick="triggerLiteLsStop()" class="px-2.5 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 text-xs font-semibold transition" title="Stop Lite LS"><i class="fa-solid fa-stop text-[10px]"></i></button>
+          </div>
+        </div>
+
+        <!-- AGY Process -->
+        <div class="p-4 rounded-2xl glass-well border border-white/[0.08] flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-semibold text-white text-sm flex items-center">
+              <i class="fa-solid fa-server mr-2 text-indigo-400"></i> Antigravity (agy)
+            </div>
+            <div id="processStatus-agy" class="text-xs text-slate-400 mt-1 flex items-center space-x-1.5 font-mono">
+              <span class="w-2 h-2 rounded-full bg-slate-500"></span> <span>Checking...</span>
+            </div>
+          </div>
+          <div class="flex space-x-2 shrink-0">
+            <button onclick="controlProcess('agy', 'start')" class="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold transition shadow-sm active:scale-95">Start</button>
+            <button onclick="controlProcess('agy', 'kill')" class="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs font-semibold transition shadow-sm active:scale-95">Kill</button>
+          </div>
+        </div>
+
+        <!-- Language Server Process -->
+        <div class="p-4 rounded-2xl glass-well border border-white/[0.08] flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-semibold text-white text-sm flex items-center">
+              <i class="fa-solid fa-code mr-2 text-purple-400"></i> language_server
+            </div>
+            <div id="processStatus-ls" class="text-xs text-slate-400 mt-1 flex items-center space-x-1.5 font-mono">
+              <span class="w-2 h-2 rounded-full bg-slate-500"></span> <span>Checking...</span>
+            </div>
+          </div>
+          <div class="flex space-x-2 shrink-0">
+            <button onclick="controlProcess('language_server', 'start')" class="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold transition shadow-sm active:scale-95">Start</button>
+            <button onclick="controlProcess('language_server', 'kill')" class="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs font-semibold transition shadow-sm active:scale-95">Kill</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+        </div>
+
+        <!-- SUB-PANEL 3: GUARDS & SAFETY -->
+        <div id="settingsPanel-guards" class="hidden space-y-6">
+    <!-- 1b. AI Studio Thinking & 503 Guard -->
+    <div id="settingsSectionAiStudioGuard" class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/25 to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-brain mr-2 text-amber-400"></i> AI Studio Thinking &amp; 503 Guard
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Dynamic <code class="text-amber-300 font-mono">maxOutputTokens</code> floor per thinking level, auto-downgrade for tiny pings, and cap on 503 key retries.</p>
+        </div>
+        <div class="flex items-center space-x-2.5 shrink-0">
+          <span id="settingsAiStudioGuardBadge" class="text-xs font-mono font-semibold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+            GUARD ON
+          </span>
+          <label class="relative inline-flex items-center cursor-pointer" title="Enable dynamic thinking floor">
+            <input type="checkbox" id="toggleAiStudioGuard" aria-label="Enable AI Studio thinking guard" checked class="sr-only peer">
+            <div class="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
+          </label>
+          <button type="button" onclick="saveAiStudioGuardSettings()" class="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 hover:text-white border border-amber-500/40 text-xs font-semibold transition flex items-center space-x-1.5 shadow active:scale-95">
+            <i class="fa-solid fa-floppy-disk text-[10px]"></i>
+            <span>Save</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+        <label class="flex flex-col gap-1.5">
+          <span class="text-slate-400 font-mono text-[11px]">LOW min</span>
+          <input id="aiStudioMinLow" type="number" min="256" step="256" value="2048" class="bg-slate-900/70 border border-white/[0.1] rounded-xl px-2.5 py-1.5 text-slate-100 font-mono focus:outline-none focus:border-amber-400">
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-slate-400 font-mono text-[11px]">MEDIUM min</span>
+          <input id="aiStudioMinMed" type="number" min="256" step="256" value="4096" class="bg-slate-900/70 border border-white/[0.1] rounded-xl px-2.5 py-1.5 text-slate-100 font-mono focus:outline-none focus:border-amber-400">
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-slate-400 font-mono text-[11px]">HIGH min</span>
+          <input id="aiStudioMinHigh" type="number" min="512" step="512" value="8192" class="bg-slate-900/70 border border-white/[0.1] rounded-xl px-2.5 py-1.5 text-slate-100 font-mono focus:outline-none focus:border-amber-400">
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-slate-400 font-mono text-[11px]">XHIGH min</span>
+          <input id="aiStudioMinXHigh" type="number" min="1024" step="512" value="16384" class="bg-slate-900/70 border border-white/[0.1] rounded-xl px-2.5 py-1.5 text-slate-100 font-mono focus:outline-none focus:border-amber-400">
+        </label>
+        <label class="flex flex-col gap-1.5 justify-center p-2 rounded-xl glass-well border border-white/[0.06]">
+          <span class="text-slate-200 font-mono text-[11px] flex items-center gap-1.5">
+            <input id="toggleAiStudioAutoDowngrade" type="checkbox" checked class="accent-amber-500">
+            Auto LOW
+          </span>
+          <span class="text-[10px] text-slate-400 font-mono">when max &le; N</span>
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-slate-400 font-mono text-[11px]">Downgrade &le;</span>
+          <input id="aiStudioDowngradeThreshold" type="number" min="16" max="1024" step="16" value="128" class="bg-slate-900/70 border border-white/[0.1] rounded-xl px-2.5 py-1.5 text-slate-100 font-mono focus:outline-none focus:border-amber-400">
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-slate-400 font-mono text-[11px]" title="Max retries on next API key when Google returns HTTP 503">Max 503 Retries</span>
+          <input id="aiStudioMax503Retries" type="number" min="0" max="10" step="1" value="1" class="bg-slate-900/70 border border-white/[0.1] rounded-xl px-2.5 py-1.5 text-slate-100 font-mono focus:outline-none focus:border-amber-400">
+        </label>
+      </div>
+    </div>
+
+    <!-- Gemini Content Safety Mode -->
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-shield-halved mr-2 text-amber-400"></i> Gemini Safety Settings
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Select the safety threshold sent with Gemini generation requests (CloudCode OAuth, AI Studio, and Gemini Native).</p>
+        </div>
+        <span class="text-[10px] font-mono text-slate-400 glass-pill px-2.5 py-1 rounded-full">Persistent setting</span>
+      </div>
+      <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+        <label for="safetySettingsMode" class="text-xs text-slate-300 font-semibold">Threshold mode</label>
+        <select id="safetySettingsMode" onchange="updateSafetySettings()" class="bg-slate-900/80 border border-white/[0.1] focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none sm:min-w-[180px]">
+          <option value="BLOCK_NONE">BLOCK_NONE</option>
+          <option value="OFF">OFF</option>
+        </select>
+        <span id="safetySettingsStatus" class="text-[11px] text-slate-400">Loading...</span>
+      </div>
+      <p class="text-[11px] text-slate-500 leading-relaxed">
+        OFF disables this Gemini harm-category threshold setting. It does not disable Google's other platform-level safeguards or guarantee that a request will be accepted.
+      </p>
+    </div>
+
+        </div>
+
+        <!-- SUB-PANEL 4: CONTEXT COMPACTOR -->
+        <div id="settingsPanel-compactor" class="hidden space-y-6">
+    <!-- Context Auto-Compactor & Summarizer Card -->
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
+      <div class="flex items-center justify-between border-b border-white/[0.08] pb-3">
+        <h2 class="text-base font-bold text-white flex items-center">
+          <i class="fa-solid fa-compress-alt mr-2 text-purple-400"></i> Context Auto-Compactor
+        </h2>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="compactorEnabledToggle" aria-label="Enable context compactor" class="sr-only peer" onchange="updateCompactorSettings()">
+          <div class="w-9 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-600"></div>
+        </label>
+      </div>
+      <p class="text-xs text-slate-400 leading-relaxed">
+        Auto-compresses long chat histories using <span class="font-mono text-purple-300">gemini-4-hydrogen-low</span> when full. <span class="text-amber-400">Disabled by default</span> so Claude Code manages its own native compaction without double compression or context desync.
+      </p>
+      <div class="space-y-4 pt-1">
+        <div>
+          <div class="flex justify-between text-xs text-slate-400 mb-1">
+            <span>Auto-Summarize Threshold</span>
+            <span id="compactThresholdDisplay" class="font-mono text-purple-300 font-semibold">130,000 tokens</span>
+          </div>
+          <input type="range" id="compactThresholdSlider" min="30000" max="200000" step="5000" value="130000" class="w-full accent-purple-500" oninput="onCompactSliderInput(this.value)" onchange="updateCompactorSettings()">
+          <div class="flex justify-between text-[10px] text-slate-500 mt-0.5 font-mono">
+            <span>30k</span>
+            <span>130k (Recommended)</span>
+            <span>200k</span>
+          </div>
+        </div>
+        <div class="flex items-center justify-between text-xs text-slate-400">
+          <span>Preserve Last Messages:</span>
+          <select id="compactKeepLastSelect" onchange="updateCompactorSettings()" class="bg-slate-900/60 border border-white/[0.08] focus:border-purple-400 rounded-xl px-2.5 py-1.5 text-slate-200 text-xs focus:outline-none font-mono">
+            <option value="6">6 msgs</option>
+            <option value="12">12 msgs</option>
+            <option value="16">16 msgs</option>
+            <option value="24" selected>24 msgs (Recommended)</option>
+          </select>
+        </div>
+
+        <div class="border-t border-white/[0.07] pt-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-slate-200 font-semibold flex items-center">
+              <i class="fa-solid fa-scissors mr-1.5 text-cyan-400"></i> Smart Tool Pruning
+            </span>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="pruningEnabledToggle" aria-label="Enable tool output pruning" class="sr-only peer" onchange="updateCompactorSettings()">
+              <div class="w-9 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
+            </label>
+          </div>
+          <p class="text-[11px] text-slate-400 leading-relaxed">
+            Truncates older bulky command & tool outputs in conversation history. <span class="text-amber-400">Disabled by default</span> to preserve full codebase context during Claude Code editing sessions.
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div class="flex items-center justify-between text-xs text-slate-400 glass-well p-2.5 rounded-2xl border border-white/[0.08]">
+              <span>Preserve Recent Tools:</span>
+              <select id="pruneKeepToolsSelect" onchange="updateCompactorSettings()" class="bg-slate-900/60 border border-white/[0.08] focus:border-cyan-400 rounded-xl px-2.5 py-1 text-slate-200 text-xs focus:outline-none font-mono">
+                <option value="6">6 tools</option>
+                <option value="10">10 tools</option>
+                <option value="15" selected>15 tools (Recommended)</option>
+                <option value="20">20 tools</option>
+                <option value="30">30 tools</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between text-xs text-slate-400 glass-well p-2.5 rounded-2xl border border-white/[0.08]">
+              <span>Max Output Chars:</span>
+              <select id="pruneMaxCharsSelect" onchange="updateCompactorSettings()" class="bg-slate-900/60 border border-white/[0.08] focus:border-cyan-400 rounded-xl px-2.5 py-1 text-slate-200 text-xs focus:outline-none font-mono">
+                <option value="2000">2,000</option>
+                <option value="5000">5,000</option>
+                <option value="10000">10,000</option>
+                <option value="15000" selected>15,000 (Recommended)</option>
+                <option value="30000">30,000</option>
+                <option value="50000">50,000</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+        </div>
+
+        <!-- SUB-PANEL 6: SYSTEM & UI BUNDLE -->
+        <div id="settingsPanel-system" class="hidden space-y-6">
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/25 to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-boxes-stacked mr-2 text-sky-400"></i> Proxy &amp; Runtime Overview
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Live version info, active account pool summary, and quick model catalog refresh.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="loadSystemOverview()" class="px-3 py-1.5 rounded-xl glass-pill hover:bg-slate-700/60 text-slate-300 text-xs font-semibold transition flex items-center gap-1.5">
+            <i class="fa-solid fa-rotate text-[10px]"></i>
+            <span>Refresh</span>
+          </button>
+          <button type="button" onclick="refreshProxyModelsCache()" class="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow active:scale-95">
+            <i class="fa-solid fa-arrows-rotate text-[10px]"></i>
+            <span>Refresh Models Cache</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Proxy Version</div>
+          <div class="font-mono text-white font-semibold" id="sysAppVersion">—</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Tested Antigravity</div>
+          <div class="font-mono text-sky-300 font-semibold truncate" id="sysTestedAgyVersion">—</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Accounts Pool</div>
+          <div class="font-mono text-emerald-300 font-semibold" id="sysAccountsCount">—</div>
+        </div>
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-1">
+          <div class="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Lite LS Binary</div>
+          <div class="font-mono text-slate-200 font-semibold" id="sysGoBinaryStatus">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-4 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-cyan-400/25 to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-puzzle-piece mr-2 text-cyan-400"></i> Web UI Bundles &amp; Patch Status
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Verify or repatch the local Antigravity Web UI bundles used by <code class="font-mono text-cyan-300">agy-proxy --web</code> and <code class="font-mono text-emerald-300">Lite LS</code>.</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+        <div class="p-4 rounded-2xl glass-well border border-cyan-500/20 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-semibold text-white">web_ui <span class="text-[10px] font-mono text-cyan-300">(--web :44741)</span></div>
+            <span id="sysBundleWebBadge" class="px-2.5 py-0.5 rounded-full text-[10px] font-mono glass-pill text-slate-400">Checking...</span>
+          </div>
+          <div class="text-[11px] font-mono text-slate-400 space-y-0.5">
+            <div>Patch: <span id="sysBundleWebPatch" class="text-slate-200">—</span></div>
+            <div>Bundle: <span id="sysBundleWebSize" class="text-slate-200">—</span></div>
+          </div>
+          <button type="button" onclick="repatchUiBundle('web_ui')" class="w-full py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-200 border border-cyan-500/30 font-semibold transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-wand-magic-sparkles text-[10px]"></i>
+            <span>Repatch web_ui</span>
+          </button>
+        </div>
+
+        <div class="p-4 rounded-2xl glass-well border border-emerald-500/20 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-semibold text-white">web_ui_lite_ls <span class="text-[10px] font-mono text-emerald-300">(Lite LS)</span></div>
+            <span id="sysBundleLiteBadge" class="px-2.5 py-0.5 rounded-full text-[10px] font-mono glass-pill text-slate-400">Checking...</span>
+          </div>
+          <div class="text-[11px] font-mono text-slate-400 space-y-0.5">
+            <div>Patch: <span id="sysBundleLitePatch" class="text-slate-200">—</span></div>
+            <div>Bundle: <span id="sysBundleLiteSize" class="text-slate-200">—</span></div>
+          </div>
+          <button type="button" onclick="repatchUiBundle('web_ui_lite_ls')" class="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 border border-emerald-500/30 font-semibold transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-wand-magic-sparkles text-[10px]"></i>
+            <span>Repatch web_ui_lite_ls</span>
+          </button>
+        </div>
+      </div>
+    </div>
+        </div>
+
+      </div>
+    </div>
+
+  </div>

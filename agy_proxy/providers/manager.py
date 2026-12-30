@@ -220,21 +220,50 @@ class ExternalProviderManager:
         """Determines if a model name refers to an enabled external provider."""
         if not model_name:
             return False
-        return self.resolve_model(model_name) is not None
+        return self.resolve_model_with_effort(model_name) is not None
 
-    def resolve_model(self, model_name: str) -> tuple[BaseExternalProvider, str, ExternalModelConfig | None] | None:
+    def resolve_model_with_effort(
+        self, model_name: str
+    ) -> tuple[BaseExternalProvider, str, ExternalModelConfig | None, str | None] | None:
         """
-        Resolves model name to (provider_instance, upstream_model_id, model_config).
-        Handles formats:
-        - "ollama/qwen2.5-coder:latest" -> provider: ollama, upstream: "qwen2.5-coder:latest"
-        - "openrouter/deepseek/deepseek-r1" -> provider: openrouter, upstream: "deepseek/deepseek-r1"
-        - "deepseek-chat" -> provider: deepseek, upstream: "deepseek-chat"
+        Resolves model name to (provider_instance, upstream_model_id, model_config, thinking_effort).
+        Handles exact matches first, then strips universal thinking-effort suffixes
+        (-low, -medium, -high, -xhigh, -minimal, -off) ONLY when the base model matches
+        a configured enabled model on an external provider.
+        Never hijacks Google AI Studio (aistudio/*) or Gemini Web (*-web) models.
         """
         if not model_name:
             return None
         clean = model_name.strip()
+        from agy_proxy.models import (
+            VALID_CLOUDCODE_MODELS,
+            VALID_WEB_MODELS,
+            is_aistudio_model,
+            strip_thinking_effort_suffix,
+        )
+        if is_aistudio_model(clean):
+            return None
 
-        def _try_resolve(candidate: str) -> tuple[BaseExternalProvider, str, ExternalModelConfig | None] | None:
+        # Only reject Gemini Web models when NOT explicitly addressed to a configured external provider
+        # (external providers like "deepseek-web" or "chatgpt-web" legitimately contain "-web" in their ID).
+        _clean_no_gw = clean
+        if _clean_no_gw.startswith("anthropic."):
+            _clean_no_gw = _clean_no_gw[len("anthropic."):]
+        elif _clean_no_gw.startswith("anthropic/") and "/" in _clean_no_gw[len("anthropic/"):]:
+            _clean_no_gw = _clean_no_gw[len("anthropic/"):]
+        has_ext_prefix = any(_clean_no_gw.startswith(f"{p_id}/") for p_id in self.providers)
+        low_no_gw = _clean_no_gw.lower()
+        if not has_ext_prefix and (
+            low_no_gw in VALID_WEB_MODELS
+            or low_no_gw.startswith(("web-", "web_", "web/", "web:"))
+            or ("gemini" in low_no_gw and ("-web" in low_no_gw or "_web" in low_no_gw or "(web)" in low_no_gw or "[web]" in low_no_gw))
+        ):
+            return None
+
+        def _try_resolve_exact(
+            candidate: str,
+            require_configured: bool = False,
+        ) -> tuple[BaseExternalProvider, str, ExternalModelConfig | None, str | None] | None:
             # 1. Prefix match
             for p_id, p_cfg in self.providers.items():
                 prefix = f"{p_id}/"
@@ -244,10 +273,23 @@ class ExternalProviderManager:
                     if not instance:
                         return None
                     matched_model = next((m for m in p_cfg.models if m.id == upstream_id), None)
-                    return instance, upstream_id, matched_model
+                    if matched_model is not None:
+                        return instance, upstream_id, matched_model, None
+                    # If not an exact configured model, check if upstream_id has a thinking suffix
+                    # whose base model IS configured on this provider
+                    base_up, up_effort = strip_thinking_effort_suffix(upstream_id)
+                    if up_effort is not None and base_up != upstream_id:
+                        base_matched = next(
+                            (m for m in p_cfg.models if m.enabled and m.id == base_up),
+                            None,
+                        )
+                        if base_matched is not None:
+                            return instance, base_matched.id, base_matched, up_effort
+                    if require_configured:
+                        return None
+                    return instance, upstream_id, None, None
 
             # 2. Exact match against configured models (skip if colliding with native Antigravity CloudCode models)
-            from agy_proxy.models import VALID_CLOUDCODE_MODELS
             if candidate not in VALID_CLOUDCODE_MODELS:
                 for p_id, p_cfg in self.providers.items():
                     if not p_cfg.enabled:
@@ -266,24 +308,49 @@ class ExternalProviderManager:
                         if m.enabled and (m.id == candidate or m.display_name == candidate or m.name == candidate):
                             instance = self.get_provider_instance(p_id)
                             if instance:
-                                return instance, m.id, m
+                                return instance, m.id, m, None
             return None
 
-        resolved = _try_resolve(clean)
+        def _resolve_with_gateway_prefixes(
+            candidate: str,
+            require_configured: bool = False,
+        ) -> tuple[BaseExternalProvider, str, ExternalModelConfig | None, str | None] | None:
+            res = _try_resolve_exact(candidate, require_configured=require_configured)
+            if res is not None:
+                return res
+            if candidate.startswith("anthropic."):
+                return _try_resolve_exact(candidate[len("anthropic."):], require_configured=require_configured)
+            if candidate.startswith("anthropic/") and "/" in candidate[len("anthropic/"):]:
+                return _try_resolve_exact(candidate[len("anthropic/"):], require_configured=require_configured)
+            return None
+
+        resolved = _resolve_with_gateway_prefixes(clean, require_configured=False)
         if resolved is not None:
             return resolved
 
-        # Handle Claude Code gateway prefixes (e.g. "anthropic.deepseek-web/deepseek-chat")
-        if clean.startswith("anthropic."):
-            resolved = _try_resolve(clean[len("anthropic."):])
-            if resolved is not None:
-                return resolved
-        elif clean.startswith("anthropic/") and "/" in clean[len("anthropic/"):]:
-            resolved = _try_resolve(clean[len("anthropic/"):])
-            if resolved is not None:
-                return resolved
+        # Fallback: strip universal thinking-effort suffix and match configured base model
+        base_candidate, effort = strip_thinking_effort_suffix(clean)
+        if effort is not None and base_candidate != clean:
+            base_resolved = _resolve_with_gateway_prefixes(base_candidate, require_configured=True)
+            if base_resolved is not None:
+                inst, up_id, m_cfg, _ = base_resolved
+                return inst, up_id, m_cfg, effort
 
         return None
+
+    def resolve_model(self, model_name: str) -> tuple[BaseExternalProvider, str, ExternalModelConfig | None] | None:
+        """
+        Resolves model name to (provider_instance, upstream_model_id, model_config).
+        Handles formats:
+        - "ollama/qwen2.5-coder:latest" -> provider: ollama, upstream: "qwen2.5-coder:latest"
+        - "openrouter/deepseek/deepseek-r1" -> provider: openrouter, upstream: "deepseek/deepseek-r1"
+        - "deepseek-chat" -> provider: deepseek, upstream: "deepseek-chat"
+        - "deepseek/deepseek-reasoner-high" -> provider: deepseek, upstream: "deepseek-reasoner"
+        """
+        resolved = self.resolve_model_with_effort(model_name)
+        if resolved is None:
+            return None
+        return resolved[0], resolved[1], resolved[2]
 
     def get_fallback_target(self) -> tuple[BaseExternalProvider, str, ExternalModelConfig | None] | None:
         """Returns the configured fallback provider and model if auto-failover is enabled."""
@@ -291,8 +358,16 @@ class ExternalProviderManager:
             return None
         return self.resolve_model(self.routing_settings.fallback_model)
 
-    def get_all_active_models(self) -> list[dict[str, Any]]:
+    def get_all_active_models(self, include_thinking_variants: bool = False) -> list[dict[str, Any]]:
         """Returns a list of all enabled external models formatted for catalog and IDE dropdowns."""
+        from agy_proxy.models import strip_thinking_effort_suffix
+
+        effort_labels = {
+            "low": "Low",
+            "medium": "Medium",
+            "high": "High",
+            "xhigh": "XHigh",
+        }
         catalog: list[dict[str, Any]] = []
         for p_id, p_cfg in self.providers.items():
             if not p_cfg.enabled:
@@ -302,7 +377,7 @@ class ExternalProviderManager:
                     continue
                 # Unique composite ID for routing e.g. "ollama/qwen2.5-coder:32b"
                 composite_id = f"{p_id}/{m.id}" if not m.id.startswith(f"{p_id}/") else m.id
-                catalog.append({
+                base_entry = {
                     "id": composite_id,
                     "raw_id": m.id,
                     "provider_id": p_id,
@@ -314,7 +389,28 @@ class ExternalProviderManager:
                     "supports_thinking": m.supports_thinking,
                     "supports_vision": m.supports_vision,
                     "is_fallback": m.is_fallback,
-                })
+                }
+                catalog.append(base_entry)
+                if include_thinking_variants and m.supports_thinking and p_cfg.provider_type != "deepseek_web":
+                    _, existing_effort = strip_thinking_effort_suffix(m.id)
+                    if existing_effort is None:
+                        for effort in ("low", "medium", "high", "xhigh"):
+                            lbl = effort_labels[effort]
+                            catalog.append({
+                                "id": f"{composite_id}-{effort}",
+                                "raw_id": f"{m.id}-{effort}",
+                                "base_model_id": composite_id,
+                                "thinking_effort": effort,
+                                "provider_id": p_id,
+                                "provider_name": p_cfg.name,
+                                "display_name": f"{m.display_name} — Thinking {lbl}",
+                                "context_window": m.context_window,
+                                "max_output_tokens": m.max_output_tokens,
+                                "supports_tools": m.supports_tools,
+                                "supports_thinking": True,
+                                "supports_vision": m.supports_vision,
+                                "is_fallback": False,
+                            })
         catalog.sort(key=lambda e: (
             provider_rank(e["provider_id"], e["provider_name"]),
             str(e["provider_name"]).lower(),

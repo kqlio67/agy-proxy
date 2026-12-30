@@ -125,90 +125,222 @@ async def _search_brave(client: httpx.AsyncClient, query: str, max_results: int)
     return results
 
 
+def _get_enabled_oauth_accounts(account_pool: Any) -> list[Any]:
+    """Return enabled OAuth accounts only, strictly excluding api_key and gemini_web."""
+    if not account_pool:
+        return []
+    accounts = getattr(account_pool, "accounts", None)
+    if not accounts:
+        return []
+    return [
+        a
+        for a in accounts.values()
+        if getattr(a, "enabled", True)
+        and getattr(a, "auth_method", "oauth") not in ("api_key", "gemini_web")
+    ]
+
+
+def _inject_grounding_citations(
+    summary_text: str,
+    grounding_chunks: list[dict[str, Any]],
+    grounding_supports: list[dict[str, Any]],
+    blocked_lower: list[str] | None = None,
+) -> tuple[str, list[dict[str, str]]]:
+    """Inject inline [1][2] citations using UTF-8 byte offsets and append a Sources: block."""
+    results: list[dict[str, str]] = []
+    seen_uris: set[str] = set()
+    chunk_idx_to_num: dict[int, int] = {}
+    sources_lines: list[str] = []
+
+    for orig_idx, chunk in enumerate(grounding_chunks or []):
+        web = chunk.get("web", {}) if isinstance(chunk, dict) else {}
+        uri = str(web.get("uri", "")).strip()
+        title = str(web.get("title", "")).strip()
+        if not uri or uri in seen_uris:
+            continue
+        uri_lower = uri.lower()
+        if blocked_lower and any(bd in uri_lower for bd in blocked_lower):
+            continue
+        seen_uris.add(uri)
+        cite_num = len(results) + 1
+        chunk_idx_to_num[orig_idx] = cite_num
+        display_title = title or "Google Grounding Result"
+        sources_lines.append(f"[{cite_num}] [{display_title}]({uri})")
+        results.append(
+            {
+                "title": display_title,
+                "url": uri,
+                "snippet": summary_text[:500] if summary_text else "",
+                "source": "google_grounding",
+            }
+        )
+
+    cited_text = summary_text
+    if summary_text and grounding_supports and chunk_idx_to_num:
+        raw = bytearray(summary_text.encode("utf-8"))
+        by_end: dict[int, list[int]] = {}
+        for sup in grounding_supports:
+            if not isinstance(sup, dict):
+                continue
+            seg = sup.get("segment") or {}
+            try:
+                end_idx = int(seg.get("endIndex", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if end_idx <= 0 or end_idx > len(raw):
+                continue
+            if end_idx < len(raw) and (raw[end_idx] & 0xC0) == 0x80:
+                continue
+            nums = by_end.setdefault(end_idx, [])
+            for ci in sup.get("groundingChunkIndices") or []:
+                try:
+                    cnum = chunk_idx_to_num.get(int(ci))
+                except (TypeError, ValueError):
+                    cnum = None
+                if cnum and cnum not in nums:
+                    nums.append(cnum)
+        for end_idx in sorted(by_end.keys(), reverse=True):
+            marker = "".join(f"[{n}]" for n in by_end[end_idx]).encode("utf-8")
+            raw[end_idx:end_idx] = marker
+        cited_text = raw.decode("utf-8", errors="replace")
+
+    if sources_lines:
+        formatted_summary = f"{cited_text}\n\nSources:\n" + "\n".join(sources_lines)
+    else:
+        formatted_summary = cited_text
+
+    if results and formatted_summary:
+        results[0]["summary"] = formatted_summary
+    return formatted_summary, results
+
+
 async def search_google_grounding(
     account_pool: Any,
     query: str,
     max_results: int = 5,
     timeout: float = 10.0,
+    allowed_domains: list[str] | None = None,
+    blocked_domains: list[str] | None = None,
 ) -> list[dict[str, str]]:
-    """Performs live web search using Google's native Grounding tool (gemini-3.1-flash-lite / googleSearch)."""
+    """Performs live web search using Google's native Grounding tool (CloudCode OAuth googleSearch)."""
     if not account_pool or not query:
         return []
 
-    # Pick an active OAuth account
-    oauth_accounts = [a for a in getattr(account_pool, "accounts", {}).values() if a.enabled and a.auth_method != "api_key"]
+    oauth_accounts = _get_enabled_oauth_accounts(account_pool)
     if not oauth_accounts:
         return []
 
-    acc = oauth_accounts[0]
-    try:
-        from agy_proxy.auth import CLOUDCODE_BASE_URL, get_cloudcode_base_url
-        headers = await acc.get_auth_headers()
-        client = await acc.get_http_client()
-        upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
-        payload = {
-            "project": acc.project_id or "aicode-consumers",
-            "request": {
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [{"text": query}],
-                    }
-                ],
-                "systemInstruction": {
-                    "parts": [
-                        {
-                            "text": "You are a search engine bot. Your task is to search the web for relevant information for the given query. You MUST perform a web search and return results."
-                        }
-                    ],
-                },
-                "tools": [
-                    {
-                        "googleSearch": {}
-                    }
-                ],
-                "generationConfig": {
-                    "candidateCount": 1
-                },
-            },
-            "model": "gemini-2.0-flash-lite",
-            "userAgent": "antigravity",
-            "requestType": "web_search",
-        }
+    effective_query = query.strip()
+    if allowed_domains and not any(f"site:{d}" in effective_query.lower() for d in allowed_domains if d):
+        clean_allowed = [d.strip() for d in allowed_domains if d and d.strip()]
+        if len(clean_allowed) == 1:
+            effective_query = f"site:{clean_allowed[0]} {effective_query}"
+        elif clean_allowed:
+            domain_filter = " OR ".join(f"site:{d}" for d in clean_allowed[:3])
+            effective_query = f"({domain_filter}) {effective_query}"
 
-        resp = await client.post(
-            f"{upstream_base}/v1internal:generateContent",
-            headers=headers,
-            json=payload,
-            timeout=timeout,
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            candidates = data.get("response", {}).get("candidates", [])
-            if candidates:
+    blocked_lower = [bd.strip().lower() for bd in (blocked_domains or []) if bd and bd.strip()]
+    candidate_models = ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-2.0-flash-lite")
+
+    from agy_proxy.auth import CLOUDCODE_BASE_URL
+
+    for acc in oauth_accounts[:2]:
+        try:
+            headers = await acc.get_auth_headers()
+            client = await acc.get_http_client()
+            upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
+        except Exception as e:
+            logger.debug("Google grounding account prep error: %s", e)
+            continue
+
+        for model_name in candidate_models:
+            try:
+                payload = {
+                    "project": acc.project_id or "aicode-consumers",
+                    "request": {
+                        "contents": [
+                            {
+                                "role": "user",
+                                "parts": [{"text": effective_query}],
+                            }
+                        ],
+                        "systemInstruction": {
+                            "role": "user",
+                            "parts": [
+                                {
+                                    "text": "You are a search engine bot. You will be given a query from a user. Your task is to search the web for relevant information that will help the user. You MUST perform a web search. Do not respond or interact with the user, please respond as if they typed the query into a search bar."
+                                }
+                            ],
+                        },
+                        "tools": [
+                            {
+                                "googleSearch": {
+                                    "enhancedContent": {
+                                        "imageSearch": {
+                                            "maxResultCount": 5
+                                        }
+                                    }
+                                }
+                            }
+                        ],
+                        "generationConfig": {"candidateCount": 1},
+                    },
+                    "model": model_name,
+                    "userAgent": "antigravity",
+                    "requestType": "web_search",
+                }
+
+                resp = await client.post(
+                    f"{upstream_base}/v1internal:generateContent",
+                    headers=headers,
+                    json=payload,
+                    timeout=timeout,
+                )
+                if resp.status_code != 200:
+                    logger.debug(
+                        "Google grounding HTTP %d (model=%s)", resp.status_code, model_name
+                    )
+                    continue
+
+                data = resp.json()
+                candidates = data.get("response", {}).get("candidates", []) or data.get("candidates", [])
+                if not candidates:
+                    continue
+
                 cand = candidates[0]
                 grounding = cand.get("groundingMetadata", {})
                 chunks = grounding.get("groundingChunks", [])
-                results: list[dict[str, str]] = []
+                supports = grounding.get("groundingSupports", [])
                 parts = cand.get("content", {}).get("parts", [])
-                summary_text = parts[0].get("text", "") if parts else ""
+                summary_text = "\n".join(
+                    p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")
+                ).strip()
 
-                for chunk in chunks:
-                    web = chunk.get("web", {})
-                    uri = web.get("uri", "")
-                    title = web.get("title", "")
-                    if uri:
-                        results.append({
-                            "title": title or "Google Grounding Result",
-                            "url": uri,
-                            "snippet": summary_text[:300] if summary_text else "",
+                formatted_summary, results = _inject_grounding_citations(
+                    summary_text, chunks, supports, blocked_lower
+                )
+
+                if not results and formatted_summary:
+                    results.append(
+                        {
+                            "title": "Google Search Summary",
+                            "url": "",
+                            "snippet": formatted_summary[:1000],
+                            "summary": formatted_summary,
                             "source": "google_grounding",
-                        })
+                        }
+                    )
+
                 if results:
-                    logger.info("Google Grounding Search ('%s'): returned %d result(s)", query, len(results))
+                    logger.info(
+                        "Google Grounding Search ('%s', model=%s): returned %d result(s)",
+                        effective_query,
+                        model_name,
+                        len(results),
+                    )
                     return results[:max_results]
-    except Exception as e:
-        logger.debug("Google grounding search error: %s", e)
+            except Exception as e:
+                logger.debug("Google grounding search error (model=%s): %s", model_name, e)
 
     return []
 
@@ -232,7 +364,14 @@ async def search_multi_engine(
     # 1. Try Google Native Grounding Search if account pool is provided
     if account_pool:
         try:
-            google_results = await search_google_grounding(account_pool, clean_query, max_results=max_results, timeout=timeout)
+            google_results = await search_google_grounding(
+                account_pool,
+                clean_query,
+                max_results=max_results,
+                timeout=timeout,
+                allowed_domains=allowed_domains,
+                blocked_domains=blocked_domains,
+            )
             if google_results:
                 return google_results
         except Exception as e:
@@ -308,34 +447,31 @@ async def rewrite_uri(
     """
     Calls Google's internal URI rewriting service (v1internal:rewriteUri).
     """
-    if not account_pool or not getattr(account_pool, "accounts", None):
+    oauth_accounts = _get_enabled_oauth_accounts(account_pool)
+    if not oauth_accounts:
         return None
-    try:
-        acc = next(
-            (a for a in account_pool.accounts.values() if getattr(a, "enabled", True) and getattr(a, "auth_method", "") != "api_key"),
-            None,
-        )
-        if not acc:
-            return None
-        from agy_proxy.auth import CLOUDCODE_BASE_URL, USER_AGENT, get_cloudcode_base_url
-        token = await acc.get_valid_token()
-        upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "User-Agent": USER_AGENT,
-        }
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(
-                f"{upstream_base}/v1internal:rewriteUri",
-                headers=headers,
-                json={"originalUri": original_uri},
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                return data.get("rewrittenUri") or original_uri
-    except Exception as e:
-        logger.debug("rewriteUri error for %s: %s", original_uri, e)
+    from agy_proxy.auth import CLOUDCODE_BASE_URL, USER_AGENT
+
+    for acc in oauth_accounts:
+        try:
+            token = await acc.get_valid_token()
+            upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+            }
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(
+                    f"{upstream_base}/v1internal:rewriteUri",
+                    headers=headers,
+                    json={"originalUri": original_uri},
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    return data.get("rewrittenUri") or original_uri
+        except Exception as e:
+            logger.debug("rewriteUri error for %s: %s", original_uri, e)
     return None
 
 
@@ -349,35 +485,32 @@ async def fetch_url_via_trawler(
     Requests are made directly from Googlebot / Jetski crawler infrastructure, bypassing Cloudflare,
     captchas, and residential IP rate limits.
     """
-    if not account_pool or not getattr(account_pool, "accounts", None):
+    oauth_accounts = _get_enabled_oauth_accounts(account_pool)
+    if not oauth_accounts:
         return None
-    try:
-        acc = next(
-            (a for a in account_pool.accounts.values() if getattr(a, "enabled", True) and getattr(a, "auth_method", "") != "api_key"),
-            None,
-        )
-        if not acc:
-            return None
-        from agy_proxy.auth import CLOUDCODE_BASE_URL, USER_AGENT, get_cloudcode_base_url
-        token = await acc.get_valid_token()
-        upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "User-Agent": USER_AGENT,
-        }
-        payload = {"url": url}
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(
-                f"{upstream_base}/v1internal:fetchFromTrawlerCache",
-                headers=headers,
-                json=payload,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                content = data.get("content")
-                if content:
-                    return str(content)
-    except Exception as e:
-        logger.debug("fetchFromTrawlerCache error for %s: %s", url, e)
+    from agy_proxy.auth import CLOUDCODE_BASE_URL, USER_AGENT
+
+    payload = {"url": url}
+    for acc in oauth_accounts:
+        try:
+            token = await acc.get_valid_token()
+            upstream_base = getattr(acc, "cloudcode_base_url", None) or CLOUDCODE_BASE_URL
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+            }
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(
+                    f"{upstream_base}/v1internal:fetchFromTrawlerCache",
+                    headers=headers,
+                    json=payload,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    content = data.get("content")
+                    if content:
+                        return str(content)
+        except Exception as e:
+            logger.debug("fetchFromTrawlerCache error for %s: %s", url, e)
     return None

@@ -172,6 +172,21 @@ class AnthropicProvider(BaseExternalProvider):
         if "temperature" in payload and payload["temperature"] is not None:
             anthropic_body["temperature"] = float(payload["temperature"])
 
+        # Pass through explicit Anthropic thinking dict or translate OpenAI reasoning_effort
+        if isinstance(payload.get("thinking"), dict):
+            anthropic_body["thinking"] = dict(payload["thinking"])
+            budget = int(anthropic_body["thinking"].get("budget_tokens") or 0)
+            if budget > 0:
+                anthropic_body["max_tokens"] = max(int(anthropic_body["max_tokens"]), budget + 4096)
+                anthropic_body.pop("temperature", None)
+        elif payload.get("reasoning_effort"):
+            from agy_proxy.models import effort_to_anthropic_thinking_budget
+            budget = effort_to_anthropic_thinking_budget(str(payload["reasoning_effort"]))
+            if budget and budget > 0:
+                anthropic_body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                anthropic_body["max_tokens"] = max(int(anthropic_body["max_tokens"]), budget + 4096)
+                anthropic_body.pop("temperature", None)
+
         return anthropic_body
 
     async def stream_chat(self, payload: dict[str, Any]) -> AsyncGenerator[dict[str, Any], None]:

@@ -4,6 +4,7 @@ Base account session classes and polymorphic session factory.
 
 import asyncio
 import os
+import socket
 import time
 from typing import Any
 
@@ -18,6 +19,45 @@ def _is_argon_bucket(model: str | None) -> bool:
     if not model:
         return False
     return model == "argon" or (is_argon_model(model) and not is_hydrogen_model(model))
+
+
+def build_tcp_keepalive_socket_options() -> list[tuple[int, int, int]]:
+    """Builds OS-specific TCP keepalive options to detect half-open sockets quickly after network flaps."""
+    opts: list[tuple[int, int, int]] = []
+    if hasattr(socket, "SO_KEEPALIVE"):
+        opts.append((socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1))
+    if hasattr(socket, "IPPROTO_TCP"):
+        if hasattr(socket, "TCP_KEEPIDLE"):
+            opts.append((socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 15))
+        elif hasattr(socket, "TCP_KEEPALIVE"):
+            opts.append((socket.IPPROTO_TCP, socket.TCP_KEEPALIVE, 15))
+        if hasattr(socket, "TCP_KEEPINTVL"):
+            opts.append((socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5))
+        if hasattr(socket, "TCP_KEEPCNT"):
+            opts.append((socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3))
+        if hasattr(socket, "TCP_USER_TIMEOUT"):
+            opts.append((socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, 20000))
+    return opts
+
+
+_GRACEFUL_CLOSE_POLL_INTERVAL = 5.0
+_GRACEFUL_CLOSE_MAX_WAIT = 180.0
+
+
+def _client_has_active_connections(client: httpx.AsyncClient) -> bool:
+    """Returns True if an HTTPX AsyncClient still has queued requests or non-idle connections."""
+    try:
+        pool = getattr(getattr(client, "_transport", None), "_pool", None)
+        if pool is None or not hasattr(pool, "_connections"):
+            return False
+        if bool(getattr(pool, "_requests", ())):
+            return True
+        return any(
+            not conn.is_idle() and not conn.is_closed()
+            for conn in list(getattr(pool, "_connections", ()))
+        )
+    except Exception:
+        return False
 
 
 class BaseAccountSession:
@@ -99,10 +139,15 @@ class BaseAccountSession:
 
         if recreate:
             effective_proxy = self.proxy_url or os.environ.get("AGY_UPSTREAM_PROXY") or os.environ.get("ALL_PROXY") or None
-            self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout=300.0, connect=20.0, read=300.0, write=120.0, pool=60.0),
-                limits=httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=10.0),
+            limits = httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=10.0)
+            transport = httpx.AsyncHTTPTransport(
+                limits=limits,
                 proxy=effective_proxy,
+                socket_options=build_tcp_keepalive_socket_options(),
+            )
+            self._http_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout=60.0, connect=12.0, read=60.0, write=30.0, pool=15.0),
+                transport=transport,
             )
             self._http_client_loop = current_loop
         return self._http_client
@@ -119,10 +164,19 @@ class BaseAccountSession:
                     pass
             else:
                 # Graceful detachment: let active in-flight streams finish cleanly
-                # and close old transport in background after a grace period.
+                # before closing the old transport (capped at _GRACEFUL_CLOSE_MAX_WAIT).
                 async def _graceful_close(c: httpx.AsyncClient):
                     try:
-                        await asyncio.sleep(5.0)
+                        elapsed = 0.0
+                        await asyncio.sleep(_GRACEFUL_CLOSE_POLL_INTERVAL)
+                        elapsed += _GRACEFUL_CLOSE_POLL_INTERVAL
+                        while (
+                            elapsed < _GRACEFUL_CLOSE_MAX_WAIT
+                            and not getattr(c, "is_closed", False)
+                            and _client_has_active_connections(c)
+                        ):
+                            await asyncio.sleep(_GRACEFUL_CLOSE_POLL_INTERVAL)
+                            elapsed += _GRACEFUL_CLOSE_POLL_INTERVAL
                         if not getattr(c, "is_closed", False):
                             await c.aclose()
                     except Exception:

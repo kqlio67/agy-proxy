@@ -138,9 +138,69 @@ jobs:
           name: python-packages
           path: dist/*
 
+  build-lite-ls-go:
+    name: Build lite_ls_go (${{ matrix.goos }}-${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            ext: ""
+            asset_name: lite-ls-go-linux-amd64.tar.gz
+          - goos: linux
+            goarch: arm64
+            ext: ""
+            asset_name: lite-ls-go-linux-arm64.tar.gz
+          - goos: windows
+            goarch: amd64
+            ext: ".exe"
+            asset_name: lite-ls-go-windows-amd64.zip
+          - goos: darwin
+            goarch: arm64
+            ext: ""
+            asset_name: lite-ls-go-darwin-arm64.tar.gz
+    defaults:
+      run:
+        working-directory: lite_ls
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: lite_ls/go.mod
+
+      - name: Run Go tests (linux/amd64)
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: go vet ./... && go test -v ./...
+
+      - name: Cross-compile stripped lite_ls_go
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: go build -ldflags="-s -w" -o "lite_ls_go${{ matrix.ext }}" .
+
+      - name: Package archive (Unix)
+        if: matrix.goos != 'windows'
+        run: tar -czvf "../${{ matrix.asset_name }}" "lite_ls_go${{ matrix.ext }}"
+
+      - name: Package archive (Windows)
+        if: matrix.goos == 'windows'
+        run: zip "../${{ matrix.asset_name }}" "lite_ls_go${{ matrix.ext }}"
+
+      - name: Upload lite_ls_go artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lite-ls-go-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ matrix.asset_name }}
+
   release:
     name: Publish GitHub Release
-    needs: [build, package-python]
+    needs: [build, build-lite-ls-go, package-python]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:

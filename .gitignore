@@ -3,9 +3,13 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
+# Build outputs
 dist/
 build/
 *.spec
+/lite_ls_go
+lite_ls/lite_ls_go
+lite_ls/*.exe
 
 # Environments
 .venv/
@@ -20,6 +24,8 @@ accounts.json
 antigravity-oauth-token
 *botguard_tokens.json
 *.log
+*.pid
+.server.pid
 
 # Testing & Coverage
 .coverage

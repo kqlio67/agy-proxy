@@ -1,0 +1,114 @@
+<div id="tabContent-traffic" class="hidden space-y-5">
+    <!-- Traffic Header & Controls -->
+    <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3.5 glass-panel p-4 sm:p-5 rounded-2xl shadow-sm overflow-hidden">
+      <div class="flex items-start sm:items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center text-lg shrink-0 shadow-sm">
+          <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true"><use href="#ic-bolt"/></svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-base sm:text-lg font-bold text-white tracking-tight whitespace-nowrap">Live Traffic Inspector</h2>
+            <span id="trafficConnectionStatus" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+              <span>Connected (SSE)</span>
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 mt-0.5">Real-time HTTP inference streaming, token metrics, and latency diagnostics.</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 w-full lg:w-auto min-w-0">
+        <div class="relative flex-1 min-w-0 lg:w-64">
+          <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-slate-400 text-xs"></i>
+          <input type="text" id="trafficSearchInput" aria-label="Filter traffic" oninput="filterTrafficTable()" placeholder="Filter path, model, account..." class="w-full pl-8 pr-3 py-1.5 bg-slate-900/60 border border-white/[0.08] rounded-xl text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-indigo-400 transition font-medium">
+        </div>
+        <button onclick="clearTrafficLog()" aria-label="Clear transaction history" class="px-3 py-1.5 glass-pill hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/30 text-slate-300 rounded-xl text-xs font-semibold transition flex items-center space-x-1.5 shrink-0" title="Clear transaction history">
+          <i class="fa-solid fa-trash-can text-xs"></i>
+          <span class="hidden sm:inline">Clear</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Traffic Telemetry Summary Strip -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3" id="trafficKpiRow">
+      <div class="p-3.5 rounded-2xl glass-card flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 flex items-center justify-center text-xs shrink-0 shadow-sm">
+          <i class="fa-solid fa-list-check"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="text-[10px] text-slate-400 font-mono uppercase tracking-wider truncate">Total Logged</div>
+          <div class="text-base sm:text-lg font-bold font-mono text-white truncate" id="trafficStatTotal">0</div>
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-2xl glass-card flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-xs shrink-0 shadow-sm">
+          <i class="fa-solid fa-circle-check"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="text-[10px] text-slate-400 font-mono uppercase tracking-wider truncate">Success Rate</div>
+          <div class="text-base sm:text-lg font-bold font-mono text-emerald-400 truncate" id="trafficStatSuccess">100%</div>
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-2xl glass-card flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center text-xs shrink-0 shadow-sm">
+          <i class="fa-solid fa-stopwatch"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="text-[10px] text-slate-400 font-mono uppercase tracking-wider truncate">Avg Latency</div>
+          <div class="text-base sm:text-lg font-bold font-mono text-amber-400 truncate" id="trafficStatLatency">0 ms</div>
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-2xl glass-card flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-xl bg-purple-500/15 text-purple-400 border border-purple-500/30 flex items-center justify-center text-xs shrink-0 shadow-sm">
+          <i class="fa-solid fa-coins"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="text-[10px] text-slate-400 font-mono uppercase tracking-wider truncate">Streamed Tokens</div>
+          <div class="text-base sm:text-lg font-bold font-mono text-purple-300 truncate" id="trafficStatTokens">0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Desktop Live Traffic Table (hidden on mobile) -->
+    <div class="hidden md:block glass-card rounded-2xl overflow-hidden shadow-sm">
+      <div class="overflow-x-auto custom-scrollbar">
+        <table class="w-full text-left text-xs border-collapse">
+          <thead>
+            <tr class="bg-white/[0.03] border-b border-white/[0.08] text-slate-400 font-mono text-[11px]">
+              <th class="py-3 px-3.5 whitespace-nowrap">Time</th>
+              <th class="py-3 px-3 whitespace-nowrap">Status</th>
+              <th class="py-3 px-3 whitespace-nowrap">Method</th>
+              <th class="py-3 px-3 whitespace-nowrap">Path</th>
+              <th class="py-3 px-3 whitespace-nowrap">Client Model</th>
+              <th class="py-3 px-3 whitespace-nowrap">Backend Model</th>
+              <th class="py-3 px-3 whitespace-nowrap">Account</th>
+              <th class="py-3 px-3 whitespace-nowrap">Duration</th>
+              <th class="py-3 px-3 whitespace-nowrap">Tokens</th>
+              <th class="py-3 px-3.5 whitespace-nowrap">Stream</th>
+            </tr>
+          </thead>
+          <tbody id="trafficTableBody" class="divide-y divide-white/[0.05] font-mono">
+            <tr id="trafficEmptyStateRow">
+              <td colspan="10" class="py-12 text-center text-slate-400">
+                <i class="fa-solid fa-network-wired text-3xl mb-3 text-slate-500 block"></i>
+                <div class="text-sm font-semibold text-slate-300">Waiting for requests...</div>
+                <div class="text-xs text-slate-400 mt-1 font-sans">Send requests via Claude Code, Codex, Aider, or curl to see live traffic streaming here.</div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Mobile Card Stream (visible on mobile screens) -->
+    <div class="block md:hidden space-y-2.5" id="trafficCardsContainer">
+      <div class="p-8 rounded-2xl glass-card text-center text-slate-400">
+        <i class="fa-solid fa-network-wired text-3xl mb-2 text-slate-500 block"></i>
+        <div class="text-sm font-semibold text-slate-300">Waiting for requests...</div>
+        <div class="text-xs text-slate-400 mt-1">Live requests will appear here automatically.</div>
+      </div>
+    </div>
+  </div>

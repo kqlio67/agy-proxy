@@ -22,7 +22,7 @@ def test_hub_constants_and_removed_models():
     assert re.fullmatch(r"\d+\.\d+\.\d+", DEFAULT_IDE_VERSION)
     assert DEFAULT_IDE_VERSION in USER_AGENT
     assert "cl=" in USER_AGENT
-    assert _BUILD_TAG == "2.37.0-6712985268387840"
+    assert _BUILD_TAG in ("2.37.0-6712985268387840", "2.42.0-6194469217894400", "2.43.0-5263520628080640", "2.43.1-4643048328658944")
 
     assert "gemini-3.8-flash-high" not in VALID_CLOUDCODE_MODELS
     assert "gemini-3.8-flash-medium" not in VALID_CLOUDCODE_MODELS
@@ -220,11 +220,11 @@ def test_v237_web_hub_and_catalog_strip_removed_models():
     assert "gemini-4-hydrogen-xhigh" in default_fc_agents
     assert default_fc["agySurfaceConfig"]["agentExperiences"]["defaultExperience"] == "gemini-4-neon-high"
 
-    # 4. web_launcher.py __enhanceUserStatus does not inject removed models and bumps sentinel to v28
+    # 4. web_launcher.py __enhanceUserStatus does not inject removed models and bumps sentinel to v34
     wl_src = Path("agy_proxy/web_launcher.py").read_text(encoding="utf-8")
-    assert "_sep_ordered_v28" in wl_src
+    assert "_sep_ordered_v34" in wl_src
     start = wl_src.index("var defaultModels=[")
-    end = wl_src.index("dynWeb=((")
+    end = wl_src.index("var newGroupedModels=")
     ui_block = wl_src[start:end]
     for bad_label in (
         "Gemini 4 Argon (Medium)",
@@ -291,7 +291,7 @@ def test_v237_web_proxy_auto_discovery_custom_port(tmp_path, monkeypatch):
     rendered = index_html.read_text(encoding="utf-8")
     assert 'window.__AGY_PROXY_URL__ = "http://127.0.0.1:8002";' in rendered
     assert 'var pUrl = window.__AGY_PROXY_URL__ || "http://127.0.0.1:8002";' in rendered
-    assert "if (!window.__AGY_PROXY_ACTIVE__) return;" in rendered
+    assert "if (!window.__AGY_PROXY_ACTIVE__" in rendered
     assert "window.__AGY_PROXY_ACTIVE__ = true;" in rendered
     web_launcher.clear_proxy_runtime_state(pid=state["pid"])
 

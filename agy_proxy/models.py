@@ -96,15 +96,15 @@ MODEL_ALIASES: dict[str, str] = {
     "carbon": "gemini-4-carbon-high",
 
     # Gemini Helium (v2.42.0 CloudCode models)
-    "gemini-helium": "gemini-helium-high",
+    "gemini-helium": "gemini-helium-medium",
     "gemini-helium-high": "gemini-helium-high",
     "gemini-helium-medium": "gemini-helium-medium",
     "gemini-helium-low": "gemini-helium-low",
     "gemini-helium-xhigh": "gemini-helium-xhigh",
     "gemini-helium-tiered-high": "gemini-helium-tiered-high",
     "gemini-helium-tiered-xhigh": "gemini-helium-tiered-xhigh",
-    "gemini-helium-disabled": "gemini-helium-high",
-    "helium": "gemini-helium-high",
+    "gemini-helium-disabled": "gemini-helium-medium",
+    "helium": "gemini-helium-medium",
 
     # Antigravity Orchestrator & Worker (v2.31.0 / v2.34.0 CloudCode models)
     "gemini-pro-orchestrator": "gemini-pro-orchestrator",
@@ -264,6 +264,17 @@ MODEL_ALIASES: dict[str, str] = {
     "gemini-4-hydrogen-web-xhigh": "gemini-4-hydrogen-web-xhigh",
     "gemini-4-hydrogen-web-spark": "gemini-4-hydrogen-web-spark",
     "gemini-4-hydrogen-web-task": "gemini-4-hydrogen-web-spark",
+
+    "gemini-helium-web": "gemini-helium-web-medium",
+    "gemini-helium-web-high": "gemini-helium-web-high",
+    "gemini-helium-web-medium": "gemini-helium-web-medium",
+    "gemini-helium-web-low": "gemini-helium-web-low",
+    "gemini-helium-web-xhigh": "gemini-helium-web-xhigh",
+    "gemini-helium-web-spark": "gemini-helium-web-spark",
+    "gemini-helium-web-task": "gemini-helium-web-spark",
+    "gemini-helium-spark": "gemini-helium-web-spark",
+    "gemini-helium-task": "gemini-helium-web-spark",
+    "spark-helium": "gemini-helium-web-spark",
 
     "gemini-3.8-flash-web": "gemini-3.8-flash-web-high",
     "gemini-3.8-flash-web-high": "gemini-3.8-flash-web-high",
@@ -503,6 +514,13 @@ VALID_CLOUDCODE_MODELS = {
     "gemini-4-hydrogen-tiered-high",
     "gemini-4-hydrogen-tiered-xhigh",
     "gemini-4-hydrogen-sonar",
+    # Gemini Helium (v2.42.0 / v2.43.0 CloudCode models)
+    "gemini-helium-high",
+    "gemini-helium-medium",
+    "gemini-helium-low",
+    "gemini-helium-xhigh",
+    "gemini-helium-tiered-high",
+    "gemini-helium-tiered-xhigh",
     "gemini-4-carbon-high",
     "gemini-4-carbon-medium",
     "gemini-4-carbon-low",
@@ -563,6 +581,12 @@ VALID_WEB_MODELS = {
     "gemini-4-hydrogen-web-low",
     "gemini-4-hydrogen-web-xhigh",
     "gemini-4-hydrogen-web-spark",
+    # Gemini Helium Web models
+    "gemini-helium-web-high",
+    "gemini-helium-web-medium",
+    "gemini-helium-web-low",
+    "gemini-helium-web-xhigh",
+    "gemini-helium-web-spark",
     # Gemini 3.8 Flash Web models
     "gemini-3.8-flash-web-high",
     "gemini-3.8-flash-web-medium",
@@ -627,6 +651,14 @@ CLOUDCODE_PLACEHOLDER_MAP: dict[str, str] = {
     "gemini-4-hydrogen-tiered-high": "MODEL_PLACEHOLDER_M530",
     "gemini-4-hydrogen-tiered-xhigh": "MODEL_PLACEHOLDER_M531",
     "gemini-4-hydrogen-sonar": "MODEL_PLACEHOLDER_M578",
+    # Gemini Helium (official v2.43.0 CloudCode enums)
+    "gemini-helium": "MODEL_PLACEHOLDER_M557",
+    "gemini-helium-high": "MODEL_PLACEHOLDER_M556",
+    "gemini-helium-medium": "MODEL_PLACEHOLDER_M557",
+    "gemini-helium-low": "MODEL_PLACEHOLDER_M558",
+    "gemini-helium-xhigh": "MODEL_PLACEHOLDER_M559",
+    "gemini-helium-tiered-high": "MODEL_PLACEHOLDER_M561",
+    "gemini-helium-tiered-xhigh": "MODEL_PLACEHOLDER_M562",
     "gemini-4-carbon": "MODEL_PLACEHOLDER_M670",
     "gemini-4-carbon-high": "MODEL_PLACEHOLDER_M427",
     "gemini-4-carbon-medium": "MODEL_PLACEHOLDER_M437",
@@ -689,20 +721,32 @@ CLOUDCODE_PLACEHOLDER_MAP: dict[str, str] = {
     "gemini-3.5-flash-lite-web-medium": "MODEL_PLACEHOLDER_M513",
     "gemini-3.5-flash-lite-web-low": "MODEL_PLACEHOLDER_M514",
     "gemini-3.8-flash-deepagent": "MODEL_PLACEHOLDER_M522",
-    "claude-sonnet-4-6-deepagent": "MODEL_PLACEHOLDER_M556",
-    "claude-opus-4-6-deepagent": "MODEL_PLACEHOLDER_M557",
+    "claude-sonnet-4-6-deepagent": "MODEL_PLACEHOLDER_M575",
+    "claude-opus-4-6-deepagent": "MODEL_PLACEHOLDER_M576",
     "gemini-3.7-flash-tiered": "MODEL_PLACEHOLDER_M523",
     "gemini-3.6-flash-high": "MODEL_PLACEHOLDER_M524",
     "gemini-3.6-flash-medium": "MODEL_PLACEHOLDER_M541",
     "gemini-3.6-flash-low": "MODEL_PLACEHOLDER_M542",
-    "gemini-3.1-pro-high": "MODEL_PLACEHOLDER_M531",
-    "gemini-3.1-pro-medium": "MODEL_PLACEHOLDER_M532",
-    "gemini-3.1-pro-low": "MODEL_PLACEHOLDER_M533",
+    "gemini-3.1-pro-high": "MODEL_PLACEHOLDER_M571",
+    "gemini-3.1-pro-medium": "MODEL_PLACEHOLDER_M572",
+    "gemini-3.1-pro-low": "MODEL_PLACEHOLDER_M573",
     "gemini-3.6-flash-tiered": "MODEL_PLACEHOLDER_M543",
     "gemini-3.5-flash-lite-high": "MODEL_PLACEHOLDER_M544",
     "gemini-3.5-flash-lite-medium": "MODEL_PLACEHOLDER_M545",
     "gemini-3.5-flash-lite-low": "MODEL_PLACEHOLDER_M546",
     "gemini-pro-agent": "MODEL_PLACEHOLDER_M547",
+    # Gemini 4 Neon Web / Carbon Web (synthetic non-colliding enums M600..M608)
+    "gemini-4-neon-web-low": "MODEL_PLACEHOLDER_M600",
+    "gemini-4-neon-web-medium": "MODEL_PLACEHOLDER_M601",
+    "gemini-4-neon-web-high": "MODEL_PLACEHOLDER_M602",
+    "gemini-4-neon-web-xhigh": "MODEL_PLACEHOLDER_M603",
+    "gemini-4-neon-web-spark": "MODEL_PLACEHOLDER_M604",
+    "gemini-4-neon-web-task": "MODEL_PLACEHOLDER_M604",
+    "gemini-4-carbon-web-low": "MODEL_PLACEHOLDER_M605",
+    "gemini-4-carbon-web-medium": "MODEL_PLACEHOLDER_M606",
+    "gemini-4-carbon-web-high": "MODEL_PLACEHOLDER_M607",
+    "gemini-4-carbon-web-spark": "MODEL_PLACEHOLDER_M608",
+    "gemini-4-carbon-web-task": "MODEL_PLACEHOLDER_M608",
     # Gemini 4 Hydrogen Web models
     "gemini-4-hydrogen-web-high": "MODEL_PLACEHOLDER_M551",
     "gemini-4-hydrogen-web-medium": "MODEL_PLACEHOLDER_M552",
@@ -710,6 +754,13 @@ CLOUDCODE_PLACEHOLDER_MAP: dict[str, str] = {
     "gemini-4-hydrogen-web-xhigh": "MODEL_PLACEHOLDER_M554",
     "gemini-4-hydrogen-web-spark": "MODEL_PLACEHOLDER_M555",
     "gemini-4-hydrogen-web-task": "MODEL_PLACEHOLDER_M555",
+    # Gemini Helium Web models (synthetic non-colliding enums M609..M613)
+    "gemini-helium-web-low": "MODEL_PLACEHOLDER_M609",
+    "gemini-helium-web-medium": "MODEL_PLACEHOLDER_M610",
+    "gemini-helium-web-high": "MODEL_PLACEHOLDER_M611",
+    "gemini-helium-web-xhigh": "MODEL_PLACEHOLDER_M612",
+    "gemini-helium-web-spark": "MODEL_PLACEHOLDER_M613",
+    "gemini-helium-web-task": "MODEL_PLACEHOLDER_M613",
     # Bare AI Studio aliases (placed BEFORE explicit -high variants so REVERSE_PLACEHOLDER_MAP keeps the -high suffix)
     "aistudio/gemini-helium": "MODEL_PLACEHOLDER_M580",
     "aistudio/gemini-4-hydrogen": "MODEL_PLACEHOLDER_M584",
@@ -807,24 +858,55 @@ def get_or_assign_model_placeholder(model_id: str, display_name: str | None = No
     return ph, enum_val
 
 
-def sync_all_external_model_placeholders() -> dict[str, int]:
+def sync_all_external_model_placeholders(extra_model_ids: list[str] | None = None) -> dict[str, int]:
     """
-    Ensures all currently active external and web models have registered placeholders
-    and returns a mapping of model_id/display_name -> proto_enum_value for Web UI sync.
+    Ensures all currently active external, AI Studio, and web models have registered
+    placeholders and returns a mapping of model_id/display_name -> proto_enum_value for Web UI sync.
     """
     mapping: dict[str, int] = {}
     try:
         from agy_proxy.providers import external_provider_manager
-        ext_models = external_provider_manager.get_all_active_models()
+        ext_models = external_provider_manager.get_all_active_models(include_thinking_variants=True)
         for em in ext_models:
             m_id = em["id"]
             d_name = em.get("display_name")
-            ph, enum_val = get_or_assign_model_placeholder(m_id, d_name)
+            _ph, enum_val = get_or_assign_model_placeholder(m_id, d_name)
             mapping[m_id] = enum_val
             if d_name:
                 mapping[d_name] = enum_val
     except Exception:
         pass
+    try:
+        import json
+        from agy_proxy.auth.constants import DEFAULT_API_KEYS_FILE
+        if DEFAULT_API_KEYS_FILE.is_file():
+            raw = json.loads(DEFAULT_API_KEYS_FILE.read_text(encoding="utf-8"))
+            accounts = raw if isinstance(raw, list) else raw.get("accounts", [])
+            for acc in accounts:
+                if not isinstance(acc, dict) or not acc.get("enabled", True):
+                    continue
+                for m in acc.get("available_models") or []:
+                    mid = str(m).strip() if not isinstance(m, dict) else str(m.get("id") or "").strip()
+                    if not mid:
+                        continue
+                    base_id = mid if mid.startswith("aistudio/") else f"aistudio/{mid}"
+                    _ph, enum_val = get_or_assign_model_placeholder(base_id)
+                    mapping[base_id] = enum_val
+                    raw_id = base_id[len("aistudio/"):]
+                    if is_thinking_capable_aistudio_model(raw_id):
+                        for suf in get_aistudio_thinking_suffixes(raw_id):
+                            vid = f"{base_id}-{suf}"
+                            _vph, v_enum = get_or_assign_model_placeholder(vid)
+                            mapping[vid] = v_enum
+    except Exception:
+        pass
+    if extra_model_ids:
+        for mid in extra_model_ids:
+            if not mid or mid.startswith("sep-"):
+                continue
+            if "/" in mid or mid.startswith("aistudio/"):
+                _ph, enum_val = get_or_assign_model_placeholder(mid)
+                mapping[mid] = enum_val
     return mapping
 
 REVERSE_PLACEHOLDER_MAP: dict[str, str] = {}
@@ -963,9 +1045,9 @@ REVERSE_PLACEHOLDER_MAP.update({
     "model_placeholder_m527": "gemini-4-hydrogen-low",
     "model_placeholder_m528": "gemini-4-hydrogen-xhigh",
     "model_placeholder_m529": "gemini-3.5-flash-extra-low",
-    "model_placeholder_m530": "gemini-3.5-flash-lite",
+    "model_placeholder_m530": "gemini-4-hydrogen-tiered-high",
     "model_placeholder_m524": "gemini-3.6-flash-high",
-    "model_placeholder_m531": "gemini-3.1-pro-high",
+    "model_placeholder_m531": "gemini-4-hydrogen-tiered-xhigh",
     "model_placeholder_m578": "gemini-4-hydrogen-sonar",
     "model_placeholder_m532": "gemini-4-neon-high",
     "model_placeholder_m533": "gemini-4-neon-medium",
@@ -984,8 +1066,33 @@ REVERSE_PLACEHOLDER_MAP.update({
     "model_placeholder_m547": "gemini-pro-agent",
     "model_placeholder_m548": "gemini-3.1-flash-image",
     "model_placeholder_m549": "gemini-3.1-flash-image",
-    "model_placeholder_m556": "claude-sonnet-5-5-high",
-    "model_placeholder_m557": "claude-opus-5-5-high",
+    # Official Gemini Helium enums (v2.43.0)
+    "model_placeholder_m556": "gemini-helium-high",
+    "model_placeholder_m557": "gemini-helium-medium",
+    "model_placeholder_m558": "gemini-helium-low",
+    "model_placeholder_m559": "gemini-helium-xhigh",
+    "model_placeholder_m561": "gemini-helium-tiered-high",
+    "model_placeholder_m562": "gemini-helium-tiered-xhigh",
+    # Relocated synthetic placeholders (avoiding Helium & Hydrogen Tiered collisions)
+    "model_placeholder_m571": "gemini-3.1-pro-high",
+    "model_placeholder_m572": "gemini-3.1-pro-medium",
+    "model_placeholder_m573": "gemini-3.1-pro-low",
+    "model_placeholder_m575": "claude-sonnet-5-5-high",
+    "model_placeholder_m576": "claude-opus-5-5-high",
+    "model_placeholder_m600": "gemini-4-neon-web-low",
+    "model_placeholder_m601": "gemini-4-neon-web-medium",
+    "model_placeholder_m602": "gemini-4-neon-web-high",
+    "model_placeholder_m603": "gemini-4-neon-web-xhigh",
+    "model_placeholder_m604": "gemini-4-neon-web-spark",
+    "model_placeholder_m605": "gemini-4-carbon-web-low",
+    "model_placeholder_m606": "gemini-4-carbon-web-medium",
+    "model_placeholder_m607": "gemini-4-carbon-web-high",
+    "model_placeholder_m608": "gemini-4-carbon-web-spark",
+    "model_placeholder_m609": "gemini-helium-web-low",
+    "model_placeholder_m610": "gemini-helium-web-medium",
+    "model_placeholder_m611": "gemini-helium-web-high",
+    "model_placeholder_m612": "gemini-helium-web-xhigh",
+    "model_placeholder_m613": "gemini-helium-web-spark",
     "model_placeholder_m551": "gemini-4-hydrogen-web-high",
     "model_placeholder_m552": "gemini-4-hydrogen-web-medium",
     "model_placeholder_m553": "gemini-4-hydrogen-web-low",
@@ -1000,8 +1107,8 @@ REVERSE_PLACEHOLDER_MAP.update({
     "1527": "gemini-4-hydrogen-low",
     "1528": "gemini-4-hydrogen-xhigh",
     "1529": "gemini-3.5-flash-extra-low",
-    "1530": "gemini-3.5-flash-lite",
-    "1531": "gemini-3.1-pro-high",
+    "1530": "gemini-4-hydrogen-tiered-high",
+    "1531": "gemini-4-hydrogen-tiered-xhigh",
     "1532": "gemini-4-neon-high",
     "1533": "gemini-4-neon-medium",
     "1534": "gemini-4-neon-low",
@@ -1018,8 +1125,33 @@ REVERSE_PLACEHOLDER_MAP.update({
     "1546": "gemini-3.5-flash-lite-low",
     "1547": "gemini-pro-agent",
     "1548": "gemini-3.1-flash-image",
-    "1556": "claude-sonnet-5-5-high",
-    "1557": "claude-opus-5-5-high",
+    # Official Gemini Helium enums (v2.43.0)
+    "1556": "gemini-helium-high",
+    "1557": "gemini-helium-medium",
+    "1558": "gemini-helium-low",
+    "1559": "gemini-helium-xhigh",
+    "1561": "gemini-helium-tiered-high",
+    "1562": "gemini-helium-tiered-xhigh",
+    # Relocated synthetic placeholders
+    "1571": "gemini-3.1-pro-high",
+    "1572": "gemini-3.1-pro-medium",
+    "1573": "gemini-3.1-pro-low",
+    "1575": "claude-sonnet-5-5-high",
+    "1576": "claude-opus-5-5-high",
+    "1600": "gemini-4-neon-web-low",
+    "1601": "gemini-4-neon-web-medium",
+    "1602": "gemini-4-neon-web-high",
+    "1603": "gemini-4-neon-web-xhigh",
+    "1604": "gemini-4-neon-web-spark",
+    "1605": "gemini-4-carbon-web-low",
+    "1606": "gemini-4-carbon-web-medium",
+    "1607": "gemini-4-carbon-web-high",
+    "1608": "gemini-4-carbon-web-spark",
+    "1609": "gemini-helium-web-low",
+    "1610": "gemini-helium-web-medium",
+    "1611": "gemini-helium-web-high",
+    "1612": "gemini-helium-web-xhigh",
+    "1613": "gemini-helium-web-spark",
     "1551": "gemini-4-hydrogen-web-high",
     "1552": "gemini-4-hydrogen-web-medium",
     "1553": "gemini-4-hydrogen-web-low",
@@ -1089,6 +1221,13 @@ EXACT_MODEL_METADATA: dict[str, dict[str, Any]] = {
     "gemini-4-hydrogen-tiered-high": {"displayName": "Gemini 4 Hydrogen (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
     "gemini-4-hydrogen-tiered-xhigh": {"displayName": "Gemini 4 Hydrogen (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 100},
     "gemini-4-hydrogen-sonar": {"displayName": "Gemini 4 Hydrogen (Sonar)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 1},
+    # Gemini Helium (v2.42.0 / v2.43.0 CloudCode models)
+    "gemini-helium-high": {"displayName": "Gemini Helium (High)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
+    "gemini-helium-medium": {"displayName": "Gemini Helium (Medium)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 2},
+    "gemini-helium-low": {"displayName": "Gemini Helium (Low)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 1},
+    "gemini-helium-xhigh": {"displayName": "Gemini Helium (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 100},
+    "gemini-helium-tiered-high": {"displayName": "Gemini Helium (High)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
+    "gemini-helium-tiered-xhigh": {"displayName": "Gemini Helium (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 100},
     "gemini-4-hydrogen-disabled": {"displayName": "Gemini 4 Hydrogen", "maxTokens": 1048576, "maxOutputTokens": 262144, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 2},
     # Gemini 4 Argon (CloudCode API - requires Argon-supported subscription tier)
     "gemini-4-argon": {"displayName": "Gemini 4 Argon", "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsImages": True, "supportsVideo": True, "supportsThinking": True, "thinkingBudget": -1, "thinkingLevel": 3},
@@ -1202,6 +1341,11 @@ EXACT_MODEL_METADATA: dict[str, dict[str, Any]] = {
     "gemini-4-hydrogen-web-low": {"displayName": "Gemini 4 Hydrogen (Web) (Low / Fast)", "maxTokens": 1048576, "maxOutputTokens": 262144},
     "gemini-4-hydrogen-web-xhigh": {"displayName": "Gemini 4 Hydrogen (Web) (Extra-High Reasoning)", "maxTokens": 1048576, "maxOutputTokens": 262144},
     "gemini-4-hydrogen-web-spark": {"displayName": "Gemini 4 Hydrogen (Web) (Autonomous Spark Agent)", "maxTokens": 1048576, "maxOutputTokens": 262144},
+    "gemini-helium-web-high": {"displayName": "Gemini Helium (Web) (High Reasoning)", "maxTokens": 1048576, "maxOutputTokens": 262144},
+    "gemini-helium-web-medium": {"displayName": "Gemini Helium (Web) (Medium Reasoning)", "maxTokens": 1048576, "maxOutputTokens": 262144},
+    "gemini-helium-web-low": {"displayName": "Gemini Helium (Web) (Low / Fast)", "maxTokens": 1048576, "maxOutputTokens": 262144},
+    "gemini-helium-web-xhigh": {"displayName": "Gemini Helium (Web) (Extra-High Reasoning)", "maxTokens": 1048576, "maxOutputTokens": 262144},
+    "gemini-helium-web-spark": {"displayName": "Gemini Helium (Web) (Autonomous Spark Agent)", "maxTokens": 1048576, "maxOutputTokens": 262144},
     "gemini-4-argon-web-high": {"displayName": "Gemini 4 Argon (Web) (High Reasoning)", "maxTokens": 1048576},
     "gemini-4-argon-web-medium": {"displayName": "Gemini 4 Argon (Web) (Medium Reasoning)", "maxTokens": 1048576},
     "gemini-4-argon-web-low": {"displayName": "Gemini 4 Argon (Web) (Low / Fast)", "maxTokens": 1048576},
@@ -1307,6 +1451,12 @@ PROXY_CATALOG_MODELS: dict[str, dict[str, Any]] = {
     "gemini-4-hydrogen-tiered-high": {"displayName": "Gemini 4 Hydrogen (Tiered High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen tiered high reasoning with 256k generation tokens", "category": "Google Gemini"},
     "gemini-4-hydrogen-tiered-xhigh": {"displayName": "Gemini 4 Hydrogen (Tiered XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen tiered extra-high reasoning with 256k generation tokens", "category": "Google Gemini"},
     "gemini-4-hydrogen-sonar": {"displayName": "Gemini 4 Hydrogen Sonar", "maxTokens": 1048576, "maxOutputTokens": 65536, "description": "Google Gemini 4 Hydrogen Sonar fast search and reasoning model", "category": "Google Gemini"},
+    "gemini-helium-high": {"displayName": "Gemini Helium (High)", "maxTokens": 1048576, "maxOutputTokens": 65536, "description": "Google Gemini Helium high reasoning CloudCode model", "category": "Google Gemini"},
+    "gemini-helium-medium": {"displayName": "Gemini Helium (Medium)", "maxTokens": 1048576, "maxOutputTokens": 65536, "description": "Google Gemini Helium balanced reasoning CloudCode model", "category": "Google Gemini"},
+    "gemini-helium-low": {"displayName": "Gemini Helium (Low)", "maxTokens": 1048576, "maxOutputTokens": 65536, "description": "Google Gemini Helium fast reasoning CloudCode model", "category": "Google Gemini"},
+    "gemini-helium-xhigh": {"displayName": "Gemini Helium (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 65536, "description": "Google Gemini Helium extra-high reasoning CloudCode model", "category": "Google Gemini"},
+    "gemini-helium-tiered-high": {"displayName": "Gemini Helium (Tiered High)", "maxTokens": 1048576, "maxOutputTokens": 65536, "description": "Google Gemini Helium tiered high reasoning CloudCode model", "category": "Google Gemini"},
+    "gemini-helium-tiered-xhigh": {"displayName": "Gemini Helium (Tiered XHigh)", "maxTokens": 1048576, "maxOutputTokens": 65536, "description": "Google Gemini Helium tiered extra-high reasoning CloudCode model", "category": "Google Gemini"},
     "gemini-4-carbon": {"displayName": "Gemini 4 Carbon", "maxTokens": 1048576, "description": "Google Next-Gen Gemini 4 Carbon CloudCode model", "category": "Google Gemini"},
     "gemini-4-carbon-high": {"displayName": "Gemini 4 Carbon (High)", "maxTokens": 1048576, "description": "Google Next-Gen Gemini 4 Carbon deep reasoning CloudCode model", "category": "Google Gemini"},
     "gemini-4-carbon-medium": {"displayName": "Gemini 4 Carbon (Medium)", "maxTokens": 1048576, "description": "Google Next-Gen Gemini 4 Carbon balanced reasoning CloudCode model", "category": "Google Gemini"},
@@ -1348,6 +1498,11 @@ PROXY_CATALOG_MODELS: dict[str, dict[str, Any]] = {
     "gemini-4-hydrogen-web-low": {"displayName": "Gemini 4 Hydrogen (Web) (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen Web fast low-latency model", "category": "Gemini Web"},
     "gemini-4-hydrogen-web-xhigh": {"displayName": "Gemini 4 Hydrogen (Web) (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen Web extra-high reasoning model", "category": "Gemini Web"},
     "gemini-4-hydrogen-web-spark": {"displayName": "Gemini 4 Hydrogen (Web) (Autonomous Spark Agent)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini 4 Hydrogen Web autonomous Spark agent mode", "category": "Gemini Web"},
+    "gemini-helium-web-high": {"displayName": "Gemini Helium (Web) (High)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini Helium Web model with deep reasoning", "category": "Gemini Web"},
+    "gemini-helium-web-medium": {"displayName": "Gemini Helium (Web) (Medium)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini Helium Web model with balanced reasoning", "category": "Gemini Web"},
+    "gemini-helium-web-low": {"displayName": "Gemini Helium (Web) (Low)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini Helium Web fast low-latency model", "category": "Gemini Web"},
+    "gemini-helium-web-xhigh": {"displayName": "Gemini Helium (Web) (XHigh)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini Helium Web extra-high reasoning model", "category": "Gemini Web"},
+    "gemini-helium-web-spark": {"displayName": "Gemini Helium (Web) (Autonomous Spark Agent)", "maxTokens": 1048576, "maxOutputTokens": 262144, "description": "Gemini Helium Web autonomous Spark agent mode", "category": "Gemini Web"},
     "gemini-4-argon-web-high": {"displayName": "Gemini 4 Argon (Web) (High)", "maxTokens": 1048576, "description": "Gemini 4 Argon Web flagship model with deep reasoning", "category": "Gemini Web"},
     "gemini-4-argon-web-medium": {"displayName": "Gemini 4 Argon (Web) (Medium)", "maxTokens": 1048576, "description": "Gemini 4 Argon Web model with balanced reasoning", "category": "Gemini Web"},
     "gemini-4-argon-web-low": {"displayName": "Gemini 4 Argon (Web) (Low)", "maxTokens": 1048576, "description": "Gemini 4 Argon Web fast low-latency model", "category": "Gemini Web"},
@@ -1410,6 +1565,10 @@ def normalize_model_name(model_name: Any) -> str:
     cleaned = re.sub(r"\[.*?\]", "", cleaned).strip()
     cleaned = re.sub(r"\(.*?\)", "", cleaned).strip()
 
+    # Strictly preserve explicit Google AI Studio namespace (e.g. aistudio/gemini-helium-low)
+    if cleaned.startswith("aistudio/"):
+        return cleaned
+
     if cleaned in REVERSE_PLACEHOLDER_MAP:
         return REVERSE_PLACEHOLDER_MAP[cleaned]
 
@@ -1468,6 +1627,20 @@ def normalize_model_name(model_name: Any) -> str:
             if "spark" in cleaned or "task" in cleaned or "agent" in cleaned:
                 return "gemini-auto-web-spark"
             return "gemini-auto-web"
+        if "helium" in cleaned:
+            if "spark" in cleaned:
+                return "gemini-helium-web-spark"
+            if "task" in cleaned or "agent" in cleaned:
+                return "gemini-helium-web-task"
+            if "xhigh" in cleaned or "extra" in cleaned:
+                return "gemini-helium-web-xhigh"
+            if "high" in cleaned:
+                return "gemini-helium-web-high"
+            if "low" in cleaned:
+                return "gemini-helium-web-low"
+            if "med" in cleaned:
+                return "gemini-helium-web-medium"
+            return "gemini-helium-web-medium"
         if "hydrogen" in cleaned:
             if "spark" in cleaned:
                 return "gemini-4-hydrogen-web-spark"
@@ -1546,6 +1719,18 @@ def normalize_model_name(model_name: Any) -> str:
             if "med" in cleaned:
                 return "gemini-4-neon-medium"
             return "gemini-4-neon"
+        if "helium" in cleaned:
+            if "spark" in cleaned or "task" in cleaned or "agent" in cleaned:
+                return "gemini-helium-web-spark"
+            if "xhigh" in cleaned or "extra" in cleaned:
+                return "gemini-helium-xhigh"
+            if "high" in cleaned:
+                return "gemini-helium-high"
+            if "low" in cleaned:
+                return "gemini-helium-low"
+            if "med" in cleaned:
+                return "gemini-helium-medium"
+            return "gemini-helium-high"
         if "hydrogen" in cleaned:
             if "spark" in cleaned or "task" in cleaned or "agent" in cleaned:
                 return "gemini-4-hydrogen-web-spark"
@@ -1841,6 +2026,11 @@ ARGON_MODELS: set[str] = {
     "gemini-4-hydrogen-web-low",
     "gemini-4-hydrogen-web-xhigh",
     "gemini-4-hydrogen-web-spark",
+    "gemini-helium-web-high",
+    "gemini-helium-web-medium",
+    "gemini-helium-web-low",
+    "gemini-helium-web-xhigh",
+    "gemini-helium-web-spark",
 }
 
 
@@ -1899,6 +2089,145 @@ def resolve_cloudcode_argon_model(model_name: str) -> str:
     return model_name
 
 
+def is_aistudio_model(model_name: str | None) -> bool:
+    """Checks whether the requested model explicitly targets Google AI Studio API Keys (aistudio/*)."""
+    if not model_name:
+        return False
+    m = str(model_name).strip().lower()
+    for prefix in ("anthropic/", "anthropic.", "openai/", "openai.", "google/", "google."):
+        if m.startswith(prefix):
+            m = m[len(prefix):].strip()
+            break
+    return m.startswith("aistudio/")
+
+
+def strip_thinking_effort_suffix(model_name: str | None) -> tuple[str, str | None]:
+    """
+    Strips a universal thinking-effort suffix from any model ID while preserving base casing.
+    Returns (base_model, effort) where effort is one of:
+      'xhigh', 'high', 'medium', 'low', 'minimal', 'off', or None.
+    Does NOT strip '-disabled' (reserved for internal AI Studio/CloudCode disabled markers).
+    """
+    if not model_name:
+        return "", None
+    raw = str(model_name).strip()
+    low = raw.lower()
+    for suffix, effort in (
+        ("-extra-high", "xhigh"),
+        ("-xhigh", "xhigh"),
+        ("-extra-low", "low"),
+        ("-minimal", "minimal"),
+        ("-medium", "medium"),
+        ("-med", "medium"),
+        ("-high", "high"),
+        ("-low", "low"),
+        ("-none", "off"),
+        ("-off", "off"),
+    ):
+        if low.endswith(suffix) and len(raw) > len(suffix):
+            return raw[: -len(suffix)], effort
+    return raw, None
+
+
+def is_thinking_capable_aistudio_model(raw_model: str | None) -> bool:
+    """Determines whether a raw Google AI Studio model ID supports explicit thinking-effort suffix variants."""
+    if not raw_model:
+        return False
+    m = str(raw_model).strip().lower()
+    if m.startswith("aistudio/"):
+        m = m[len("aistudio/"):]
+    if m.startswith("models/"):
+        m = m[len("models/"):]
+    if not m or parse_aistudio_thinking_effort(m) is not None:
+        return False
+    # Exclude non-chat / non-thinking models
+    if any(
+        tok in m
+        for tok in (
+            "embedding",
+            "imagen",
+            "veo",
+            "tts",
+            "audio",
+            "image",
+            "aqa",
+            "bison",
+            "gecko",
+            "gemini-1.0",
+            "gemini-1.5",
+            "gemini-2.0-flash-lite",
+        )
+    ):
+        return False
+    return any(
+        tok in m
+        for tok in (
+            "helium",
+            "hydrogen",
+            "neon",
+            "carbon",
+            "2.5-pro",
+            "2.5-flash",
+            "3-flash",
+            "3-pro",
+            "3.1-pro",
+            "3.1-flash",
+            "3.5-flash",
+            "3.6-",
+            "3.7-",
+            "3.8-",
+            "gemini-4-",
+            "thinking",
+        )
+    )
+
+
+def get_aistudio_thinking_suffixes(raw_model: str | None) -> tuple[str, ...]:
+    """Returns supported thinking-effort suffix variants for a thinking-capable AI Studio model."""
+    m = str(raw_model or "").strip().lower()
+    if "flash" in m or "lite" in m:
+        return ("low", "medium", "high", "xhigh", "off")
+    return ("low", "medium", "high", "xhigh")
+
+
+def effort_to_openai_reasoning_effort(effort: str | None) -> str | None:
+    """Maps normalized proxy thinking effort to OpenAI-compatible reasoning_effort value."""
+    if not effort:
+        return None
+    e = str(effort).strip().lower()
+    mapping = {
+        "xhigh": "high",
+        "extra-high": "high",
+        "high": "high",
+        "medium": "medium",
+        "med": "medium",
+        "low": "low",
+        "minimal": "low",
+        "off": "none",
+        "none": "none",
+    }
+    return mapping.get(e)
+
+
+def effort_to_anthropic_thinking_budget(effort: str | None) -> int | None:
+    """Maps normalized proxy thinking effort to Anthropic thinking.budget_tokens (0 disables)."""
+    if not effort:
+        return None
+    e = str(effort).strip().lower()
+    mapping = {
+        "xhigh": 32768,
+        "extra-high": 32768,
+        "high": 16384,
+        "medium": 8192,
+        "med": 8192,
+        "low": 2048,
+        "minimal": 1024,
+        "off": 0,
+        "none": 0,
+    }
+    return mapping.get(e)
+
+
 def parse_aistudio_thinking_effort(model_name: str | None) -> str | None:
     """
     Extracts an explicit thinking effort suffix from an AI Studio or Gemini model ID.
@@ -1933,10 +2262,12 @@ def apply_aistudio_thinking_config(
     req_body: dict[str, Any],
     model_name: str | None,
     clean_model: str | None = None,
+    routing_settings: Any | None = None,
 ) -> None:
     """
     Applies the model's explicit thinking level/off suffix to generationConfig.thinkingConfig
-    in the exact format accepted by Google AI Studio (generativelanguage.googleapis.com/v1beta).
+    in the exact format accepted by Google AI Studio (generativelanguage.googleapis.com/v1beta),
+    and enforces dynamic maxOutputTokens floors / optional auto-downgrade for tiny client requests.
     """
     if not isinstance(req_body, dict):
         return
@@ -1969,6 +2300,54 @@ def apply_aistudio_thinking_config(
                 tc.setdefault("includeThoughts", True)
                 tc.setdefault("thinkingLevel", "HIGH")
 
+    # Resolve live guard settings from dashboard routing config
+    rs = routing_settings
+    if rs is None:
+        try:
+            from agy_proxy.providers import external_provider_manager
+            rs = external_provider_manager.routing_settings
+        except Exception:
+            rs = None
+
+    guard_enabled = bool(getattr(rs, "aistudio_thinking_guard_enabled", True))
+    auto_downgrade = bool(getattr(rs, "aistudio_auto_downgrade_thinking", True))
+    downgrade_threshold = int(getattr(rs, "aistudio_auto_downgrade_threshold", 128) or 128)
+    min_low = int(getattr(rs, "aistudio_min_tokens_low", 2048) or 2048)
+    min_med = int(getattr(rs, "aistudio_min_tokens_medium", 4096) or 4096)
+    min_high = int(getattr(rs, "aistudio_min_tokens_high", 8192) or 8192)
+    min_xhigh = int(getattr(rs, "aistudio_min_tokens_xhigh", 16384) or 16384)
+
+    if not isinstance(gen_cfg, dict):
+        return
+    tc = gen_cfg.get("thinkingConfig")
+    if not isinstance(tc, dict):
+        return
+    level = str(tc.get("thinkingLevel") or "").strip().upper()
+    if level not in ("LOW", "MEDIUM", "HIGH", "XHIGH"):
+        return
+
+    raw_max = gen_cfg.get("maxOutputTokens")
+    client_max = int(raw_max) if isinstance(raw_max, (int, float)) and raw_max > 0 else 0
+
+    # Auto-downgrade tiny technical requests (e.g. title generation / pings) to LOW
+    if auto_downgrade and 0 < client_max <= downgrade_threshold and level in ("MEDIUM", "HIGH", "XHIGH"):
+        tc["thinkingLevel"] = "LOW"
+        level = "LOW"
+
+    if not guard_enabled:
+        return
+
+    # Dynamic cushion & floor per thinkingLevel (only applied when client_max < min_floor)
+    level_limits = {
+        "LOW": (1024, min_low),
+        "MEDIUM": (2048, min_med),
+        "HIGH": (6144, min_high),
+        "XHIGH": (12288, min_xhigh),
+    }
+    cushion, min_floor = level_limits[level]
+    if client_max < min_floor:
+        gen_cfg["maxOutputTokens"] = max(client_max + cushion, min_floor)
+
 
 def is_gemini_web_model(model_name: str | None) -> bool:
     """Checks whether the requested model explicitly targets the Gemini Web browser backend."""
@@ -1977,14 +2356,22 @@ def is_gemini_web_model(model_name: str | None) -> bool:
     raw = str(model_name).strip().lower()
     if raw.startswith("web-") or raw.startswith("web_") or raw.startswith("web/") or raw.startswith("web:"):
         return True
+    if "/" in raw:
+        return False
     if "-web" in raw or "_web" in raw or "(web)" in raw or "[web]" in raw or "gemini-web" in raw:
         return True
     if raw in VALID_WEB_MODELS:
         return True
     aliased = MODEL_ALIASES.get(raw)
-    if aliased and (aliased.startswith("web-") or "-web" in aliased or aliased in VALID_WEB_MODELS):
-        return True
+    if aliased:
+        al = aliased.lower()
+        if "/" in al and not al.startswith("web/"):
+            return False
+        if al.startswith("web-") or "-web" in al or al in VALID_WEB_MODELS:
+            return True
     norm = normalize_model_name(model_name).lower()
+    if "/" in norm and not norm.startswith("web/"):
+        return False
     return norm.startswith("web-") or "-web" in norm or "_web" in norm or norm in VALID_WEB_MODELS
 
 
@@ -2331,7 +2718,7 @@ def is_image_model(model_name: Any) -> bool:
     if model_name is None:
         return False
     cleaned = str(model_name).lower()
-    return any(k in cleaned for k in ("image", "dall-e", "imagen"))
+    return any(k in cleaned for k in ("image", "dall-e", "imagen", "nano-banana"))
 
 
 def is_audio_model(model_name: Any) -> bool:

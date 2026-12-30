@@ -261,5 +261,118 @@ class TestAntigravityIDESettingsConfigurator(unittest.TestCase):
         self.assertIn("ide_settings", full_st)
 
 
+class TestLanguageServerPatcherLiteLS(unittest.TestCase):
+    def setUp(self):
+        from agy_proxy.patcher import LanguageServerPatcher
+
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.bin_dir = Path(self.temp_dir.name)
+        self.ls_file = self.bin_dir / "language_server"
+        self.orig_bytes = b"\x7fELF_original_antigravity_ls"
+        self.ls_file.write_bytes(self.orig_bytes)
+        os.chmod(self.ls_file, 0o755)
+
+        self.fake_lite_ls = self.bin_dir / "lite_ls_go_src"
+        self.lite_bytes = b"\x7fELF_fake_go_binary_/v1/lite/rpc-map_end"
+        self.fake_lite_ls.write_bytes(self.lite_bytes)
+        os.chmod(self.fake_lite_ls, 0o755)
+
+        self.patcher = LanguageServerPatcher(target_path=self.ls_file)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_install_status_and_restore_lite_ls(self):
+        from agy_proxy.patcher import lite_ls_marker_path
+
+        res = self.patcher.install(lite_ls=True, lite_ls_bin=self.fake_lite_ls, extract_ui=False)
+        self.assertTrue(res["success"])
+        self.assertEqual(res["mode"], "lite_ls")
+
+        real_file = self.bin_dir / "language_server.real"
+        marker = lite_ls_marker_path(self.ls_file)
+        self.assertTrue(real_file.is_file())
+        self.assertEqual(real_file.read_bytes(), self.orig_bytes)
+        self.assertEqual(self.ls_file.read_bytes(), self.lite_bytes)
+        self.assertTrue(marker.is_file())
+
+        st = self.patcher.status()
+        self.assertTrue(st["is_patched"])
+        self.assertTrue(st["is_lite_ls"])
+        self.assertEqual(st["patch_mode"], "lite_ls")
+
+        rest = self.patcher.restore()
+        self.assertTrue(rest["success"])
+        self.assertEqual(rest["status"], "restored")
+        self.assertEqual(self.ls_file.read_bytes(), self.orig_bytes)
+        self.assertFalse(real_file.exists())
+        self.assertFalse(marker.exists())
+
+        st_after = self.patcher.status()
+        self.assertFalse(st_after["is_patched"])
+        self.assertFalse(st_after["is_lite_ls"])
+        self.assertEqual(st_after["patch_mode"], "original")
+
+    def test_switch_wrapper_and_lite_ls_preserves_original_backup(self):
+        from agy_proxy.patcher import lite_ls_marker_path
+
+        # wrapper -> lite_ls
+        res_w = self.patcher.install()
+        self.assertTrue(res_w["success"])
+        self.assertEqual(res_w["mode"], "wrapper")
+        self.assertEqual(self.patcher.status()["patch_mode"], "wrapper")
+
+        res_l = self.patcher.install(lite_ls=True, lite_ls_bin=self.fake_lite_ls, extract_ui=False)
+        self.assertTrue(res_l["success"])
+        self.assertEqual(res_l["mode"], "lite_ls")
+        self.assertEqual((self.bin_dir / "language_server.real").read_bytes(), self.orig_bytes)
+        self.assertEqual(self.patcher.status()["patch_mode"], "lite_ls")
+        self.assertTrue(lite_ls_marker_path(self.ls_file).is_file())
+
+        # lite_ls -> wrapper cleans stale marker and keeps original backup
+        res_w2 = self.patcher.install()
+        self.assertTrue(res_w2["success"])
+        self.assertEqual(res_w2["mode"], "wrapper")
+        self.assertEqual((self.bin_dir / "language_server.real").read_bytes(), self.orig_bytes)
+        self.assertEqual(self.patcher.status()["patch_mode"], "wrapper")
+        self.assertFalse(lite_ls_marker_path(self.ls_file).exists())
+
+    def test_guardrails_when_backup_missing_for_lite_ls(self):
+        # Replace language_server with lite_ls_go without a .real backup
+        self.ls_file.write_bytes(self.lite_bytes)
+
+        res_w = self.patcher.install()
+        self.assertFalse(res_w["success"])
+        self.assertIn("missing", res_w["error"].lower())
+
+        res_l = self.patcher.install(lite_ls=True, lite_ls_bin=self.fake_lite_ls, extract_ui=False)
+        self.assertFalse(res_l["success"])
+        self.assertIn("missing", res_l["error"].lower())
+
+        res_r = self.patcher.restore()
+        self.assertFalse(res_r["success"])
+        self.assertIn("backup", res_r["error"].lower())
+
+    def test_resolve_target_does_not_persist_config(self):
+        from agy_proxy.patcher import LanguageServerPatcher
+
+        patcher = LanguageServerPatcher(target_path=self.bin_dir)
+        with patch("agy_proxy.web_launcher.set_configured_ls_path") as mock_set_ls, \
+             patch("agy_proxy.web_launcher.set_configured_editor_path") as mock_set_ed:
+            ls_file, real_file = patcher.resolve_target()
+            self.assertEqual(ls_file, self.ls_file.resolve())
+            self.assertEqual(real_file, (self.bin_dir / "language_server.real").resolve())
+            mock_set_ls.assert_not_called()
+            mock_set_ed.assert_not_called()
+
+    def test_resolve_real_language_server_handles_lite_ls(self):
+        from agy_proxy.web_launcher import resolve_real_language_server
+
+        res = self.patcher.install(lite_ls=True, lite_ls_bin=self.fake_lite_ls, extract_ui=False)
+        self.assertTrue(res["success"])
+        resolved = resolve_real_language_server(self.ls_file)
+        self.assertEqual(resolved, self.bin_dir / "language_server.real")
+
+
 if __name__ == "__main__":
     unittest.main()

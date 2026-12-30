@@ -74,7 +74,7 @@ class TestImageAndAudioCapabilities(unittest.TestCase):
 
         # 6. Legacy reverse mappings backward compatibility
         self.assertEqual(normalize_model_name("MODEL_PLACEHOLDER_M521"), "gemini-3.8-flash-tiered")
-        self.assertEqual(normalize_model_name("MODEL_PLACEHOLDER_M530"), "gemini-3.5-flash-lite")
+        self.assertEqual(normalize_model_name("MODEL_PLACEHOLDER_M530"), "gemini-4-hydrogen-tiered-high")
         self.assertEqual(normalize_model_name("MODEL_PLACEHOLDER_M534"), "gemini-4-neon-low")
         self.assertEqual(normalize_model_name("MODEL_PLACEHOLDER_M548"), "gemini-3.1-flash-image")
 
@@ -121,6 +121,24 @@ class TestImageAndAudioCapabilities(unittest.TestCase):
         self.assertEqual(resp_url.status_code, 200)
         data_url = resp_url.json()
         self.assertIn("url", data_url["data"][0])
+
+        # 4. Strict mode returns 503 instead of fake SVG when upstream produces no image
+        from unittest.mock import AsyncMock, patch
+        with patch.object(
+            self.client.app.state if hasattr(self.client.app, "state") else self.client.app,
+            "__dict__",
+            self.client.app.__dict__,
+        ):
+            resp_strict = self.client.post(
+                "/v1/images/generations",
+                json={
+                    "prompt": "strict mode test",
+                    "model": "gemini-nano-banana-3",
+                    "strict": True,
+                },
+            )
+            self.assertEqual(resp_strict.status_code, 503)
+            self.assertIn("error", resp_strict.json())
 
     def test_openai_image_edit_endpoint(self):
         # 1. Prompt is required
@@ -198,7 +216,9 @@ class TestImageAndAudioCapabilities(unittest.TestCase):
 
         # imageGenerationModelIds
         self.assertIn("imageGenerationModelIds", enhanced_empty)
+        self.assertIn("gemini-nano-banana-3", enhanced_empty["imageGenerationModelIds"])
         self.assertIn("gemini-3.1-flash-image", enhanced_empty["imageGenerationModelIds"])
+        self.assertEqual(enhanced_empty["imageGenerationModelIds"][0], "gemini-nano-banana-3")
 
         # audioTranscriptionModelIds
         self.assertIn("audioTranscriptionModelIds", enhanced_empty)
@@ -209,8 +229,14 @@ class TestImageAndAudioCapabilities(unittest.TestCase):
 
         # tieredModelIds filled when empty
         self.assertEqual(enhanced_empty["tieredModelIds"]["flashLite"], ["gemini-3.5-flash-lite"])
-        self.assertEqual(enhanced_empty["tieredModelIds"]["flash"], ["gemini-3.8-flash-tiered"])
-        self.assertEqual(enhanced_empty["tieredModelIds"]["pro"], ["gemini-3.8-flash-tiered"])
+        self.assertEqual(
+            enhanced_empty["tieredModelIds"]["flash"],
+            ["gemini-4-hydrogen-tiered-high", "gemini-helium-tiered-high", "gemini-3.8-flash-tiered"],
+        )
+        self.assertEqual(
+            enhanced_empty["tieredModelIds"]["pro"],
+            ["gemini-helium-tiered-xhigh", "gemini-4-hydrogen-tiered-xhigh", "gemini-3.8-flash-tiered"],
+        )
 
         # Non-empty upstream webSearchModelIds and tieredModelIds are preserved
         populated_data = {

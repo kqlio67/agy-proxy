@@ -254,6 +254,12 @@ def test_conversation_title_passes_through_to_google_when_account_enabled(monkey
         def is_rate_limited(self, model=None):
             return False
 
+        def is_model_supported(self, model=None):
+            return True
+
+        def is_quota_exhausted(self, model=None):
+            return False
+
         async def get_valid_token(self):
             return "fake-access-token"
 

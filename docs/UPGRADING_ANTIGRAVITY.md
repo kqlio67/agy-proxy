@@ -23,9 +23,9 @@ When a new Antigravity release ships, use the matching checklist below depending
 
 ## 2. `lite_ls` & `web_ui`
 
-1. **Extract the updated `web_ui` bundle (optional):**
-   Start `lite_ls` once with `--extract-ui` (or update `~/.config/agy-proxy/web_ui`). The previous bundle continues working, but new UI features require the updated bundle.
-2. **Check both in-memory `main.js` patches in `lite_ls/server.py`:**
+1. **Fetch or extract the updated `web_ui` bundle (optional):**
+   Run `lite_ls` once with `--fetch-ui` (downloads only the ~16 MB embedded zip via HTTP `Range` from official Google Cloud Storage) or `--extract-ui` from a local Antigravity `language_server` binary to refresh `~/.config/agy-proxy/web_ui`. The previous bundle continues working, but new UI features require the updated bundle.
+2. **Check in-memory `main.js` patches in `lite_ls/main.go`:**
    - `Qf(J.UserStatusSchema,a,b.payload)` — avoids `ForeignFieldError` in `groupedModels`.
    - `H.createElement(kM,{"data-testid":"model-selector-item",...})` — keeps section dividers non-clickable.
    Because `main.js` is re-minified each release, update the anchor strings if either patch stops matching.
@@ -37,22 +37,22 @@ When a new Antigravity release ships, use the matching checklist below depending
    - `StreamAgentStateUpdates` (new `CORTEX_STEP_*` types).
 5. **Electron flags & remote Mendel flags:**
    - If using `lite_ls/launch_electron_ls.sh`, compare CLI flags and the stdout readiness regex in `app.asar` (`dist/languageServer.js`).
-   - Add any new remote feature flags to `_REMOTE_DEFAULT_MENDEL_FLAGS` in `lite_ls/server.py`.
-6. **Local chat history schema (`lite_ls/agy_history.py`):**
+   - Add or update remote feature flags in `lite_ls/flags.go` (and `lite_ls/flags_gen.go`) plus `agy_proxy/experiments.py`.
+6. **Local chat history schema (`lite_ls/history.go`):**
    Verify `conversation_summaries.db` columns and `transcript.jsonl` record keys still match.
 
-> Core modules (`store.py`, `pty_terminal.py`, `vcs.py`, `mcp_manager.py`, `search.py`, `code_index.py`, `automations.py`, System Prompt Control, and `agy-proxy` routing) normally need zero changes across Antigravity updates.
+> Core Go modules (`store.go`, `pty.go`, `vcs.go`, `mcp.go`, `search.go`, `code_index.go`, `automations.go`, `prompt.go`, `direct.go`, `bundle_zip.go`) and `agy-proxy` routing normally need zero changes across Antigravity updates.
 
 ---
 
 ## 3. Verification
 
 ```bash
-# Syntax check modified proxy modules
-.venv/bin/python -m py_compile agy_proxy/server.py agy_proxy/cli.py agy_proxy/lite_ls_launcher.py
+# Run Python test suite
+.venv/bin/pytest -q
 
-# Run Lite LS test suite
-.venv/bin/pytest lite_ls/test_lite_ls.py -v
+# Vet, test, and rebuild the pure-Go lite_ls binary
+cd lite_ls && go vet ./... && go test ./... && CGO_ENABLED=0 go build -ldflags="-s -w" -o lite_ls_go .
 
 # Check live Lite LS RPC coverage after clicking through the UI
 curl -sS http://127.0.0.1:45901/v1/lite/rpc-map | python3 -m json.tool

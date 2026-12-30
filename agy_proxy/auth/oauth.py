@@ -84,6 +84,7 @@ class AntigravityOAuthSession(AccountSession):
         self.id_token = kwargs.get("id_token")
         self.tier_info: dict[str, Any] = kwargs.get("tier_info") or {}
         self.licenses: list[dict[str, Any]] = list(kwargs.get("licenses") or [])
+        self.gcp_managed: bool = bool(kwargs.get("gcp_managed", False))
         if not self.available_credits and isinstance(self.tier_info.get("paidTier"), dict):
             paid_credits = self.tier_info["paidTier"].get("availableCredits")
             if isinstance(paid_credits, list):
@@ -246,8 +247,17 @@ class AntigravityOAuthSession(AccountSession):
         """Returns the CloudCode base URL appropriate for consumer or GCP ToS accounts."""
         if CLOUDCODE_BASE_URL != "https://daily-cloudcode-pa.googleapis.com":
             return CLOUDCODE_BASE_URL
-        proj = (getattr(self, "project_id", None) or "").strip()
-        if getattr(self, "is_gcp_tos", False) and proj and proj != "aicode-consumers":
+        if getattr(self, "is_gcp_tos", False):
+            proj = (getattr(self, "project_id", None) or "").strip()
+            tier = getattr(self, "tier_info", None) or {}
+            paid = tier.get("paidTier") if isinstance(tier, dict) else None
+            explicit_gcp_tos = bool(
+                (isinstance(tier, dict) and tier.get("usesGcpTos"))
+                or (isinstance(paid, dict) and paid.get("usesGcpTos"))
+                or getattr(self, "gcp_managed", False)
+            )
+            if proj == "aicode-consumers" and not explicit_gcp_tos:
+                return get_cloudcode_base_url(False)
             return get_cloudcode_base_url(True)
         return get_cloudcode_base_url(False)
 
@@ -275,8 +285,10 @@ class AntigravityOAuthSession(AccountSession):
                     credits = paid_tier.get("availableCredits")
                     if isinstance(credits, list):
                         self.available_credits = list(credits)
+                self.gcp_managed = bool(data.get("gcpManaged"))
                 uses_gcp_tos = bool(
                     data.get("isGcpTos")
+                    or self.gcp_managed
                     or self.tier_info.get("usesGcpTos")
                     or (isinstance(paid_tier, dict) and paid_tier.get("usesGcpTos"))
                 )
@@ -527,12 +539,15 @@ class AntigravityOAuthSession(AccountSession):
             is_helium_model,
             is_deepagent_model,
             is_gemini_web_model,
+            is_aistudio_model,
             resolve_cloudcode_argon_model,
         )
         norm = normalize_model_name(model_name)
 
-        # -1. Gemini Web browser models are EXCLUSIVELY served by GeminiWebSession (CDP/browser).
-        # CloudCode OAuth accounts strictly reject all web models.
+        # -1. Strict isolation: AI Studio API Key models (aistudio/*) and Gemini Web browser models
+        # are EXCLUSIVELY served by their own pools. CloudCode OAuth accounts reject both.
+        if is_aistudio_model(model_name) or is_aistudio_model(norm):
+            return False
         if is_gemini_web_model(model_name) or is_gemini_web_model(norm):
             return False
 
@@ -674,6 +689,7 @@ class AntigravityOAuthSession(AccountSession):
                 present = [m for m in variants if m in avail]
                 if present:
                     return any(not bool(avail[m].get("disabled", False)) for m in present)
+                return False
             return True
 
         # 5c. Removed Gemini 4 Argon models (retired in Antigravity v2.37.0):
@@ -966,12 +982,19 @@ class AntigravityOAuthSession(AccountSession):
                 and not str(m).startswith("tab_")
             ]
             if gemini_qinfos:
+                def _qi_frac(qi: dict[str, Any]) -> float:
+                    if "remainingFraction" in qi and qi["remainingFraction"] is not None:
+                        return float(qi["remainingFraction"])
+                    if qi.get("resetTime"):
+                        return 0.0
+                    return 1.0
+
                 with_reset = [qi for qi in gemini_qinfos if qi.get("resetTime")]
                 chosen = min(
                     with_reset or gemini_qinfos,
-                    key=lambda qi: float(qi.get("remainingFraction", 1.0)),
+                    key=_qi_frac,
                 )
-                g_frac = max(0.0, min(1.0, float(chosen.get("remainingFraction", 1.0))))
+                g_frac = max(0.0, min(1.0, _qi_frac(chosen)))
                 g_pct = round(g_frac * 100, 2)
                 g_reset = chosen.get("resetTime")
                 res["gemini"]["fraction"] = g_frac

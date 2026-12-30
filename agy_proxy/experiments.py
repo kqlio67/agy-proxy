@@ -113,6 +113,9 @@ BLOCKLIST_FLAGS: set[str] = {
     "enable-primes-tracing",
     "enable-gil-logging",
     "enable-plugin-data-ask",
+    # v2.43.0 restrictive / enterprise flags
+    "disable-legacy-plugin-oauth-fallback",
+    "remote-control-enterprise-enabled",
 }
 
 # =============================================================================
@@ -2546,6 +2549,16 @@ NON_BOOL_OPTIMIZATIONS: dict[str, dict[str, Any]] = {
         "stringValue": "off",
         "desc": "v2.41.1 Optimization: Disables remote-control tunnel allowlist monitoring",
     },
+    "native-swarm-plan-execute-models": {
+        "value": True,
+        "category": "agents",
+        "desc": "v2.43.0 Flag: Enables dual plan/execute model selection for native swarm",
+    },
+    "enable-auto-mcp-readonly-hint": {
+        "value": True,
+        "category": "mcp",
+        "desc": "v2.43.0 Flag: Enables automatic read-only hints for MCP tools",
+    },
     "hats-survey-sample-percent": {
         "intValue": "0",
         "desc": "v2.41.0 Optimization: Disables HaTS survey popups",
@@ -3344,10 +3357,15 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
 
     # 5. Ensure specialized model group IDs match authentic Antigravity Hub specifications
     if "imageGenerationModelIds" in data and isinstance(data["imageGenerationModelIds"], list):
-        if "gemini-3.1-flash-image" not in data["imageGenerationModelIds"]:
-            data["imageGenerationModelIds"].append("gemini-3.1-flash-image")
+        for img_mid in ("gemini-3.1-flash-image", "gemini-nano-banana-3"):
+            if img_mid not in data["imageGenerationModelIds"]:
+                data["imageGenerationModelIds"].append(img_mid)
+        if "gemini-nano-banana-3" in data["imageGenerationModelIds"]:
+            data["imageGenerationModelIds"] = ["gemini-nano-banana-3"] + [
+                m for m in data["imageGenerationModelIds"] if m != "gemini-nano-banana-3"
+            ]
     else:
-        data["imageGenerationModelIds"] = ["gemini-3.1-flash-image"]
+        data["imageGenerationModelIds"] = ["gemini-nano-banana-3", "gemini-3.1-flash-image"]
 
     if "audioTranscriptionModelIds" in data and isinstance(data["audioTranscriptionModelIds"], list):
         if "models/proactive-observer-v10" not in data["audioTranscriptionModelIds"]:
@@ -3363,17 +3381,26 @@ def enhance_available_models(data: dict[str, Any]) -> dict[str, Any]:
         if not tiered.get("flashLite"):
             tiered["flashLite"] = ["gemini-3.5-flash-lite"]
         if not tiered.get("flash"):
-            tiered["flash"] = ["gemini-3.8-flash-tiered"]
+            tiered["flash"] = [
+                "gemini-4-hydrogen-tiered-high",
+                "gemini-helium-tiered-high",
+                "gemini-3.8-flash-tiered",
+            ]
         if not tiered.get("pro"):
-            tiered["pro"] = ["gemini-3.8-flash-tiered"]
+            tiered["pro"] = [
+                "gemini-helium-tiered-xhigh",
+                "gemini-4-hydrogen-tiered-xhigh",
+                "gemini-3.8-flash-tiered",
+            ]
 
     # 6. Apply v2.25.0 model configurations
     if isinstance(models, dict):
         if "gemini-3-flash" in models and isinstance(models["gemini-3-flash"], dict):
             models["gemini-3-flash"]["minThinkingBudget"] = 128
-        if "gemini-3.1-flash-image" in models and isinstance(models["gemini-3.1-flash-image"], dict):
-            models["gemini-3.1-flash-image"]["supportsImages"] = True
-            models["gemini-3.1-flash-image"]["maxOutputTokens"] = 65536
+        for img_mid in ("gemini-nano-banana-3", "gemini-3.1-flash-image"):
+            if img_mid in models and isinstance(models[img_mid], dict):
+                models[img_mid]["supportsImages"] = True
+                models[img_mid]["maxOutputTokens"] = 65536
 
     # 7. Inject configured third-party models (OpenRouter, Ollama, DeepSeek, Groq, NVIDIA NIM)
     try:

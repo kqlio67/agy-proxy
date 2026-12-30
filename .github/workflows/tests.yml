@@ -26,3 +26,17 @@ jobs:
           python -m pip install pytest pytest-asyncio
       - name: Run test suite
         run: python -m pytest -q
+
+  go-test:
+    name: Go Tests (lite_ls)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lite_ls
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: lite_ls/go.mod
+      - name: Vet and test lite_ls_go
+        run: go vet ./... && go test -v ./...

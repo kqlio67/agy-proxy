@@ -285,6 +285,10 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
             "gemini-4-carbon-medium",
             "gemini-4-carbon-high",
             "gemini-4-carbon-low",
+            "gemini-helium-high",
+            "gemini-helium-xhigh",
+            "gemini-helium-medium",
+            "gemini-helium-low",
             "gemini-4-hydrogen-high",
             "gemini-4-hydrogen-xhigh",
             "gemini-4-hydrogen-tiered-high",
@@ -329,6 +333,15 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                         {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
                     ],
                 },
+                "gemini-helium": {
+                    "displayName": "Gemini Helium",
+                    "supportedThinkingLevels": [
+                        {"thinkingSuffix": "low", "thinkingDisplayName": "Low"},
+                        {"thinkingSuffix": "medium", "thinkingDisplayName": "Medium"},
+                        {"thinkingSuffix": "high", "thinkingDisplayName": "High"},
+                        {"thinkingSuffix": "xhigh", "thinkingDisplayName": "Extra High"},
+                    ],
+                },
                 "claude-sonnet-5-5": {
                     "displayName": "Claude Sonnet 5.5",
                     "supportedThinkingLevels": [
@@ -363,25 +376,35 @@ def _get_default_passthrough_response(action_key: str) -> dict[str, Any]:
                     ],
                 }
             ],
-            "commandModelIds": ["gemini-3-flash"],
+            "commandModelIds": ["gemini-helium-medium"],
             "tabModelIds": ["tab_flash_lite_preview", "tab_jump_flash_lite_preview", "chat_20706", "chat_23310"],
-            "imageGenerationModelIds": ["gemini-3.1-flash-image"],
-            "mqueryModelIds": ["gemini-3.5-flash-lite"],
-            "webSearchModelIds": ["gemini-3.5-flash-lite"],
-            "commitMessageModelIds": ["gemini-3.5-flash-lite"],
+            "imageGenerationModelIds": ["gemini-nano-banana-3", "gemini-3.1-flash-image"],
+            "mqueryModelIds": ["gemini-helium-medium"],
+            "webSearchModelIds": ["gemini-helium-medium"],
+            "commitMessageModelIds": ["gemini-helium-medium"],
             "audioTranscriptionModelIds": ["models/proactive-observer-v10"],
             "deprecatedModelIds": {
-                "gemini-3.1-pro-high": {
-                    "newModelId": "gemini-pro-agent",
-                    "oldModelEnum": "MODEL_PLACEHOLDER_M37",
-                    "newModelEnum": "MODEL_PLACEHOLDER_M16",
-                }
+                "paper-volcano-eap": {
+                    "newModelId": "gemini-3.1-flash-image",
+                    "oldModelEnum": "MODEL_PLACEHOLDER_M469",
+                    "newModelEnum": "MODEL_PLACEHOLDER_M21",
+                },
+                "gemini-pro-orchestrator-argon": {
+                    "newModelId": "gemini-pro-orchestrator",
+                    "oldModelEnum": "MODEL_PLACEHOLDER_M681",
+                    "newModelEnum": "MODEL_PLACEHOLDER_M667",
+                },
+                "gemini-pro-orchestrator-g1-pro": {
+                    "newModelId": "gemini-pro-orchestrator-neon",
+                    "oldModelEnum": "MODEL_PLACEHOLDER_M668",
+                    "newModelEnum": "MODEL_PLACEHOLDER_M537",
+                },
             },
             "experimentIds": ["exp-antigravity-models"],
             "tieredModelIds": {
-                "flashLite": ["gemini-3.5-flash-lite"],
-                "flash": ["gemini-4-hydrogen-tiered-high", "gemini-3.8-flash-tiered"],
-                "pro": ["gemini-4-hydrogen-tiered-xhigh", "gemini-3.8-flash-tiered"],
+                "flashLite": ["gemini-helium-medium"],
+                "flash": ["gemini-4-hydrogen-tiered-high", "gemini-helium-tiered-high", "gemini-3.8-flash-tiered"],
+                "pro": ["gemini-helium-tiered-xhigh", "gemini-4-hydrogen-tiered-xhigh", "gemini-3.8-flash-tiered"],
             },
         }
     elif action_key == "loadCodeAssist":
@@ -725,6 +748,204 @@ _init_passthrough_cache()
 _LAST_PROXY_ACTIVITY_TS: float = time.time()
 
 
+def _get_stream_read_timeout(is_deep: bool = False) -> float:
+    """Returns per-chunk idle read timeout (seconds) for SSE streams."""
+    default_t = 90.0 if is_deep else 60.0
+    raw = os.environ.get("AGY_STREAM_READ_TIMEOUT", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return default_t
+
+
+def _build_stream_timeout(is_deep: bool = False) -> httpx.Timeout:
+    """Builds bounded HTTPX timeout for streaming upstream generation requests."""
+    read_t = _get_stream_read_timeout(is_deep=is_deep)
+    return httpx.Timeout(read_t, connect=12.0, read=read_t, write=30.0, pool=15.0)
+
+
+async def _detach_pool_http_clients(pool_obj: Any, exclude_account_id: str | None = None) -> None:
+    """Gracefully detaches cached keepalive HTTP clients across the pool after a network flap."""
+    if not pool_obj or not hasattr(pool_obj, "accounts"):
+        return
+    for other in list(pool_obj.accounts.values()):
+        if exclude_account_id and getattr(other, "account_id", None) == exclude_account_id:
+            continue
+        if getattr(other, "_http_client", None) is not None and hasattr(other, "close"):
+            try:
+                await other.close(force=False)
+            except Exception:
+                pass
+
+
+def _save_thought_signatures_from_chunk(chunk: bytes) -> None:
+    """Extracts and caches Gemini thought signatures from a raw SSE chunk."""
+    if b"thoughtSignature" not in chunk and b"thought_signature" not in chunk:
+        return
+    try:
+        from agy_proxy.converters.common import save_thought_signature
+        text_chunk = chunk.decode("utf-8", errors="ignore")
+        for line in text_chunk.splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                line_data = line[5:].strip()
+                if line_data.startswith("{") and ("thoughtSignature" in line_data or "thought_signature" in line_data):
+                    data_obj = json.loads(line_data)
+                    cands = data_obj.get("response", {}).get("candidates") or []
+                    for cand in cands:
+                        parts = cand.get("content", {}).get("parts") or []
+                        cand_sig = cand.get("thoughtSignature") or cand.get("thought_signature")
+                        for p in parts:
+                            p_sig = p.get("thoughtSignature") or p.get("thought_signature") or cand_sig
+                            if "functionCall" in p:
+                                fc = p["functionCall"]
+                                fc_sig = p_sig or fc.get("thoughtSignature") or fc.get("thought_signature")
+                                if fc_sig:
+                                    save_thought_signature(fc.get("id"), fc.get("name"), fc.get("args"), fc_sig)
+                            elif p_sig:
+                                save_thought_signature(None, None, None, p_sig)
+    except Exception:
+        pass
+
+
+async def _close_stream_response(resp: Any) -> None:
+    """Safely closes an HTTP streaming response."""
+    try:
+        if hasattr(resp, "aclose") and asyncio.iscoroutinefunction(resp.aclose):
+            await resp.aclose()
+        elif hasattr(resp, "close") and callable(resp.close):
+            resp.close()
+    except Exception:
+        pass
+
+
+def _is_expected_stream_transport_error(exc: BaseException) -> bool:
+    """True for upstream network/timeout transport errors (never programming bugs)."""
+    return isinstance(
+        exc,
+        (httpx.HTTPError, asyncio.TimeoutError, TimeoutError, OSError),
+    ) or type(exc).__module__.startswith(("httpx", "httpcore", "anyio", "h11", "h2"))
+
+
+def _mark_expected_stream_abort(exc: BaseException) -> None:
+    """Marks an already-logged mid-stream transport abort so Uvicorn skips its redundant traceback."""
+    if not _is_expected_stream_transport_error(exc):
+        return
+    try:
+        setattr(exc, "_agy_stream_aborted", True)
+    except Exception:
+        pass
+
+
+def _is_expected_stream_abort(exc: BaseException | None, _seen: set[int] | None = None) -> bool:
+    """Recursively checks whether an exception represents a tagged mid-stream transport abort."""
+    if exc is None:
+        return False
+    if _seen is None:
+        _seen = set()
+    exc_id = id(exc)
+    if exc_id in _seen:
+        return False
+    _seen.add(exc_id)
+    if getattr(exc, "_agy_stream_aborted", False):
+        return True
+    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        if all(_is_expected_stream_abort(sub, _seen) for sub in exc.exceptions):
+            return True
+    if _is_expected_stream_abort(exc.__cause__, _seen):
+        return True
+    if _is_expected_stream_abort(exc.__context__, _seen):
+        return True
+    return False
+
+
+class ExpectedStreamAbortLogFilter(logging.Filter):
+    """Suppresses redundant Uvicorn 'Exception in ASGI application' tracebacks for tagged stream aborts."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc_info = getattr(record, "exc_info", None)
+        if isinstance(exc_info, tuple) and len(exc_info) >= 2 and exc_info[1] is not None:
+            if _is_expected_stream_abort(exc_info[1]):
+                return False
+        return True
+
+
+def install_uvicorn_stream_abort_filter() -> None:
+    """Idempotently installs ExpectedStreamAbortLogFilter on the uvicorn.error logger."""
+    u_error = logging.getLogger("uvicorn.error")
+    if not any(isinstance(f, ExpectedStreamAbortLogFilter) for f in u_error.filters):
+        u_error.addFilter(ExpectedStreamAbortLogFilter())
+
+
+async def _make_sse_passthrough_response(
+    resp: Any,
+    acc: Any,
+    acc_label: str,
+    route_desc: str,
+    stream_read_timeout: float,
+    pool_obj: Any = None,
+) -> StreamingResponse:
+    """Peeks the first SSE chunk before committing HTTP 200 and aborts cleanly on mid-stream failure."""
+    stream_iter = resp.aiter_bytes().__aiter__()
+    first_chunk: bytes | None = None
+    try:
+        first_chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=stream_read_timeout)
+    except StopAsyncIteration:
+        first_chunk = None
+    except Exception:
+        await _close_stream_response(resp)
+        raise
+
+    async def sse_passthrough_stream():
+        try:
+            if first_chunk is not None:
+                _save_thought_signatures_from_chunk(first_chunk)
+                yield first_chunk
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=stream_read_timeout)
+                except StopAsyncIteration:
+                    break
+                _save_thought_signatures_from_chunk(chunk)
+                yield chunk
+        except asyncio.CancelledError:
+            logger.info("[%s] CloudCode streaming client cancelled / disconnected (%s)", acc_label, route_desc)
+            raise
+        except Exception as stream_err:
+            err_type = type(stream_err).__name__
+            err_msg = str(stream_err).strip()
+            stream_err_detail = f"{err_type}: {err_msg}" if err_msg else err_type
+            logger.warning("[%s] CloudCode streaming interrupted mid-stream (%s): %s", acc_label, route_desc, stream_err_detail)
+            try:
+                if hasattr(acc, "close"):
+                    await acc.close(force=False)
+            except Exception:
+                pass
+            await _detach_pool_http_clients(pool_obj, exclude_account_id=getattr(acc, "account_id", None))
+            # Re-raise so Uvicorn aborts the chunked stream without a clean EOF terminator,
+            # allowing Antigravity language_server to trigger its native retry/recovery flow.
+            _mark_expected_stream_abort(stream_err)
+            raise
+        finally:
+            await _close_stream_response(resp)
+
+    return StreamingResponse(
+        sse_passthrough_stream(),
+        status_code=200,
+        media_type="text/event-stream",
+        headers={
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 class GracefulCancellationMiddleware:
     """
     ASGI middleware that cleanly handles request cancellation, client disconnects,
@@ -820,6 +1041,44 @@ def _sync_bundle_proxy_mode_safe() -> None:
         pass
 
 
+def _disabled_external_provider_for_model(model_str: str | None, ext_mgr: Any) -> str | None:
+    """Returns the provider display name/id if model_str explicitly targets a disabled external provider."""
+    if not model_str or "/" not in model_str or ext_mgr is None:
+        return None
+    prefix = model_str.split("/", 1)[0].strip()
+    cfg = ext_mgr.providers.get(prefix)
+    if cfg is not None and not cfg.enabled:
+        return cfg.name or prefix
+    return None
+
+
+def _apply_external_thinking_effort(
+    payload: dict[str, Any],
+    effort: str | None,
+    *,
+    is_native_anthropic: bool = False,
+) -> None:
+    """Applies a thinking-effort suffix parsed from a model ID onto an external provider request payload."""
+    if not effort or not isinstance(payload, dict):
+        return
+    if is_native_anthropic:
+        if "thinking" in payload and payload["thinking"] is not None:
+            return
+        from agy_proxy.models import effort_to_anthropic_thinking_budget
+        budget = effort_to_anthropic_thinking_budget(effort)
+        if budget and budget > 0:
+            payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            payload["max_tokens"] = max(int(payload.get("max_tokens") or 8192), budget + 4096)
+            payload.pop("temperature", None)
+    else:
+        if payload.get("reasoning_effort"):
+            return
+        from agy_proxy.models import effort_to_openai_reasoning_effort
+        oa_effort = effort_to_openai_reasoning_effort(effort)
+        if oa_effort:
+            payload["reasoning_effort"] = oa_effort
+
+
 async def _dispatch_external_cloudcode_response(
     provider: Any,
     upstream_model_id: str,
@@ -829,6 +1088,7 @@ async def _dispatch_external_cloudcode_response(
     extra_headers: dict[str, str] | None = None,
     log_prefix: str = "External",
     on_complete: Any = None,
+    thinking_effort: str | None = None,
 ) -> StreamingResponse | JSONResponse:
     """Shared CloudCode-to-External-Provider dispatcher (SSE streaming or JSON)."""
     from agy_proxy.converters.cloudcode_to_openai import (
@@ -838,6 +1098,7 @@ async def _dispatch_external_cloudcode_response(
     )
 
     openai_payload = cloudcode_to_openai_chat(cc_body, upstream_model_id)
+    _apply_external_thinking_effort(openai_payload, thinking_effort, is_native_anthropic=False)
     if is_sse:
         async def _sse_stream():
             translator = CloudCodeSSETranslator()
@@ -1110,6 +1371,108 @@ def create_app(
 
     # Clean cancellation and shutdown handling for HTTP, WebSockets, and lifespan events
     app.add_middleware(GracefulCancellationMiddleware)
+    install_uvicorn_stream_abort_filter()
+
+    class _SelectiveGZipMiddleware:
+        """SSE-safe GZip compression for non-streaming text/HTML/CSS/JS/JSON responses."""
+
+        _COMPRESSIBLE_TYPES = (
+            b"text/html",
+            b"text/css",
+            b"application/javascript",
+            b"text/javascript",
+            b"application/json",
+            b"image/svg+xml",
+        )
+
+        def __init__(self, asgi_app: Any, min_size: int = 500):
+            self.app = asgi_app
+            self.min_size = min_size
+
+        async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+            if scope.get("type") != "http":
+                await self.app(scope, receive, send)
+                return
+
+            accept_enc = ""
+            for k, v in scope.get("headers") or ():
+                if k == b"accept-encoding":
+                    accept_enc = v.decode("latin-1").lower()
+                    break
+            if "gzip" not in accept_enc:
+                await self.app(scope, receive, send)
+                return
+
+            start_message: dict[str, Any] | None = None
+            pass_through = False
+            body_chunks: list[bytes] = []
+
+            async def _send_wrapper(message: dict[str, Any]) -> None:
+                nonlocal start_message, pass_through
+                msg_type = message.get("type")
+                if msg_type == "http.response.start":
+                    status = message.get("status", 200)
+                    raw_headers = list(message.get("headers") or ())
+                    hdr_map = {k.lower(): v for k, v in raw_headers}
+                    ct = hdr_map.get(b"content-type", b"").lower()
+                    already_enc = b"content-encoding" in hdr_map
+                    is_sse = ct.startswith(b"text/event-stream")
+                    is_compressible = (
+                        status == 200
+                        and not already_enc
+                        and not is_sse
+                        and any(ct.startswith(p) for p in self._COMPRESSIBLE_TYPES)
+                    )
+                    if not is_compressible:
+                        pass_through = True
+                        await send(message)
+                        return
+                    start_message = message
+                    return
+
+                if msg_type == "http.response.body":
+                    if pass_through or start_message is None:
+                        await send(message)
+                        return
+                    chunk = message.get("body", b"")
+                    more = bool(message.get("more_body", False))
+                    if more:
+                        # Streaming/chunked response — never buffer, pass through uncompressed
+                        pass_through = True
+                        await send(start_message)
+                        for prev in body_chunks:
+                            await send({"type": "http.response.body", "body": prev, "more_body": True})
+                        body_chunks.clear()
+                        await send(message)
+                        return
+                    body_chunks.append(chunk)
+                    full_body = b"".join(body_chunks)
+                    body_chunks.clear()
+                    if len(full_body) < self.min_size:
+                        await send(start_message)
+                        await send({"type": "http.response.body", "body": full_body, "more_body": False})
+                        return
+                    import gzip as _gzip
+                    compressed = _gzip.compress(full_body, compresslevel=6)
+                    new_headers = [
+                        (k, v)
+                        for k, v in (start_message.get("headers") or ())
+                        if k.lower() not in (b"content-length", b"vary")
+                    ]
+                    new_headers.append((b"content-encoding", b"gzip"))
+                    new_headers.append((b"content-length", str(len(compressed)).encode("ascii")))
+                    new_headers.append((b"vary", b"Accept-Encoding"))
+                    start_copy = dict(start_message)
+                    start_copy["headers"] = new_headers
+                    await send(start_copy)
+                    await send({"type": "http.response.body", "body": compressed, "more_body": False})
+                    return
+
+                await send(message)
+
+            await self.app(scope, receive, _send_wrapper)
+
+    app.add_middleware(_SelectiveGZipMiddleware)
 
     # Optional HTTP Basic Auth for Web Dashboard (/ and /api/*) when --dashboard-password or AGY_DASHBOARD_PASSWORD is set.
     # Implemented as pure ASGI middleware (not BaseHTTPMiddleware) so SSE streams like /api/traffic/stream
@@ -1212,11 +1575,13 @@ def create_app(
     async def dashboard_page():
         return HTMLResponse(content=get_dashboard_html())
 
+    _STATIC_CACHE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+
     @app.get("/favicon.ico")
     async def get_favicon():
         fav_path = STATIC_DIR / "favicon.ico"
         if fav_path.exists():
-            return FileResponse(fav_path, media_type="image/x-icon")
+            return FileResponse(fav_path, media_type="image/x-icon", headers=_STATIC_CACHE_HEADERS)
         raise HTTPException(status_code=404, detail="Favicon not found")
 
     @app.get("/assets/image/antigravity-logo.png")
@@ -1224,8 +1589,123 @@ def create_app(
     async def get_antigravity_logo():
         logo_path = STATIC_DIR / "antigravity-logo.png"
         if logo_path.exists():
-            return FileResponse(logo_path, media_type="image/png")
+            return FileResponse(logo_path, media_type="image/png", headers=_STATIC_CACHE_HEADERS)
         raise HTTPException(status_code=404, detail="Logo not found")
+
+    @app.get("/assets/image/antigravity-logo-72.webp")
+    async def get_antigravity_logo_webp():
+        webp_path = STATIC_DIR / "antigravity-logo-72.webp"
+        if webp_path.exists():
+            return FileResponse(webp_path, media_type="image/webp", headers=_STATIC_CACHE_HEADERS)
+        logo_path = STATIC_DIR / "antigravity-logo.png"
+        if logo_path.exists():
+            return FileResponse(logo_path, media_type="image/png", headers=_STATIC_CACHE_HEADERS)
+        raise HTTPException(status_code=404, detail="Logo not found")
+
+    _tw_css_cache: dict[str, Any] = {"mtime": None, "data": b""}
+    _icons_css_cache: dict[str, Any] = {"mtime": None, "data": b""}
+    _dash_js_cache: dict[str, Any] = {"mtime": None, "data": b""}
+    _dash_min_js_cache: dict[str, Any] = {"mtime": None, "data": b""}
+
+    @app.get("/static/tailwind.min.css")
+    async def get_tailwind_css():
+        css_path = STATIC_DIR / "tailwind.min.css"
+        if css_path.exists():
+            st = css_path.stat()
+            if _tw_css_cache["mtime"] != st.st_mtime_ns:
+                _tw_css_cache["data"] = css_path.read_bytes()
+                _tw_css_cache["mtime"] = st.st_mtime_ns
+            return Response(content=_tw_css_cache["data"], media_type="text/css", headers=_STATIC_CACHE_HEADERS)
+        raise HTTPException(status_code=404, detail="Tailwind CSS not found")
+
+    @app.get("/static/icons.css")
+    async def get_icons_css():
+        css_path = STATIC_DIR / "icons.css"
+        if css_path.exists():
+            st = css_path.stat()
+            if _icons_css_cache["mtime"] != st.st_mtime_ns:
+                _icons_css_cache["data"] = css_path.read_bytes()
+                _icons_css_cache["mtime"] = st.st_mtime_ns
+            return Response(content=_icons_css_cache["data"], media_type="text/css", headers=_STATIC_CACHE_HEADERS)
+        raise HTTPException(status_code=404, detail="Icons CSS not found")
+
+    _dash_core_min_js_cache: dict[str, Any] = {"mtime": None, "data": b""}
+
+    @app.get("/static/dashboard-core.min.js")
+    async def get_dashboard_core_min_js():
+        js_path = STATIC_DIR / "dashboard-core.min.js"
+        if js_path.exists():
+            st = js_path.stat()
+            if _dash_core_min_js_cache["mtime"] != st.st_mtime_ns:
+                _dash_core_min_js_cache["data"] = js_path.read_bytes()
+                _dash_core_min_js_cache["mtime"] = st.st_mtime_ns
+            return Response(content=_dash_core_min_js_cache["data"], media_type="application/javascript; charset=utf-8", headers=_STATIC_CACHE_HEADERS)
+        raise HTTPException(status_code=404, detail="Dashboard core JS not found")
+
+    @app.get("/static/dashboard.min.js")
+    async def get_dashboard_min_js():
+        js_path = STATIC_DIR / "dashboard.min.js"
+        if not js_path.exists():
+            js_path = STATIC_DIR / "dashboard.js"
+        if js_path.exists():
+            st = js_path.stat()
+            if _dash_min_js_cache["mtime"] != st.st_mtime_ns:
+                _dash_min_js_cache["data"] = js_path.read_bytes()
+                _dash_min_js_cache["mtime"] = st.st_mtime_ns
+            return Response(content=_dash_min_js_cache["data"], media_type="application/javascript; charset=utf-8", headers=_STATIC_CACHE_HEADERS)
+        raise HTTPException(status_code=404, detail="Dashboard JS not found")
+
+    @app.get("/static/dashboard.js")
+    async def get_dashboard_js():
+        js_path = STATIC_DIR / "dashboard.js"
+        if js_path.exists():
+            st = js_path.stat()
+            if _dash_js_cache["mtime"] != st.st_mtime_ns:
+                _dash_js_cache["data"] = js_path.read_bytes()
+                _dash_js_cache["mtime"] = st.st_mtime_ns
+            return Response(content=_dash_js_cache["data"], media_type="application/javascript; charset=utf-8", headers=_STATIC_CACHE_HEADERS)
+        raise HTTPException(status_code=404, detail="Dashboard JS not found")
+
+    _ALLOWED_PARTIALS = {
+        "tab-analytics.html",
+        "tab-traffic.html",
+        "tab-playground.html",
+        "tab-integrations.html",
+        "tab-settings.html",
+        "modals.html",
+    }
+    _partials_cache: dict[str, tuple[int, bytes]] = {}
+
+    @app.get("/static/partials/{name}")
+    async def get_dashboard_partial(name: str):
+        if name not in _ALLOWED_PARTIALS:
+            raise HTTPException(status_code=404, detail="Partial not found")
+        partial_path = STATIC_DIR / "partials" / name
+        if partial_path.exists():
+            st = partial_path.stat()
+            cached = _partials_cache.get(name)
+            if cached is None or cached[0] != st.st_mtime_ns:
+                data = partial_path.read_bytes()
+                _partials_cache[name] = (st.st_mtime_ns, data)
+            else:
+                data = cached[1]
+            return Response(content=data, media_type="text/html; charset=utf-8", headers=_STATIC_CACHE_HEADERS)
+        raise HTTPException(status_code=404, detail="Partial not found")
+
+    @app.get("/api/bootstrap")
+    async def get_dashboard_bootstrap(view: str = "accounts"):
+        """Lightweight single-request bootstrap endpoint to avoid initial boot API storms."""
+        from agy_proxy import __version__ as APP_VERSION
+        payload: dict[str, Any] = {
+            "version": APP_VERSION,
+            "view": view,
+            "privacy_mode": bool(getattr(app.state, "privacy_mode", False)),
+        }
+        try:
+            payload["routing_strategy"] = str(getattr(config, "routing_strategy", "primary"))
+        except Exception:
+            pass
+        return payload
 
     @app.api_route("/api/hello", methods=["GET", "HEAD"], include_in_schema=False)
     @app.api_route("/hello", methods=["GET", "HEAD"], include_in_schema=False)
@@ -1421,7 +1901,7 @@ def create_app(
     @app.post("/v1/web-search")
     @app.post("/web-search")
     async def handle_web_search_route(request: Request):
-        """Direct web search endpoint for Claude Code CCR proxy mode."""
+        """Direct web search endpoint for Claude Code CCR proxy mode and lite_ls."""
         verify_api_key(
             authorization=request.headers.get("Authorization"),
             x_api_key=request.headers.get("x-api-key"),
@@ -1430,13 +1910,33 @@ def create_app(
             from agy_proxy.search import search_multi_engine
             body = await request.json()
             query = body.get("query", "") or body.get("q", "")
-            allowed = body.get("allowed_domains", [])
-            blocked = body.get("blocked_domains", [])
-            results = await search_multi_engine(query, allowed_domains=allowed, blocked_domains=blocked, account_pool=pool)
-            return {"results": results}
+            allowed = list(body.get("allowed_domains", []) or [])
+            domain = str(body.get("domain", "") or "").strip()
+            if domain and domain not in allowed:
+                allowed.append(domain)
+            blocked = body.get("blocked_domains", []) or []
+            try:
+                max_results = int(body.get("max_results", 8) or 8)
+            except (TypeError, ValueError):
+                max_results = 8
+            max_results = max(1, min(max_results, 20))
+            results = await search_multi_engine(
+                query,
+                allowed_domains=allowed,
+                blocked_domains=blocked,
+                max_results=max_results,
+                account_pool=pool,
+            )
+            summary = next((r.get("summary", "") for r in results if r.get("summary")), "")
+            source = (
+                "google_grounding"
+                if any(r.get("source") == "google_grounding" for r in results)
+                else "multi_engine"
+            )
+            return {"results": results, "source": source, "summary": summary}
         except Exception as e:
             logger.warning("Direct web search error: %s", e)
-            return {"results": [], "error": {"error_type": "api_error", "error_message": str(e)}}
+            return {"results": [], "source": "error", "summary": "", "error": {"error_type": "api_error", "error_message": str(e)}}
 
     @app.post("/api/oauth/claude_cli/create_api_key")
     async def claude_cli_create_api_key():
@@ -2336,13 +2836,17 @@ def create_app(
         use_https: bool = False
 
     @app.post("/api/web/launch")
-    async def launch_antigravity_web_endpoint(req: WebLaunchRequest):
+    async def launch_antigravity_web_endpoint(req: WebLaunchRequest, request: Request):
         """Launches Antigravity in browser-based Web Mode (No Electron or agy --hub)."""
         try:
             from agy_proxy.web_launcher import launch_antigravity_web
+            proxy_port = request.url.port or 8000
+            proxy_url = f"http://127.0.0.1:{proxy_port}"
             code = await asyncio.to_thread(
                 launch_antigravity_web,
                 port=req.port,
+                proxy_url=proxy_url,
+                proxy_port=proxy_port,
                 kill_electron=req.kill_electron,
                 no_open=req.no_open,
                 browser=req.browser,
@@ -2358,10 +2862,10 @@ def create_app(
             raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/api/web/restart")
-    async def restart_antigravity_web_endpoint(req: WebLaunchRequest):
+    async def restart_antigravity_web_endpoint(req: WebLaunchRequest, request: Request):
         """Restarts Antigravity Web Mode."""
         req.restart = True
-        return await launch_antigravity_web_endpoint(req)
+        return await launch_antigravity_web_endpoint(req, request)
 
     class WebStopRequest(BaseModel):
         port: int | None = 44741
@@ -2465,6 +2969,9 @@ def create_app(
         proxy_url: str | None = None
         restart: bool = False
         workspace: str | None = None
+        backend: str = "auto"
+        fresh_history: bool = False
+        fetch_ui: bool = False
 
     class LiteLsStopRequest(BaseModel):
         port: int = 45901
@@ -2497,6 +3004,10 @@ def create_app(
                 proxy_url=proxy_url,
                 restart=req.restart,
                 workspace=req.workspace,
+                backend=req.backend,
+                api_key=effective_api_key,
+                fetch_ui=req.fetch_ui,
+                fresh_history=req.fresh_history,
             )
             return result
         except Exception as e:
@@ -2512,6 +3023,127 @@ def create_app(
         except Exception as e:
             logger.error("Error stopping Lite LS: %s", e)
             raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/lite-ls/fetch-ui")
+    async def fetch_lite_ls_ui_endpoint():
+        """Downloads only the embedded Antigravity Web UI (~16 MB via HTTP Range) using lite_ls_go."""
+        try:
+            from agy_proxy.lite_ls_launcher import fetch_lite_ls_ui
+            res = await asyncio.to_thread(fetch_lite_ls_ui)
+            if not res.get("ok"):
+                raise HTTPException(status_code=500, detail=res.get("error") or "Failed to fetch Web UI")
+            return res
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("Error fetching Lite LS Web UI: %s", e)
+            raise HTTPException(status_code=500, detail=str(e))
+
+    # ─── System Overview, Web UI Bundle & Models Cache Control ──────────────
+
+    @app.get("/api/system/overview")
+    async def get_system_overview_endpoint(request: Request):
+        """Returns consolidated runtime, bundle patch, and Lite LS status for the dashboard."""
+        from agy_proxy import __version__ as app_ver
+        from agy_proxy.web_launcher import (
+            WEB_BUNDLE_PATCH_VERSION,
+            is_bundle_patched,
+            _BUILD_TAG,
+        )
+        from agy_proxy.lite_ls_launcher import DEFAULT_LITE_LS_PORT, GO_BINARY
+
+        cfg_dir = Path.home() / ".config" / "agy-proxy"
+
+        def _bundle_info(name: str) -> dict[str, Any]:
+            bdir = cfg_dir / name
+            main_js = bdir / "main.js"
+            marker = bdir / ".patched"
+            patch_ver = None
+            if marker.is_file():
+                try:
+                    for line in marker.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        if line.startswith("patch_version="):
+                            patch_ver = line.split("=", 1)[1].strip()
+                            break
+                except Exception:
+                    pass
+            exists = main_js.is_file()
+            return {
+                "name": name,
+                "path": str(bdir),
+                "exists": exists,
+                "patched": is_bundle_patched(bdir) if exists else False,
+                "patch_version": patch_ver,
+                "expected_patch_version": WEB_BUNDLE_PATCH_VERSION,
+                "main_js_mb": round(main_js.stat().st_size / (1024 * 1024), 2) if exists else 0,
+            }
+
+        def _collect() -> dict[str, Any]:
+            active_accs = 0
+            total_accs = 0
+            try:
+                raw_accs = getattr(pool, "accounts", None) or {}
+                pool_accs = list(raw_accs.values()) if isinstance(raw_accs, dict) else list(raw_accs)
+                total_accs = len(pool_accs)
+                active_accs = sum(1 for a in pool_accs if getattr(a, "enabled", True))
+            except Exception:
+                pass
+            return {
+                "app_version": app_ver,
+                "tested_antigravity_version": _BUILD_TAG,
+                "proxy": {
+                    "host": request.url.hostname or "127.0.0.1",
+                    "port": request.url.port or 8000,
+                    "active_accounts": active_accs,
+                    "total_accounts": total_accs,
+                },
+                "web_ui": _bundle_info("web_ui"),
+                "web_ui_lite_ls": _bundle_info("web_ui_lite_ls"),
+                "lite_ls": {
+                    "default_port": DEFAULT_LITE_LS_PORT,
+                    "go_binary_exists": GO_BINARY.is_file() and os.access(GO_BINARY, os.X_OK),
+                    "go_binary_path": str(GO_BINARY),
+                    "python_fallback_exists": (Path(__file__).resolve().parent.parent / "lite_ls" / "py" / "server.py").is_file(),
+                },
+            }
+
+        return await asyncio.to_thread(_collect)
+
+    class RepatchUIRequest(BaseModel):
+        target: str = "web_ui"
+
+    @app.post("/api/system/repatch-ui")
+    async def repatch_ui_endpoint(req: RepatchUIRequest):
+        """Repatches ~/.config/agy-proxy/web_ui or web_ui_lite_ls in place."""
+        from agy_proxy.web_launcher import patch_web_bundle, WEB_BUNDLE_PATCH_VERSION
+        target = (req.target or "web_ui").strip()
+        if target not in ("web_ui", "web_ui_lite_ls"):
+            raise HTTPException(status_code=400, detail="target must be 'web_ui' or 'web_ui_lite_ls'")
+        bdir = Path.home() / ".config" / "agy-proxy" / target
+        if not (bdir / "main.js").is_file():
+            raise HTTPException(status_code=404, detail=f"{bdir}/main.js not found")
+        ok = await asyncio.to_thread(patch_web_bundle, bdir)
+        return {
+            "ok": bool(ok),
+            "target": target,
+            "patch_version": WEB_BUNDLE_PATCH_VERSION,
+        }
+
+    @app.post("/api/models/refresh")
+    async def refresh_models_cache_endpoint():
+        """Clears cached model lists and returns the freshly fetched model count."""
+        try:
+            cache = getattr(app.state, "models_cache", None)
+            if isinstance(cache, dict):
+                cache.clear()
+        except Exception:
+            pass
+        try:
+            res = await list_models()
+            count = len(res.get("data", [])) if isinstance(res, dict) else 0
+            return {"ok": True, "count": count}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     @app.get("/api/lite-ls/system-prompt")
     async def get_lite_ls_system_prompt(port: int = 45901):
@@ -3001,6 +3633,258 @@ def create_app(
                 "error": str(e),
             }
 
+    class AddAccountModelRequest(BaseModel):
+        id: str
+        display_name: str | None = None
+        supports_thinking: bool | None = None
+        thinking_suffixes: list[str] | None = None
+
+    class UpdateAccountModelRequest(BaseModel):
+        id: str
+        display_name: str | None = None
+        supports_thinking: bool | None = None
+        thinking_suffixes: list[str] | None = None
+
+    class AddAccountApiKeysRequest(BaseModel):
+        api_keys: str | list[str] | None = None
+        api_key: str | None = None
+
+    class VerifyAccountModelsRequest(BaseModel):
+        prune: bool = True
+
+    _ALLOWED_THINKING_SUFFIXES = ("low", "medium", "high", "xhigh", "minimal", "off")
+
+    def _clean_thinking_suffixes(raw: list[str] | None) -> list[str] | None:
+        if raw is None:
+            return None
+        cleaned = [s.strip().lower() for s in raw if isinstance(s, str) and s.strip().lower() in _ALLOWED_THINKING_SUFFIXES]
+        # deduplicate preserving order
+        return list(dict.fromkeys(cleaned))
+
+    @app.post("/api/accounts/{account_id}/models")
+    async def add_account_model(account_id: str, req: AddAccountModelRequest):
+        """Manually adds a model ID (with optional thinking support metadata) to an account's available_models catalog."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        model_id = req.id.strip()
+        if model_id.lower().startswith("models/"):
+            model_id = model_id[len("models/"):]
+        if model_id.lower().startswith("aistudio/"):
+            model_id = model_id[len("aistudio/"):]
+        if not model_id:
+            raise HTTPException(status_code=400, detail="Model ID cannot be empty.")
+        if not isinstance(getattr(acc, "available_models", None), dict):
+            existing = getattr(acc, "available_models", None) or []
+            acc.available_models = {m: {} for m in existing if isinstance(m, str)}
+        prev = dict(acc.available_models.get(model_id) or {}) if isinstance(acc.available_models.get(model_id), dict) else {}
+        entry: dict[str, Any] = {
+            **prev,
+            "displayName": (req.display_name or prev.get("displayName") or model_id).strip(),
+            "quotaInfo": prev.get("quotaInfo") or {"remainingFraction": 1.0},
+            "custom": True,
+        }
+        if req.supports_thinking is not None:
+            entry["supports_thinking"] = bool(req.supports_thinking)
+        suffixes = _clean_thinking_suffixes(req.thinking_suffixes)
+        if suffixes is not None:
+            entry["thinking_suffixes"] = suffixes
+        acc.available_models[model_id] = entry
+        pool.save_accounts()
+        meta_map = {
+            m: {
+                "supports_thinking": info.get("supports_thinking"),
+                "thinking_suffixes": info.get("thinking_suffixes"),
+                "custom": bool(info.get("custom", False)),
+            }
+            for m, info in acc.available_models.items()
+            if isinstance(info, dict)
+        }
+        return {
+            "ok": True,
+            "account_id": acc.account_id,
+            "model_id": model_id,
+            "available_models": list(acc.available_models.keys()),
+            "available_models_meta": meta_map,
+        }
+
+    @app.patch("/api/accounts/{account_id}/models")
+    async def update_account_model(account_id: str, req: UpdateAccountModelRequest):
+        """Updates display_name / supports_thinking / thinking_suffixes on an existing account model."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        model_id = req.id.strip()
+        if model_id.lower().startswith("models/"):
+            model_id = model_id[len("models/"):]
+        if model_id.lower().startswith("aistudio/"):
+            model_id = model_id[len("aistudio/"):]
+        if not isinstance(getattr(acc, "available_models", None), dict):
+            existing = getattr(acc, "available_models", None) or []
+            acc.available_models = {m: {} for m in existing if isinstance(m, str)}
+        if model_id not in acc.available_models:
+            raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found on account.")
+        entry = dict(acc.available_models.get(model_id) or {}) if isinstance(acc.available_models.get(model_id), dict) else {}
+        if req.display_name is not None:
+            entry["displayName"] = req.display_name.strip() or model_id
+        if req.supports_thinking is not None:
+            entry["supports_thinking"] = bool(req.supports_thinking)
+        suffixes = _clean_thinking_suffixes(req.thinking_suffixes)
+        if suffixes is not None:
+            entry["thinking_suffixes"] = suffixes
+        acc.available_models[model_id] = entry
+        pool.save_accounts()
+        meta_map = {
+            m: {
+                "supports_thinking": info.get("supports_thinking"),
+                "thinking_suffixes": info.get("thinking_suffixes"),
+                "custom": bool(info.get("custom", False)),
+            }
+            for m, info in acc.available_models.items()
+            if isinstance(info, dict)
+        }
+        return {
+            "ok": True,
+            "account_id": acc.account_id,
+            "model_id": model_id,
+            "model": entry,
+            "available_models_meta": meta_map,
+        }
+
+    @app.post("/api/accounts/{account_id}/verify-models")
+    async def verify_account_models(account_id: str, req: VerifyAccountModelsRequest | None = None):
+        """Live-tests all models on an AI Studio API Key account and optionally prunes non-working/paid ones."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        if getattr(acc, "auth_method", "") != "api_key":
+            raise HTTPException(status_code=400, detail="Model verification is supported only for Google AI Studio API Key accounts.")
+        prune = True if req is None else bool(req.prune)
+        try:
+            res = await acc.verify_and_prune_models(prune=prune)
+            pool.save_accounts()
+            return res
+        except Exception as e:
+            logger.error("Error verifying models for account %s: %s", account_id, e)
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.get("/api/accounts/{account_id}/api-keys")
+    async def list_account_api_keys(account_id: str):
+        """Returns masked API keys attached to a Google AI Studio account."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        if getattr(acc, "auth_method", "") != "api_key":
+            raise HTTPException(status_code=400, detail="Account is not a Google AI Studio API Key account.")
+        return {
+            "account_id": acc.account_id,
+            "name": acc.name or acc.email,
+            "api_keys_count": len(acc.api_keys),
+            "api_keys_masked": acc.get_masked_keys(),
+        }
+
+    @app.post("/api/accounts/{account_id}/api-keys")
+    async def add_account_api_keys(account_id: str, req: AddAccountApiKeysRequest):
+        """Adds one or more additional project API keys to an existing Google AI Studio account."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        if getattr(acc, "auth_method", "") != "api_key":
+            raise HTTPException(status_code=400, detail="Account is not a Google AI Studio API Key account.")
+        raw = req.api_keys if req.api_keys is not None else req.api_key
+        if not raw:
+            raise HTTPException(status_code=400, detail="Provide at least one API key.")
+        added = acc.add_keys(raw)
+        pool.save_accounts()
+        return {
+            "ok": True,
+            "added_count": added,
+            "api_keys_count": len(acc.api_keys),
+            "api_keys_masked": acc.get_masked_keys(),
+            "account": acc.to_dict(),
+        }
+
+    @app.delete("/api/accounts/{account_id}/api-keys/{key_index}")
+    async def delete_account_api_key(account_id: str, key_index: int):
+        """Removes a project API key from a Google AI Studio account by index."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        if getattr(acc, "auth_method", "") != "api_key":
+            raise HTTPException(status_code=400, detail="Account is not a Google AI Studio API Key account.")
+        try:
+            acc.remove_key(key_index)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        pool.save_accounts()
+        return {
+            "ok": True,
+            "api_keys_count": len(acc.api_keys),
+            "api_keys_masked": acc.get_masked_keys(),
+            "account": acc.to_dict(),
+        }
+
+    @app.post("/api/accounts/{account_id}/api-keys/{key_index}/test")
+    async def test_account_api_key_at_index(account_id: str, key_index: int):
+        """Tests a specific project API key attached to a Google AI Studio account."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        if getattr(acc, "auth_method", "") != "api_key":
+            raise HTTPException(status_code=400, detail="Account is not a Google AI Studio API Key account.")
+        try:
+            return await acc.test_single_key(key_index)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.delete("/api/accounts/{account_id}/models")
+    async def remove_account_model(account_id: str, model_id: str):
+        """Removes a model ID from an account's available_models catalog."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        mid = model_id.strip()
+        if isinstance(getattr(acc, "available_models", None), dict):
+            acc.available_models.pop(mid, None)
+        elif isinstance(getattr(acc, "available_models", None), list):
+            acc.available_models = [m for m in acc.available_models if m != mid]
+        pool.save_accounts()
+        remaining = (
+            list(acc.available_models.keys())
+            if isinstance(getattr(acc, "available_models", None), dict)
+            else list(getattr(acc, "available_models", None) or [])
+        )
+        return {
+            "ok": True,
+            "account_id": acc.account_id,
+            "removed": mid,
+            "available_models": remaining,
+        }
+
+    @app.post("/api/accounts/{account_id}/discover-models")
+    async def discover_account_models(account_id: str):
+        """Auto-discovers available models for an account (e.g. Google AI Studio API key)."""
+        acc = pool.get_account(account_id)
+        if not acc:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        try:
+            models = await acc.fetch_models()
+            if getattr(acc, "error_message", None) and not models:
+                raise HTTPException(status_code=502, detail=acc.error_message)
+            pool.save_accounts()
+            model_ids = list(models.keys()) if isinstance(models, dict) else list(models or [])
+            return {
+                "ok": True,
+                "account_id": acc.account_id,
+                "discovered_count": len(model_ids),
+                "available_models": model_ids,
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("Error discovering models for account %s: %s", account_id, e)
+            raise HTTPException(status_code=502, detail=f"Failed to discover models: {e}")
+
     class RenameAccountRequest(BaseModel):
         name: str | None = None
         email: str | None = None
@@ -3327,7 +4211,7 @@ def create_app(
             "providers": [p.model_dump() for p in external_provider_manager.providers.values()],
             "routing": external_provider_manager.routing_settings.model_dump(),
             "presets": DEFAULT_PROVIDER_PRESETS,
-            "active_models": external_provider_manager.get_all_active_models(),
+            "active_models": external_provider_manager.get_all_active_models(include_thinking_variants=True),
             "model_enum_map": sync_all_external_model_placeholders(),
         }
 
@@ -3430,6 +4314,25 @@ def create_app(
         _sync_bundle_proxy_mode_safe()
         return {"status": "ok", "models": [m.model_dump() for m in cfg.models]}
 
+    @app.patch("/api/providers/{provider_id}/models")
+    async def update_provider_model(provider_id: str, body: dict[str, Any]):
+        """Updates supports_thinking or display_name on an existing external provider model."""
+        from agy_proxy.providers import external_provider_manager
+        cfg = external_provider_manager.providers.get(provider_id)
+        if not cfg:
+            raise HTTPException(status_code=404, detail="Provider not found")
+        mid = str(body.get("id") or "").strip()
+        target = next((m for m in cfg.models if m.id == mid), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Model not found")
+        if "supports_thinking" in body and body["supports_thinking"] is not None:
+            target.supports_thinking = bool(body["supports_thinking"])
+        if "display_name" in body and body["display_name"]:
+            target.display_name = str(body["display_name"]).strip()
+        external_provider_manager.add_or_update_provider(cfg)
+        _sync_bundle_proxy_mode_safe()
+        return {"status": "ok", "model": target.model_dump(), "models": [m.model_dump() for m in cfg.models]}
+
     @app.delete("/api/providers/{provider_id}/models")
     async def delete_provider_model(provider_id: str, model_id: str):
         from agy_proxy.providers import external_provider_manager
@@ -3515,7 +4418,21 @@ def create_app(
     async def update_providers_routing(routing_data: dict[str, Any]):
         from agy_proxy.providers import external_provider_manager, RoutingSettings
         try:
-            rs = RoutingSettings(**routing_data)
+            merged = external_provider_manager.routing_settings.model_dump()
+            normalized_input = dict(routing_data)
+            if "enable_external_failover" in normalized_input and "auto_failover_enabled" not in normalized_input:
+                normalized_input["auto_failover_enabled"] = bool(normalized_input["enable_external_failover"])
+            if "allow_model_fallback" in normalized_input and "enable_model_fallback" not in normalized_input:
+                normalized_input["enable_model_fallback"] = bool(normalized_input["allow_model_fallback"])
+            if "web_prompt_mode" in normalized_input and normalized_input["web_prompt_mode"] is not None:
+                raw_mode = str(normalized_input["web_prompt_mode"]).strip().lower()
+                if raw_mode == "lite":
+                    raw_mode = "minimal"
+                if raw_mode not in ("minimal", "compact", "full"):
+                    raise ValueError("web_prompt_mode must be one of: minimal, compact, full")
+                normalized_input["web_prompt_mode"] = raw_mode
+            merged.update(normalized_input)
+            rs = RoutingSettings(**merged)
             external_provider_manager.routing_settings = rs
             external_provider_manager.save()
             return {"status": "ok", "routing": rs.model_dump()}
@@ -3880,11 +4797,17 @@ def create_app(
             }
         try:
             from agy_proxy.providers import external_provider_manager
-            for ext_m in external_provider_manager.get_all_active_models():
+            for ext_m in external_provider_manager.get_all_active_models(include_thinking_variants=True):
                 m_id = ext_m["id"]
+                if m_id in models_dict:
+                    continue
                 models_dict[m_id] = {
-                    "displayName": f"{ext_m.get('provider_name', 'External')} - {ext_m.get('name', m_id)}",
-                    "maxTokens": 131072,
+                    "displayName": f"{ext_m.get('provider_name', 'External')} - {ext_m.get('display_name') or ext_m.get('name', m_id)}",
+                    "maxTokens": ext_m.get("context_window") or 131072,
+                    "source": "external",
+                    "provider_id": ext_m.get("provider_id", "external"),
+                    "supports_thinking": bool(ext_m.get("supports_thinking", False)),
+                    "thinking_effort": ext_m.get("thinking_effort"),
                     "quotaInfo": {"remainingFraction": 1.0},
                     "accounts": {ext_m.get("provider_id", "external"): {"status": "available", "remainingFraction": 1.0}},
                     "available_accounts": 1,
@@ -3893,7 +4816,12 @@ def create_app(
                 }
         except Exception as e:
             logger.warning("Failed to include external models in /api/models: %s", e)
-        return {"models": models_dict}
+        try:
+            from agy_proxy.models import sync_all_external_model_placeholders
+            enum_map = sync_all_external_model_placeholders(extra_model_ids=list(models_dict.keys()))
+        except Exception:
+            enum_map = {}
+        return {"models": models_dict, "model_enum_map": enum_map}
 
     @app.post("/api/refresh")
     async def force_refresh():
@@ -4031,9 +4959,11 @@ def create_app(
                     )
 
         # 3. Third-party external models (OpenRouter, Ollama, DeepSeek, Groq, NVIDIA NIM)
+        #    Include universal thinking-effort suffix variants for thinking-capable models.
         try:
+            from agy_proxy.models import is_aistudio_model, is_gemini_web_model
             from agy_proxy.providers import external_provider_manager
-            for em in external_provider_manager.get_all_active_models():
+            for em in external_provider_manager.get_all_active_models(include_thinking_variants=True):
                 em_id = em["id"]
                 ctx = em.get("context_window") or 131072
                 if em_id not in seen_ids:
@@ -4050,7 +4980,12 @@ def create_app(
                         )
                     )
                 raw_id = em.get("raw_id")
-                if raw_id and raw_id not in seen_ids:
+                if (
+                    raw_id
+                    and raw_id not in seen_ids
+                    and not is_aistudio_model(raw_id)
+                    and not is_gemini_web_model(raw_id)
+                ):
                     seen_ids.add(raw_id)
                     model_cards.append(
                         ModelCard(
@@ -4163,6 +5098,7 @@ def create_app(
         # Check if requested model targets an external provider (OpenRouter, Ollama, DeepSeek, Groq, NVIDIA NIM)
         from agy_proxy.providers import external_provider_manager
         raw_req_model = req.model or DEFAULT_MODEL
+        norm_req_model = normalize_model_name(raw_req_model)
 
         target_prov_id = None
         if target_account_id:
@@ -4178,19 +5114,47 @@ def create_app(
                 m_id = raw_req_model
                 if "/" in m_id and m_id.startswith(target_prov_id + "/"):
                     m_id = m_id[len(target_prov_id) + 1:]
-                ext_target = (prov, m_id, target_prov_id)
+                ext_effort = None
+                p_cfg = external_provider_manager.providers.get(target_prov_id)
+                if p_cfg and not any(m.id == m_id for m in p_cfg.models):
+                    from agy_proxy.models import strip_thinking_effort_suffix
+                    base_m, eff = strip_thinking_effort_suffix(m_id)
+                    if eff and any(m.id == base_m for m in p_cfg.models):
+                        m_id = base_m
+                        ext_effort = eff
+                ext_target = (prov, m_id, None, ext_effort)
         elif external_provider_manager.is_external_model(raw_req_model):
-            ext_target = external_provider_manager.resolve_model(raw_req_model)
+            ext_target = external_provider_manager.resolve_model_with_effort(raw_req_model)
+        elif norm_req_model and norm_req_model != raw_req_model and external_provider_manager.is_external_model(norm_req_model):
+            ext_target = external_provider_manager.resolve_model_with_effort(norm_req_model)
+
+        if not ext_target and not target_prov_id:
+            disabled_name = (
+                _disabled_external_provider_for_model(raw_req_model, external_provider_manager)
+                or _disabled_external_provider_for_model(norm_req_model, external_provider_manager)
+            )
+            if disabled_name:
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": {
+                            "message": f"External provider '{disabled_name}' is disabled. Enable it in the Dashboard.",
+                            "type": "service_unavailable",
+                            "code": "provider_disabled",
+                        }
+                    },
+                )
 
         if ext_target:
-            provider, upstream_model_id, _ = ext_target
-            logger.info("[%s] Routing OpenAI chat completion -> %s (External %s)", raw_req_model, upstream_model_id, provider.name)
+            provider, upstream_model_id, _, ext_effort = ext_target
+            logger.info("[%s] Routing OpenAI chat completion -> %s (External %s%s)", raw_req_model, upstream_model_id, provider.name, f", effort={ext_effort}" if ext_effort else "")
             ext_payload = req.model_dump(exclude_none=True)
             # Strip proxy-internal fields (e.g. sent by the dashboard playground)
             # that upstream providers reject as unsupported parameters.
             for _k in ("account_id", "specific_account_id", "session_id"):
                 ext_payload.pop(_k, None)
             ext_payload["model"] = upstream_model_id
+            _apply_external_thinking_effort(ext_payload, ext_effort, is_native_anthropic=False)
             t0_ext = time.time()
 
             if req.stream:
@@ -4480,9 +5444,10 @@ def create_app(
                 content={"error": {"message": "prompt is required", "type": "invalid_request_error", "code": 400}},
             )
 
-        model_name = normalize_model_name(body.get("model", "gemini-3.1-flash-image"))
+        model_name = normalize_model_name(body.get("model", "gemini-nano-banana-3"))
         n = max(1, min(int(body.get("n", 1)), 10))
         response_format = body.get("response_format", "b64_json")
+        strict = bool(body.get("strict", False)) or request.headers.get("x-image-strict") == "1"
 
         session_id = (
             request.headers.get("session-id")
@@ -4495,56 +5460,86 @@ def create_app(
             or request.query_params.get("account_id")
         )
 
+        # Build multimodal content when reference images are provided for editing/combining.
+        raw_images = body.get("images") or []
+        if isinstance(raw_images, list) and raw_images:
+            msg_content: Any = [{"type": "text", "text": prompt}]
+            for img_item in raw_images[:3]:
+                if not isinstance(img_item, str) or not img_item.strip():
+                    continue
+                img_str = img_item.strip()
+                if not img_str.startswith("data:") and not img_str.startswith("http"):
+                    img_str = f"data:image/png;base64,{img_str}"
+                msg_content.append({"type": "image_url", "image_url": {"url": img_str}})
+        else:
+            msg_content = prompt
+
+        candidate_models = [model_name]
+        if model_name == "gemini-nano-banana-3":
+            candidate_models.append("gemini-3.1-flash-image")
+        elif model_name == "gemini-3.1-flash-image":
+            candidate_models.append("gemini-nano-banana-3")
+
         image_data_list = []
-        try:
-            size = body.get("size")
-            aspect_ratio = body.get("aspect_ratio") or body.get("aspectRatio")
-            chat_req = OpenAIChatRequest(
-                model=model_name,
-                messages=[{"role": "user", "content": prompt}],
-                stream=False,
-                size=size,
-                aspect_ratio=aspect_ratio,
-            )
-            resp = await client.generate_openai_chat(
-                chat_req,
-                session_key=session_id,
-                specific_account_id=target_account_id,
-            )
-            content = ""
-            if isinstance(resp, dict):
-                choices = resp.get("choices", [])
-                if choices and isinstance(choices[0], dict):
-                    msg = choices[0].get("message", {})
-                    content = msg.get("content", "")
+        size = body.get("size")
+        aspect_ratio = body.get("aspect_ratio") or body.get("aspectRatio")
+        last_err_msg = "Image generation returned no image"
+        b64_match = None
+        url_match = None
+        used_model = model_name
 
-            b64_match = re.search(r"data:image/[a-zA-Z]+;base64,([A-Za-z0-9+/=]+)", content)
-            url_match = re.search(r"https?://[^\s\"')]+(?:\.png|\.jpg|\.jpeg|\.webp)", content)
+        for cand_model in candidate_models:
+            try:
+                chat_req = OpenAIChatRequest(
+                    model=cand_model,
+                    messages=[{"role": "user", "content": msg_content}],
+                    stream=False,
+                    size=size,
+                    aspect_ratio=aspect_ratio,
+                )
+                resp = await client.generate_openai_chat(
+                    chat_req,
+                    session_key=session_id,
+                    specific_account_id=target_account_id,
+                )
+                content = ""
+                if isinstance(resp, dict):
+                    choices = resp.get("choices", [])
+                    if choices and isinstance(choices[0], dict):
+                        msg = choices[0].get("message", {})
+                        content = msg.get("content", "")
 
+                b64_match = re.search(r"data:(image/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=]+)", content)
+                url_match = re.search(r"https?://[^\s\"')]+(?:\.png|\.jpg|\.jpeg|\.webp)", content)
+                if b64_match or url_match:
+                    used_model = cand_model
+                    break
+                last_err_msg = f"No image returned by model {cand_model}"
+            except Exception as e:
+                last_err_msg = str(e)
+                logger.warning("Image generation upstream error (model=%s): %s", cand_model, e)
+
+        if b64_match:
+            mime_type = b64_match.group(1)
+            raw_b64 = b64_match.group(2)
             for _ in range(n):
-                if b64_match:
-                    raw_b64 = b64_match.group(1)
-                    if response_format == "url":
-                        image_data_list.append({"url": f"data:image/png;base64,{raw_b64}", "revised_prompt": prompt})
-                    else:
-                        image_data_list.append({"b64_json": raw_b64, "revised_prompt": prompt})
-                elif url_match:
-                    raw_url = url_match.group(0)
-                    image_data_list.append({"url": raw_url, "revised_prompt": prompt})
+                if response_format == "url":
+                    image_data_list.append({"url": f"data:{mime_type};base64,{raw_b64}", "mime_type": mime_type, "revised_prompt": prompt, "model": used_model})
                 else:
-                    import base64
-                    escaped_prompt = prompt[:80].replace("<", "&lt;").replace(">", "&gt;").replace("&", "&amp;")
-                    svg_content = f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#1e1e2e"/><circle cx="512" cy="512" r="300" fill="#4338ca" opacity="0.4"/><text x="50%" y="48%" text-anchor="middle" fill="#cdd6f4" font-family="sans-serif" font-size="32" font-weight="bold">Gemini 3.1 Flash Image</text><text x="50%" y="54%" text-anchor="middle" fill="#a6adc8" font-family="sans-serif" font-size="20">{escaped_prompt}</text></svg>'
-                    b64_fallback = base64.b64encode(svg_content.encode("utf-8")).decode("utf-8")
-                    if response_format == "url":
-                        image_data_list.append({"url": f"data:image/svg+xml;base64,{b64_fallback}", "revised_prompt": prompt})
-                    else:
-                        image_data_list.append({"b64_json": b64_fallback, "revised_prompt": prompt})
-        except Exception as e:
-            logger.warning("Image generation upstream fallback: %s", e)
+                    image_data_list.append({"b64_json": raw_b64, "mime_type": mime_type, "revised_prompt": prompt, "model": used_model})
+        elif url_match:
+            raw_url = url_match.group(0)
+            for _ in range(n):
+                image_data_list.append({"url": raw_url, "revised_prompt": prompt, "model": used_model})
+        elif strict:
+            return JSONResponse(
+                status_code=503,
+                content={"error": {"message": last_err_msg, "type": "image_generation_error", "code": 503}},
+            )
+        else:
             import base64
             escaped_prompt = prompt[:80].replace("<", "&lt;").replace(">", "&gt;").replace("&", "&amp;")
-            svg_content = f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#111827"/><text x="50%" y="50%" text-anchor="middle" fill="#f3f4f6" font-family="sans-serif" font-size="28">{escaped_prompt}</text></svg>'
+            svg_content = f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#1e1e2e"/><circle cx="512" cy="512" r="300" fill="#4338ca" opacity="0.4"/><text x="50%" y="48%" text-anchor="middle" fill="#cdd6f4" font-family="sans-serif" font-size="32" font-weight="bold">Gemini 3.1 Flash Image</text><text x="50%" y="54%" text-anchor="middle" fill="#a6adc8" font-family="sans-serif" font-size="20">{escaped_prompt}</text></svg>'
             b64_fallback = base64.b64encode(svg_content.encode("utf-8")).decode("utf-8")
             for _ in range(n):
                 if response_format == "url":
@@ -5048,6 +6043,7 @@ def create_app(
         # Check if requested model targets an external provider (OpenRouter, Ollama, DeepSeek, Groq, NVIDIA NIM)
         from agy_proxy.providers import external_provider_manager
         raw_req_model = req.model or DEFAULT_MODEL
+        norm_req_model = normalize_model_name(raw_req_model)
 
         target_prov_id = None
         if target_account_id:
@@ -5063,19 +6059,47 @@ def create_app(
                 m_id = raw_req_model
                 if "/" in m_id and m_id.startswith(target_prov_id + "/"):
                     m_id = m_id[len(target_prov_id) + 1:]
-                ext_target = (prov, m_id, target_prov_id)
+                ext_effort = None
+                p_cfg = external_provider_manager.providers.get(target_prov_id)
+                if p_cfg and not any(m.id == m_id for m in p_cfg.models):
+                    from agy_proxy.models import strip_thinking_effort_suffix
+                    base_m, eff = strip_thinking_effort_suffix(m_id)
+                    if eff and any(m.id == base_m for m in p_cfg.models):
+                        m_id = base_m
+                        ext_effort = eff
+                ext_target = (prov, m_id, None, ext_effort)
         elif external_provider_manager.is_external_model(raw_req_model):
-            ext_target = external_provider_manager.resolve_model(raw_req_model)
+            ext_target = external_provider_manager.resolve_model_with_effort(raw_req_model)
+        elif norm_req_model and norm_req_model != raw_req_model and external_provider_manager.is_external_model(norm_req_model):
+            ext_target = external_provider_manager.resolve_model_with_effort(norm_req_model)
+
+        if not ext_target and not target_prov_id:
+            disabled_name = (
+                _disabled_external_provider_for_model(raw_req_model, external_provider_manager)
+                or _disabled_external_provider_for_model(norm_req_model, external_provider_manager)
+            )
+            if disabled_name:
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "type": "error",
+                        "error": {
+                            "type": "service_unavailable",
+                            "message": f"External provider '{disabled_name}' is disabled. Enable it in the Dashboard.",
+                        },
+                    },
+                )
 
         if ext_target:
-            provider, upstream_model_id, _ = ext_target
-            logger.info("[%s] Routing Anthropic Messages -> %s (External %s)", raw_req_model, upstream_model_id, provider.name)
+            provider, upstream_model_id, _, ext_effort = ext_target
+            logger.info("[%s] Routing Anthropic Messages -> %s (External %s%s)", raw_req_model, upstream_model_id, provider.name, f", effort={ext_effort}" if ext_effort else "")
             t0_ext = time.time()
 
             # Native lossless pass-through when targeting an external Anthropic Messages API provider
             if getattr(getattr(provider, "config", None), "provider_type", "") == "anthropic":
                 upstream_body = req.model_dump(exclude_none=True)
                 upstream_body["model"] = upstream_model_id
+                _apply_external_thinking_effort(upstream_body, ext_effort, is_native_anthropic=True)
                 upstream_headers = provider.get_auth_headers()
                 anth_beta = request.headers.get("anthropic-beta")
                 if anth_beta:
@@ -5151,6 +6175,7 @@ def create_app(
             )
             cc_payload = anthropic_to_cloudcode_payload(req, project_id="external")
             ext_payload = cloudcode_to_openai_chat(cc_payload, upstream_model_id)
+            _apply_external_thinking_effort(ext_payload, ext_effort, is_native_anthropic=False)
 
             if req.stream:
                 async def ext_anthropic_stream():
@@ -5675,7 +6700,11 @@ def create_app(
                     "Access-Control-Allow-Headers": "*",
                 },
             )
-        web_port = 44741
+        raw_wp = os.environ.get("AGY_WEB_PORT") or getattr(app.state, "web_port", None)
+        try:
+            web_port = int(raw_wp) if raw_wp else 44741
+        except (TypeError, ValueError):
+            web_port = 44741
         target_url = f"https://127.0.0.1:{web_port}/{path}"
         try:
             if _plugin_http_client is None or getattr(_plugin_http_client, "is_closed", False):
@@ -5716,6 +6745,41 @@ def create_app(
         except ValueError:
             return 120.0
 
+    _ALLOWED_V1ALPHA_REMOTE_ACTIONS = frozenset({
+        "remote:getMendelFlags",
+        "remote:listAvailableModels",
+        "remote:searchExtensions",
+        "remote:listPlugins",
+        "remote:listPluginInstallations",
+        "remote:getMarketplaceFeatured",
+        "remote:getMarketplaceCustomization",
+        "remote:listTriggerOptions",
+    })
+
+    _FALLBACK_REMOTE_MENDEL_FLAGS = (
+        "enable-remote-3p-marketplace",
+        "enable-remote-3p-snapshot-cache",
+        "enable-remote-byoc-credentials",
+        "enable-remote-byoc-raw-secrets",
+        "enable-remote-conversation-forking",
+        "enable-remote-conversation-live-browser",
+        "enable-remote-conversation-sidecars",
+        "enable-remote-conversation-terminal",
+        "enable-remote-inline-pdf-composer-uploads",
+        "enable-remote-pdf-project-uploads",
+        "remote-consolidate-permission-presets",
+    )
+
+    def _default_remote_mendel_flags_payload() -> dict[str, Any]:
+        return {
+            "experimentConfig": {
+                "experiments": [
+                    {"keyString": flag, "source": "EXPERIMENT_SOURCE_API_SERVER"}
+                    for flag in _FALLBACK_REMOTE_MENDEL_FLAGS
+                ]
+            }
+        }
+
     @app.api_route("/v1alpha:{action}", methods=["GET", "POST"], include_in_schema=False)
     @app.api_route("/v1alpha/{action_path:path}", methods=["GET", "POST"], include_in_schema=False)
     async def aicode_v1alpha_passthrough(
@@ -5724,12 +6788,25 @@ def create_app(
         action_path: str | None = None,
     ):
         """Passthrough & enhancement router for https://aicode.googleapis.com/v1alpha:* (v2.28.2+ fetchConfig)."""
-        action_key = (action or action_path or "").split("?")[0].strip(":/")
+        import urllib.parse
+
+        raw_key = (action or action_path or "").split("?")[0].strip(":/")
+        decoded_key = urllib.parse.unquote(raw_key).lstrip("/")
+        action_key = decoded_key
         if action_key.startswith(":"):
             action_key = action_key[1:]
         is_fetch_config = action_key == "fetchConfig" or action_key.endswith(":fetchConfig")
         is_fetch_licenses = action_key == "fetchLicenses" or action_key.endswith(":fetchLicenses")
+        is_remote_mendel = action_key == "remote:getMendelFlags"
         meta_key = "fetchConfig" if is_fetch_config else ("fetchLicenses" if is_fetch_licenses else action_key)
+
+        # Short-circuit noisy cloud-agent remote polling, while allowing useful read/marketplace/flag endpoints.
+        is_remote_cloud_call = bool(
+            (action and urllib.parse.unquote(action).startswith("remote:"))
+            or (action_path and ("remote:" in decoded_key))
+        )
+        if is_remote_cloud_call and action_key not in _ALLOWED_V1ALPHA_REMOTE_ACTIONS:
+            return JSONResponse(status_code=200, content={})
 
         target_account = None
         req_acc_id = request.headers.get("x-requested-account-id") or request.headers.get("x-account-id")
@@ -5769,14 +6846,8 @@ def create_app(
                 cached_data = _get_cached_or_default_passthrough(meta_key)
                 cached_data = _process_passthrough_metadata(meta_key, cached_data)
                 return JSONResponse(status_code=200, content=cached_data)
-            return JSONResponse(status_code=200, content={})
-
-        # Short-circuit remote cloud agent polling to prevent outbound network spam to aicode.googleapis.com
-        is_remote_cloud_call = bool(
-            (action and action.startswith("remote:"))
-            or (action_path and ("remote:" in action_path or "remote%3A" in action_path))
-        )
-        if is_remote_cloud_call:
+            if is_remote_mendel:
+                return JSONResponse(status_code=200, content=_default_remote_mendel_flags_payload())
             return JSONResponse(status_code=200, content={})
 
         _bg_ttl = _get_bg_poll_ttl()
@@ -5787,22 +6858,34 @@ def create_app(
                 processed_data = _process_passthrough_metadata(meta_key, copy.deepcopy(_cached_fc))
                 return JSONResponse(status_code=200, content=processed_data)
 
+        _rm_cache_key = ("remote:getMendelFlags", getattr(candidates[0], "account_id", "default"))
+        if is_remote_mendel and _bg_ttl > 0 and _rm_cache_key in _bg_poll_ttl_cache:
+            _ts, _cached_rm = _bg_poll_ttl_cache[_rm_cache_key]
+            if (time.time() - _ts) < _bg_ttl:
+                return JSONResponse(status_code=200, content=copy.deepcopy(_cached_rm))
+
         aicode_base = "https://aicode.googleapis.com"
         if action:
-            target_url = f"{aicode_base}/v1alpha:{action}"
+            decoded_action = urllib.parse.unquote(action).lstrip(":/")
+            if decoded_action.startswith("remote:"):
+                target_url = f"{aicode_base}/v1alpha/{decoded_action}"
+            else:
+                target_url = f"{aicode_base}/v1alpha:{decoded_action}"
         elif action_path:
-            clean_ap = action_path.split("?")[0].strip("/")
+            clean_ap = decoded_key.strip("/")
             if clean_ap == "fetchConfig" or clean_ap.endswith(":fetchConfig"):
                 target_url = f"{aicode_base}/v1alpha:fetchConfig"
             elif clean_ap == "fetchLicenses" or clean_ap.endswith(":fetchLicenses"):
                 target_url = f"{aicode_base}/v1alpha:fetchLicenses"
+            elif clean_ap.startswith("remote:"):
+                target_url = f"{aicode_base}/v1alpha/{clean_ap}"
             else:
-                target_url = f"{aicode_base}/v1alpha/{action_path}"
+                target_url = f"{aicode_base}/v1alpha/{clean_ap}"
         else:
             target_url = f"{aicode_base}/v1alpha"
 
-        query_params = dict(request.query_params)
-        timeout_sec = 2.5 if is_fetch_config else 8.0
+        query_params = list(request.query_params.multi_items())
+        timeout_sec = 2.5 if (is_fetch_config or is_remote_mendel) else 8.0
         body = None
         if request.method == "POST":
             try:
@@ -5833,6 +6916,10 @@ def create_app(
                             lics = data.get("licenses")
                             if isinstance(lics, list):
                                 acc.licenses = lics
+                    if is_remote_mendel and isinstance(data, dict) and data:
+                        if _bg_ttl > 0:
+                            _bg_poll_ttl_cache[_rm_cache_key] = (time.time(), copy.deepcopy(data))
+                        return JSONResponse(status_code=200, content=data)
                     processed_data = _process_passthrough_metadata(meta_key, copy.deepcopy(data))
                     return JSONResponse(status_code=200, content=processed_data)
             except Exception as err:
@@ -5843,6 +6930,8 @@ def create_app(
             cached_data = _get_cached_or_default_passthrough(meta_key)
             cached_data = _process_passthrough_metadata(meta_key, cached_data)
             return JSONResponse(status_code=200, content=cached_data)
+        if is_remote_mendel:
+            return JSONResponse(status_code=200, content=_default_remote_mendel_flags_payload())
         return JSONResponse(status_code=200, content={})
 
     # -------------------------------------------------------------------------
@@ -5985,6 +7074,7 @@ def create_app(
 
         from agy_proxy.models import (
             normalize_model_name,
+            is_aistudio_model,
             is_argon_model,
             is_gemini_web_model,
         )
@@ -6074,9 +7164,13 @@ def create_app(
             return JSONResponse(status_code=200, content={"totalTokens": est_tokens})
 
         if is_generation and external_provider_manager.is_external_model(req_model):
-            ext_target = external_provider_manager.resolve_model(req_model)
+            ext_target = external_provider_manager.resolve_model_with_effort(req_model)
+            if not ext_target:
+                _plain = external_provider_manager.resolve_model(req_model)
+                if _plain:
+                    ext_target = (*_plain, None)
             if ext_target:
-                provider, upstream_model_id, m_cfg = ext_target
+                provider, upstream_model_id, m_cfg, ext_effort = ext_target
                 if raw_req_model and raw_req_model != upstream_model_id:
                     logger.info("[%s] %s [requested: %s] (External Provider: %s)", provider.name, upstream_model_id, raw_req_model, provider.name)
                 else:
@@ -6087,6 +7181,7 @@ def create_app(
                     openai_response_to_cloudcode,
                 )
                 openai_payload = cloudcode_to_openai_chat(body, upstream_model_id)
+                _apply_external_thinking_effort(openai_payload, ext_effort, is_native_anthropic=False)
                 query_params = dict(request.query_params)
                 is_sse = query_params.get("alt") == "sse" or "alt=sse" in str(request.url)
 
@@ -6147,6 +7242,20 @@ def create_app(
         if req_acc_id and req_acc_id in pool.accounts:
             target_account = pool.accounts[req_acc_id]
 
+        if is_generation:
+            _disabled_ext_name = _disabled_external_provider_for_model(req_model, external_provider_manager)
+            if _disabled_ext_name:
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": {
+                            "code": 503,
+                            "message": f"External provider '{_disabled_ext_name}' is disabled. Enable it in the Dashboard.",
+                            "status": "UNAVAILABLE",
+                        }
+                    },
+                )
+
         auth_header = request.headers.get("authorization") or ""
         bearer_token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else None
         if bearer_token:
@@ -6198,55 +7307,63 @@ def create_app(
             if pinned:
                 preferred_account_id = pinned[0]
 
-        # 3. Build candidate accounts list
+        # 3. Build candidate accounts list (strict 3-way isolation: gemini_web vs api_key vs OAuth)
         if is_generation:
+            _is_web_req = is_gemini_web_model(req_model)
+            _is_aistudio_req = is_aistudio_model(req_model)
+            _cand_err = None
             try:
                 candidates = pool.get_candidate_accounts(model=req_model, preferred_account_id=preferred_account_id)
             except Exception as e:
-                logger.debug("Failed to get candidate accounts: %s", e)
-                candidates = [a for a in pool.accounts.values() if getattr(a, "enabled", True)]
+                logger.debug("No candidate accounts for %s: %s", req_model, e)
+                _cand_err = str(e)
+                candidates = []
             candidates = [a for a in candidates if getattr(a, "enabled", True)]
 
-            # For Gemini Web requests: prioritize accounts with Gemini Web session
-            if is_gemini_web_model(req_model):
-                web_ready = [
-                    a for a in candidates
-                    if getattr(a, "auth_method", "") == "gemini_web"
-                ]
-                if web_ready:
-                    candidates = web_ready + [a for a in candidates if a not in web_ready]
+            if _is_web_req:
+                candidates = [a for a in candidates if getattr(a, "auth_method", "") == "gemini_web"]
+                if not candidates:
+                    return JSONResponse(
+                        status_code=503,
+                        content={
+                            "error": {
+                                "code": 503,
+                                "message": _cand_err or f"No enabled Gemini Web session accounts available for '{req_model}'. Enable or add a Gemini Web session in the Dashboard.",
+                                "status": "UNAVAILABLE",
+                            }
+                        },
+                    )
+            elif _is_aistudio_req:
+                candidates = [a for a in candidates if getattr(a, "auth_method", "") == "api_key"]
+                if not candidates:
+                    return JSONResponse(
+                        status_code=503,
+                        content={
+                            "error": {
+                                "code": 503,
+                                "message": _cand_err or f"No enabled Google AI Studio API Key accounts available for '{req_model}'. Add or enable an AI Studio Key in the Dashboard.",
+                                "status": "UNAVAILABLE",
+                            }
+                        },
+                    )
             else:
-                non_web_cands = [a for a in candidates if getattr(a, "auth_method", "") != "gemini_web"]
-                if non_web_cands:
-                    candidates = non_web_cands
-                else:
-                    norm_req_m = normalize_model_name(req_model)
-                    oauth_fallback = [
-                        a for a in pool.accounts.values()
-                        if getattr(a, "enabled", True)
-                        and getattr(a, "auth_method", "") not in ("gemini_web", "api_key")
-                        and req_model not in (getattr(a, "unsupported_models", None) or ())
-                        and norm_req_m not in (getattr(a, "unsupported_models", None) or ())
-                    ]
-                    if oauth_fallback:
-                        oauth_fallback.sort(key=lambda a: 0 if getattr(a, "is_primary", False) else 1)
-                        candidates = oauth_fallback
+                candidates = [a for a in candidates if getattr(a, "auth_method", "") not in ("gemini_web", "api_key")]
 
             # If a session is pinned to an account and healthy, maintain affinity
             if preferred_account_id and any(a.account_id == preferred_account_id for a in candidates):
                 candidates = [a for a in candidates if a.account_id == preferred_account_id] + [a for a in candidates if a.account_id != preferred_account_id]
             else:
-                # Prioritize target_account if requested and healthy
-                if is_gemini_web_model(req_model):
+                # Prioritize target_account strictly within the matching namespace
+                if _is_web_req:
                     target_can_handle = getattr(target_account, "auth_method", "") == "gemini_web"
+                elif _is_aistudio_req:
+                    target_can_handle = getattr(target_account, "auth_method", "") == "api_key"
                 else:
                     target_can_handle = (
-                        (
-                            getattr(target_account, "auth_method", "") != "gemini_web"
-                            or all(getattr(a, "auth_method", "") == "gemini_web" for a in candidates)
-                        )
+                        getattr(target_account, "auth_method", "") not in ("gemini_web", "api_key")
                         and (
                             not target_account
+                            or bool(req_acc_id)
                             or target_account in candidates
                             or (
                                 hasattr(target_account, "is_model_supported")
@@ -6377,14 +7494,26 @@ def create_app(
                 cached_data = _get_cached_or_default_passthrough(action_key)
                 cached_data = _process_passthrough_metadata(action_key, cached_data)
                 return JSONResponse(status_code=200, content=cached_data)
+            if is_generation:
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": {
+                            "code": 503,
+                            "message": f"No enabled Antigravity OAuth accounts available for '{req_model}'. Add or enable an OAuth account in the Dashboard.",
+                            "status": "UNAVAILABLE",
+                        }
+                    },
+                )
             return JSONResponse(status_code=200, content={})
 
         query_params = dict(request.query_params)
         is_sse = query_params.get("alt") == "sse" or "alt=sse" in str(request.url)
         from agy_proxy.models import is_deepagent_model
+        is_deep = False
         if is_generation:
             is_deep = is_deepagent_model(req_model) or any("deepagent" in str(x).lower() for x in (req_model, body))
-            timeout_sec = 600.0 if is_deep else 300.0
+            timeout_sec = _get_stream_read_timeout(is_deep=is_deep)
         elif is_metadata:
             timeout_sec = 2.5
         else:
@@ -6798,40 +7927,95 @@ def create_app(
                 th_tag = f" [thinking={tc_log.get('thinkingLevel') or ('OFF' if tc_log.get('thinkingBudget') == 0 else 'default')}]"
                 logger.info("[%s] %s [requested: %s]%s (Google AI Studio API Key)", acc_label, clean_model, req_model, th_tag)
 
-                try:
-                    ai_headers = await acc.get_auth_headers()
-                    ai_client = await acc.get_http_client()
-                    timeout_obj = httpx.Timeout(timeout_sec, connect=20.0, read=timeout_sec, write=120.0, pool=60.0)
-                    if is_sse_ai:
-                        ai_req = ai_client.build_request("POST", ai_url, headers=ai_headers, json=ai_req_body, timeout=timeout_obj)
-                        ai_resp = await ai_client.send(ai_req, stream=True)
-                        if ai_resp.status_code != 200:
-                            await ai_resp.aread()
-                    else:
-                        ai_resp = await ai_client.post(ai_url, headers=ai_headers, json=ai_req_body, timeout=timeout_obj)
-                except Exception as ai_net_err:
-                    if not is_last:
-                        logger.warning("[%s] Google AI Studio network error (%s). Failing over...", acc_label, ai_net_err)
-                        continue
-                    return JSONResponse(status_code=502, content={"error": {"code": 502, "message": f"Google AI Studio connection error: {ai_net_err}", "status": "UNAVAILABLE"}})
+                ai_key_count = max(1, len(getattr(acc, "api_keys", None) or []))
+                ai_resp = None
+                for _ai_key_idx in range(ai_key_count):
+                    has_more_keys = _ai_key_idx < ai_key_count - 1
+                    try:
+                        ai_headers = await acc.get_auth_headers()
+                        ai_client = await acc.get_http_client()
+                        timeout_obj = _build_stream_timeout(is_deep=is_deep)
+                        if is_sse_ai:
+                            ai_req = ai_client.build_request("POST", ai_url, headers=ai_headers, json=ai_req_body, timeout=timeout_obj)
+                            ai_resp = await ai_client.send(ai_req, stream=True)
+                            if ai_resp.status_code != 200:
+                                await ai_resp.aread()
+                        else:
+                            ai_resp = await ai_client.post(ai_url, headers=ai_headers, json=ai_req_body, timeout=timeout_obj)
+                    except Exception as ai_net_err:
+                        if has_more_keys and hasattr(acc, "rotate_key"):
+                            acc.rotate_key()
+                            logger.warning("[%s] Google AI Studio network error (%s). Rotating to next key (%d/%d)...", acc_label, ai_net_err, _ai_key_idx + 2, ai_key_count)
+                            continue
+                        if not is_last:
+                            logger.warning("[%s] Google AI Studio network error (%s). Failing over...", acc_label, ai_net_err)
+                            ai_resp = None
+                            break
+                        return JSONResponse(status_code=502, content={"error": {"code": 502, "message": f"Google AI Studio connection error: {ai_net_err}", "status": "UNAVAILABLE"}})
 
-                if ai_resp.status_code == 429 and not is_last:
-                    from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
-                    err_hint = _extract_error_message(ai_resp)
-                    cd_dur = get_rate_limit_cooldown_seconds(ai_resp, err_message=err_hint, account=acc, model=req_model)
-                    if cd_dur <= 0:
-                        cd_dur = 60.0
-                    logger.warning("[%s] Google AI Studio 429 (%s). Failing over to next API key...", acc_label, err_hint)
-                    acc.mark_rate_limited(req_model, duration=cd_dur)
-                    if is_sse_ai:
-                        await ai_resp.aclose()
-                    continue
+                    if ai_resp.status_code == 429:
+                        err_hint = _extract_error_message(ai_resp)
+                        if has_more_keys and hasattr(acc, "rotate_key"):
+                            acc.rotate_key()
+                            logger.warning("[%s] Google AI Studio 429 (%s). Rotating to next key (%d/%d)...", acc_label, err_hint, _ai_key_idx + 2, ai_key_count)
+                            if is_sse_ai:
+                                await ai_resp.aclose()
+                            continue
+                        if not is_last:
+                            from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
+                            cd_dur = get_rate_limit_cooldown_seconds(ai_resp, err_message=err_hint, account=acc, model=req_model)
+                            if cd_dur <= 0:
+                                cd_dur = 60.0
+                            logger.warning("[%s] Google AI Studio 429 (%s). Failing over to next API key...", acc_label, err_hint)
+                            acc.mark_rate_limited(req_model, duration=cd_dur)
+                            if is_sse_ai:
+                                await ai_resp.aclose()
+                            ai_resp = None
+                            break
 
-                if ai_resp.status_code in (401, 403, 404, 500, 502, 503, 504) and not is_last:
-                    err_hint = _extract_error_message(ai_resp)
-                    logger.warning("[%s] Google AI Studio HTTP %d (%s). Failing over...", acc_label, ai_resp.status_code, err_hint)
-                    if is_sse_ai:
-                        await ai_resp.aclose()
+                    if ai_resp.status_code == 503:
+                        from agy_proxy.providers import external_provider_manager
+                        max_503 = max(0, int(getattr(external_provider_manager.routing_settings, "aistudio_max_503_retries", 1)))
+                        ai_503_count = locals().get("_ai_503_retries_used", 0)
+                        err_hint = _extract_error_message(ai_resp)
+                        if ai_503_count < max_503 and (has_more_keys or not is_last):
+                            _ai_503_retries_used = ai_503_count + 1
+                            if has_more_keys and hasattr(acc, "rotate_key"):
+                                acc.rotate_key()
+                                logger.warning("[%s] Google AI Studio HTTP 503 (%s). Retry %d/%d on next key in session...", acc_label, err_hint, _ai_503_retries_used, max_503)
+                                if is_sse_ai:
+                                    await ai_resp.aclose()
+                                continue
+                            logger.warning("[%s] Google AI Studio HTTP 503 (%s). Retry %d/%d on next key...", acc_label, err_hint, _ai_503_retries_used, max_503)
+                            if is_sse_ai:
+                                await ai_resp.aclose()
+                            ai_resp = None
+                            break
+                        logger.warning("[%s] Google AI Studio HTTP 503 (%s). Stopping key rotation (retries used: %d/%d).", acc_label, err_hint, ai_503_count, max_503)
+                        _record_cloudcode_traffic(acc, 503, err_msg=err_hint)
+                        raw_err = ai_resp.content
+                        if is_sse_ai:
+                            await ai_resp.aclose()
+                        return Response(content=raw_err, status_code=503, media_type="application/json")
+
+                    if ai_resp.status_code in (401, 403, 404, 500, 502, 504):
+                        err_hint = _extract_error_message(ai_resp)
+                        if ai_resp.status_code in (401, 403) and has_more_keys and hasattr(acc, "rotate_key"):
+                            acc.rotate_key()
+                            logger.warning("[%s] Google AI Studio HTTP %d (%s). Rotating to next key (%d/%d)...", acc_label, ai_resp.status_code, err_hint, _ai_key_idx + 2, ai_key_count)
+                            if is_sse_ai:
+                                await ai_resp.aclose()
+                            continue
+                        if not is_last:
+                            logger.warning("[%s] Google AI Studio HTTP %d (%s). Failing over...", acc_label, ai_resp.status_code, err_hint)
+                            if is_sse_ai:
+                                await ai_resp.aclose()
+                            ai_resp = None
+                            break
+
+                    break
+
+                if ai_resp is None:
                     continue
 
                 if ai_resp.status_code >= 400:
@@ -6848,26 +8032,65 @@ def create_app(
                 acc.last_client_type = "Google AI Studio"
 
                 if is_sse_ai:
-                    async def sse_stream_aistudio():
-                        collected_tail: list[str] = []
+                    ai_iter = ai_resp.aiter_lines().__aiter__()
+                    first_ai_line: str | None = None
+                    try:
+                        first_ai_line = await asyncio.wait_for(ai_iter.__anext__(), timeout=timeout_sec)
+                    except StopAsyncIteration:
+                        first_ai_line = None
+                    except Exception:
+                        await _close_stream_response(ai_resp)
+                        raise
+
+                    def _wrap_ai_line(raw_line: str) -> str | None:
+                        if not raw_line.startswith("data:"):
+                            return None
+                        data_str = raw_line[5:].strip()
+                        if not data_str or data_str == "[DONE]":
+                            return None
                         try:
-                            async for raw_line in ai_resp.aiter_lines():
-                                if raw_line.startswith("data:"):
-                                    data_str = raw_line[5:].strip()
-                                    if not data_str or data_str == "[DONE]":
-                                        continue
-                                    try:
-                                        parsed = json.loads(data_str)
-                                        if isinstance(parsed, dict) and "response" not in parsed:
-                                            wrapped = {"response": parsed}
-                                        else:
-                                            wrapped = parsed
-                                        out_line = f"data: {json.dumps(wrapped)}\n\n"
-                                        if "usageMetadata" in data_str:
-                                            collected_tail.append(data_str)
-                                        yield out_line
-                                    except Exception:
-                                        yield f"{raw_line}\n\n"
+                            parsed = json.loads(data_str)
+                            if isinstance(parsed, dict) and "response" not in parsed:
+                                wrapped = {"response": parsed}
+                            else:
+                                wrapped = parsed
+                            if "usageMetadata" in data_str:
+                                collected_tail.append(data_str)
+                            return f"data: {json.dumps(wrapped)}\n\n"
+                        except Exception:
+                            return f"{raw_line}\n\n"
+
+                    collected_tail: list[str] = []
+
+                    async def sse_stream_aistudio():
+                        try:
+                            if first_ai_line is not None:
+                                out = _wrap_ai_line(first_ai_line)
+                                if out is not None:
+                                    yield out
+                            while True:
+                                try:
+                                    raw_line = await asyncio.wait_for(ai_iter.__anext__(), timeout=timeout_sec)
+                                except StopAsyncIteration:
+                                    break
+                                out = _wrap_ai_line(raw_line)
+                                if out is not None:
+                                    yield out
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as ai_stream_err:
+                            err_type = type(ai_stream_err).__name__
+                            err_msg = str(ai_stream_err).strip()
+                            ai_err_detail = f"{err_type}: {err_msg}" if err_msg else err_type
+                            logger.warning("[%s] Google AI Studio streaming interrupted mid-stream: %s", acc_label, ai_err_detail)
+                            try:
+                                if hasattr(acc, "close"):
+                                    await acc.close(force=False)
+                            except Exception:
+                                pass
+                            await _detach_pool_http_clients(pool, exclude_account_id=getattr(acc, "account_id", None))
+                            _mark_expected_stream_abort(ai_stream_err)
+                            raise
                         finally:
                             await ai_resp.aclose()
                             _record_cloudcode_traffic(acc, 200, raw_text="\n".join(collected_tail))
@@ -6891,21 +8114,25 @@ def create_app(
                     _record_cloudcode_traffic(acc, 200, data_dict=wrapped_body)
                     return JSONResponse(status_code=200, content=wrapped_body)
 
-            # ── Non-gemini_web accounts: normalize web alias, wrap request, and fallback Argon if needed ──
+            # ── Non-gemini_web accounts: never hijack Gemini Web requests ──
             if getattr(acc, "auth_method", "") != "gemini_web":
+                if is_gemini_web_model(req_model):
+                    return JSONResponse(
+                        status_code=503,
+                        content={
+                            "error": {
+                                "code": 503,
+                                "message": f"No enabled Gemini Web session accounts available for '{req_model}'. Enable or add a Gemini Web session in the Dashboard.",
+                                "status": "UNAVAILABLE",
+                            }
+                        },
+                    )
                 target_m = req_model
-                if "-web" in target_m or "_web" in target_m:
-                    clean_m = target_m.replace("-web", "").replace("_web", "")
-                    clean_m = normalize_model_name(clean_m)
-                    target_m = clean_m
-                    if isinstance(candidate_body, dict):
-                        candidate_body["model"] = clean_m
-                        if "request" in candidate_body and isinstance(candidate_body["request"], dict):
-                            candidate_body["request"]["model"] = clean_m
 
                 from agy_proxy.models import (
-                    is_argon_model,
                     get_claude_5_5_upgrade_model,
+                    get_claude_fallback_model,
+                    is_argon_model,
                     is_claude_4_5_model,
                     is_claude_4_6_model,
                     is_claude_5_5_model,
@@ -6925,8 +8152,9 @@ def create_app(
                             candidate_body["request"]["model"] = target_m
 
                 # 0b. Transparently route retired Claude 4.6 aliases to Claude 5.5 for CloudCode backend
-                # (claude-*-4-6 are kept as compatibility aliases for external editors only)
-                if is_claude_4_6_model(target_m) and not is_deepagent_model(target_m):
+                # (claude-*-4-6 are kept as compatibility aliases for external editors only;
+                # skip only when explicitly falling back from a Claude 5.5 request)
+                if is_claude_4_6_model(target_m) and not is_deepagent_model(target_m) and not is_claude_5_5_model(req_model):
                     mapped_c55 = get_claude_5_5_upgrade_model(target_m)
                     logger.info("[%s] Auto-mapping retired Claude 4.6 alias %s -> %s for CloudCode backend", acc_label, target_m, mapped_c55)
                     target_m = mapped_c55
@@ -7111,7 +8339,7 @@ def create_app(
                 for req_attempt in range(2):
                     try:
                         if is_streaming_call:
-                            timeout_obj = httpx.Timeout(timeout_sec, connect=20.0, read=timeout_sec, write=120.0, pool=60.0)
+                            timeout_obj = _build_stream_timeout(is_deep=is_deep)
                             if isinstance(candidate_body, dict):
                                 req_send = c.build_request("POST", target_url, headers=headers, json=candidate_body, params=query_params, timeout=timeout_obj)
                             elif candidate_body is not None:
@@ -7207,7 +8435,7 @@ def create_app(
                         session_affinity.unpin_session(session_key)
                     if hasattr(acc, "fetch_quota"):
                         try:
-                            asyncio.create_task(acc.fetch_quota())
+                            asyncio.create_task(acc.fetch_quota(force=True))
                         except Exception:
                             pass
                     continue
@@ -7437,7 +8665,7 @@ def create_app(
                                     fb_c = await fb_acc.get_http_client()
                                     fb_target_url = _build_cc_target_url(_acc_cc_base(fb_acc))
                                     if is_streaming_call and isinstance(fb_c, httpx.AsyncClient):
-                                        timeout_obj = httpx.Timeout(timeout_sec, connect=20.0, read=timeout_sec, write=120.0, pool=60.0)
+                                        timeout_obj = _build_stream_timeout(is_deep=is_deep)
                                         req_send = fb_c.build_request("POST", fb_target_url, headers=fb_headers, json=fb_body, params=query_params, timeout=timeout_obj)
                                         fb_resp = await fb_c.send(req_send, stream=True)
                                         if fb_resp.status_code != 200:
@@ -7472,9 +8700,88 @@ def create_app(
                             session_affinity.unpin_session(session_key)
                         if hasattr(acc, "fetch_quota"):
                             try:
-                                asyncio.create_task(acc.fetch_quota())
+                                asyncio.create_task(acc.fetch_quota(force=True))
                             except Exception:
                                 pass
+
+                    if is_claude_5_5_model(req_model):
+                        fallback_model = get_claude_fallback_model(req_model)
+                        if pool:
+                            try:
+                                fallback_candidates = [
+                                    a for a in pool.get_candidate_accounts(fallback_model, allow_auto_routing=False)
+                                    if a.account_id != acc.account_id
+                                    and a.is_model_supported(fallback_model)
+                                    and isinstance(getattr(a, "available_models", None), dict)
+                                    and fallback_model in a.available_models
+                                    and not bool(a.available_models[fallback_model].get("disabled", False))
+                                ]
+                            except Exception:
+                                fallback_candidates = []
+                        else:
+                            fallback_candidates = [
+                                a for a in candidates
+                                if a.account_id != acc.account_id
+                                and a.is_model_supported(fallback_model)
+                                and isinstance(getattr(a, "available_models", None), dict)
+                                and fallback_model in a.available_models
+                                and not bool(a.available_models[fallback_model].get("disabled", False))
+                            ]
+                        if fallback_candidates:
+                            reason_msg = "reached quota limit (429)" if resp.status_code == 429 else "returned 404 (not enabled on this account)"
+                            logger.warning(
+                                "[%s] ⚠️ Model %s %s. 🔄 Auto-falling back to Claude 4.6 (%s) on another account so generation continues without error!",
+                                acc_label,
+                                req_model,
+                                reason_msg,
+                                fallback_model,
+                            )
+                        for fb_acc in fallback_candidates:
+                            fb_label = getattr(fb_acc, "email", fb_acc.account_id)
+                            logger.info("[%s] %s active (Antigravity CloudCode - Fallback from %s)", fb_label, fallback_model, req_model)
+                            fb_body = _shallow_copy_payload(candidate_body)
+                            if isinstance(fb_body, dict):
+                                fb_body["model"] = fallback_model
+                                if "request" in fb_body and isinstance(fb_body["request"], dict):
+                                    fb_body["request"]["model"] = fallback_model
+                                    if "thinkingConfig" in fb_body["request"] and isinstance(fb_body["request"]["thinkingConfig"], dict):
+                                        fb_body["request"]["thinkingConfig"].pop("thinkingLevel", None)
+                                    if "generationConfig" in fb_body["request"] and isinstance(fb_body["request"]["generationConfig"], dict):
+                                        gc = fb_body["request"]["generationConfig"]
+                                        if "thinkingConfig" in gc and isinstance(gc["thinkingConfig"], dict):
+                                            gc["thinkingConfig"].pop("thinkingLevel", None)
+                                fb_proj = getattr(fb_acc, "project_id", None) or "aicode-consumers"
+                                fb_body["project"] = fb_proj
+                                if "request" in fb_body and isinstance(fb_body["request"], dict):
+                                    if is_generation:
+                                        fb_body["request"].pop("project", None)
+                                    elif "project" in fb_body["request"]:
+                                        fb_body["request"]["project"] = fb_proj
+                            try:
+                                fb_headers = await fb_acc.get_auth_headers()
+                                _apply_client_user_agent(fb_headers)
+                                fb_c = await fb_acc.get_http_client()
+                                fb_target_url = _build_cc_target_url(_acc_cc_base(fb_acc))
+                                if is_streaming_call and isinstance(fb_c, httpx.AsyncClient):
+                                    timeout_obj = _build_stream_timeout(is_deep=is_deep)
+                                    req_send = fb_c.build_request("POST", fb_target_url, headers=fb_headers, json=fb_body, params=query_params, timeout=timeout_obj)
+                                    fb_resp = await fb_c.send(req_send, stream=True)
+                                    if fb_resp.status_code != 200:
+                                        await fb_resp.aread()
+                                else:
+                                    fb_resp = await fb_c.post(fb_target_url, headers=fb_headers, json=fb_body, params=query_params, timeout=timeout_sec)
+                                if fb_resp.status_code == 200:
+                                    logger.info("[%s] ✅ Fallback to %s succeeded! Generation continuing seamlessly.", fb_label, fallback_model)
+                                    resp = fb_resp
+                                    acc = fb_acc
+                                    acc_label = fb_label
+                                    req_model = fallback_model
+                                    break
+                                else:
+                                    logger.debug("[%s] Fallback to %s returned %d; preserving original %d error.", fb_label, fallback_model, fb_resp.status_code, resp.status_code)
+                            except Exception as fb_err:
+                                logger.debug("[%s] Fallback attempt to %s error: %s", fb_label, fallback_model, fb_err)
+                                continue
 
                     from agy_proxy.providers import external_provider_manager
                     allow_model_fb = getattr(external_provider_manager.routing_settings, "enable_model_fallback", False)
@@ -7485,9 +8792,9 @@ def create_app(
                         logger.warning("[%s] Model %s %s. 🔄 Model fallback rule triggered ➔ %s...", acc_label, req_model, reason_msg, target_model)
 
                         # Check if target_model is hosted by an external provider
-                        ext_target = external_provider_manager.resolve_model(target_model)
+                        ext_target = external_provider_manager.resolve_model_with_effort(target_model)
                         if ext_target:
-                            fb_provider, fb_upstream_id, fb_m_cfg = ext_target
+                            fb_provider, fb_upstream_id, fb_m_cfg, fb_effort = ext_target
                             logger.info(
                                 "[Model-Fallback] Routing from %s to external provider %s (%s)...",
                                 req_model, fb_provider.name, fb_upstream_id
@@ -7507,6 +8814,7 @@ def create_app(
                                     True,
                                     extra_headers=fb_headers,
                                     log_prefix="Model-Fallback",
+                                    thinking_effort=fb_effort,
                                 )
                             else:
                                 try:
@@ -7517,6 +8825,7 @@ def create_app(
                                         False,
                                         extra_headers=fb_headers,
                                         log_prefix="Model-Fallback",
+                                        thinking_effort=fb_effort,
                                     )
                                 except Exception as ext_err:
                                     logger.error("[Model-Fallback] External model %s call failed: %s", target_model, ext_err)
@@ -7588,7 +8897,7 @@ def create_app(
                                 fb_c = await fb_acc.get_http_client()
                                 fb_target_url = _build_cc_target_url(_acc_cc_base(fb_acc))
                                 if is_streaming_call and isinstance(fb_c, httpx.AsyncClient):
-                                    timeout_obj = httpx.Timeout(timeout_sec, connect=20.0, read=timeout_sec, write=120.0, pool=60.0)
+                                    timeout_obj = _build_stream_timeout(is_deep=is_deep)
                                     req_send = fb_c.build_request("POST", fb_target_url, headers=fb_headers, json=fallback_body, params=query_params, timeout=timeout_obj)
                                     fb_resp = await fb_c.send(req_send, stream=True)
                                     if fb_resp.status_code != 200:
@@ -7661,75 +8970,13 @@ def create_app(
 
                 if resp.status_code == 200 and is_streaming_call and hasattr(resp, "aiter_bytes"):
                     _record_cloudcode_traffic(acc, 200, raw_text="[streamGenerateContent SSE Stream]")
-
-                    async def sse_passthrough_stream():
-                        try:
-                            async for chunk in resp.aiter_bytes():
-                                if b"thoughtSignature" in chunk or b"thought_signature" in chunk:
-                                    try:
-                                        from agy_proxy.converters.common import save_thought_signature
-                                        text_chunk = chunk.decode("utf-8", errors="ignore")
-                                        for line in text_chunk.splitlines():
-                                            line = line.strip()
-                                            if line.startswith("data:"):
-                                                line_data = line[5:].strip()
-                                                if line_data.startswith("{") and ("thoughtSignature" in line_data or "thought_signature" in line_data):
-                                                    data_obj = json.loads(line_data)
-                                                    cands = data_obj.get("response", {}).get("candidates") or []
-                                                    for cand in cands:
-                                                        parts = cand.get("content", {}).get("parts") or []
-                                                        cand_sig = cand.get("thoughtSignature") or cand.get("thought_signature")
-                                                        for p in parts:
-                                                            p_sig = p.get("thoughtSignature") or p.get("thought_signature") or cand_sig
-                                                            if "functionCall" in p:
-                                                                fc = p["functionCall"]
-                                                                cid = fc.get("id")
-                                                                fname = fc.get("name")
-                                                                fargs = fc.get("args")
-                                                                fc_sig = p_sig or fc.get("thoughtSignature") or fc.get("thought_signature")
-                                                                if fc_sig:
-                                                                    save_thought_signature(cid, fname, fargs, fc_sig)
-                                                            elif p_sig:
-                                                                save_thought_signature(None, None, None, p_sig)
-                                    except Exception:
-                                        pass
-                                yield chunk
-                        except asyncio.CancelledError:
-                            logger.info("[%s] CloudCode streaming client cancelled / disconnected (%s)", acc_label, route_desc)
-                            raise
-                        except Exception as stream_err:
-                            err_type = type(stream_err).__name__
-                            err_msg = str(stream_err).strip()
-                            stream_err_detail = f"{err_type}: {err_msg}" if err_msg else err_type
-                            logger.warning("[%s] CloudCode streaming error mid-stream (%s): %s", acc_label, route_desc, stream_err_detail)
-                            try:
-                                await acc.close(force=True)
-                            except Exception:
-                                pass
-                            err_event = {
-                                "error": {
-                                    "code": 500,
-                                    "message": f"CloudCode stream error: {stream_err_detail}",
-                                    "status": "INTERNAL",
-                                }
-                            }
-                            yield f"event: error\ndata: {json.dumps(err_event)}\n\n".encode("utf-8")
-                        finally:
-                            if hasattr(resp, "aclose") and asyncio.iscoroutinefunction(resp.aclose):
-                                await resp.aclose()
-                            elif hasattr(resp, "close") and callable(resp.close):
-                                resp.close()
-
-                    return StreamingResponse(
-                        sse_passthrough_stream(),
-                        status_code=200,
-                        media_type="text/event-stream",
-                        headers={
-                            "Content-Type": "text/event-stream",
-                            "Cache-Control": "no-cache",
-                            "Connection": "keep-alive",
-                            "X-Accel-Buffering": "no",
-                        },
+                    return await _make_sse_passthrough_response(
+                        resp=resp,
+                        acc=acc,
+                        acc_label=acc_label,
+                        route_desc=route_desc,
+                        stream_read_timeout=timeout_sec,
+                        pool_obj=pool,
                     )
 
                 try:
@@ -7812,6 +9059,7 @@ def create_app(
                         await acc.close(force=False)
                     except Exception:
                         pass
+                    await _detach_pool_http_clients(pool, exclude_account_id=getattr(acc, "account_id", None))
 
                 err_detail_lower = err_detail.lower()
                 is_dns_or_offline = (
@@ -7819,6 +9067,8 @@ def create_app(
                     or "temporary failure in name resolution" in err_detail_lower
                     or "all connection attempts failed" in err_detail_lower
                     or "name or service not known" in err_detail_lower
+                    or "network is unreachable" in err_detail_lower
+                    or "no route to host" in err_detail_lower
                 )
                 if is_dns_or_offline:
                     consecutive_dns_errors += 1
@@ -7844,20 +9094,41 @@ def create_app(
                     try:
                         await asyncio.sleep(1.0)
                         fresh_c = await acc.get_http_client()
-                        fb_resp = await fresh_c.post(target_url, headers=headers, json=candidate_body, params=query_params, timeout=timeout_sec)
-                        if fb_resp.status_code == 200:
-                            try:
-                                fb_data = fb_resp.json()
-                                _record_cloudcode_traffic(acc, 200, data_dict=fb_data, raw_text=fb_resp.text if hasattr(fb_resp, "text") else None)
-                                processed_data = _process_passthrough_metadata(action_key, copy.deepcopy(fb_data))
-                                return JSONResponse(status_code=200, content=processed_data)
-                            except Exception:
-                                _record_cloudcode_traffic(acc, 200, raw_text=fb_resp.text if hasattr(fb_resp, "text") else None)
-                                return Response(
-                                    content=fb_resp.content,
-                                    status_code=200,
-                                    media_type=fb_resp.headers.get("content-type", "application/json"),
+                        if is_streaming_call and isinstance(fresh_c, httpx.AsyncClient):
+                            retry_timeout = _build_stream_timeout(is_deep=is_deep)
+                            if isinstance(candidate_body, dict):
+                                req_send = fresh_c.build_request("POST", target_url, headers=headers, json=candidate_body, params=query_params, timeout=retry_timeout)
+                            elif candidate_body is not None:
+                                req_send = fresh_c.build_request("POST", target_url, headers=headers, content=str(candidate_body).encode("utf-8"), params=query_params, timeout=retry_timeout)
+                            else:
+                                req_send = fresh_c.build_request("POST", target_url, headers=headers, params=query_params, timeout=retry_timeout)
+                            fb_resp = await fresh_c.send(req_send, stream=True)
+                            if fb_resp.status_code == 200 and hasattr(fb_resp, "aiter_bytes"):
+                                _record_cloudcode_traffic(acc, 200, raw_text="[streamGenerateContent SSE Stream]")
+                                return await _make_sse_passthrough_response(
+                                    resp=fb_resp,
+                                    acc=acc,
+                                    acc_label=acc_label,
+                                    route_desc=route_desc,
+                                    stream_read_timeout=timeout_sec,
+                                    pool_obj=pool,
                                 )
+                            await _close_stream_response(fb_resp)
+                        else:
+                            fb_resp = await fresh_c.post(target_url, headers=headers, json=candidate_body, params=query_params, timeout=timeout_sec)
+                            if fb_resp.status_code == 200:
+                                try:
+                                    fb_data = fb_resp.json()
+                                    _record_cloudcode_traffic(acc, 200, data_dict=fb_data, raw_text=fb_resp.text if hasattr(fb_resp, "text") else None)
+                                    processed_data = _process_passthrough_metadata(action_key, copy.deepcopy(fb_data))
+                                    return JSONResponse(status_code=200, content=processed_data)
+                                except Exception:
+                                    _record_cloudcode_traffic(acc, 200, raw_text=fb_resp.text if hasattr(fb_resp, "text") else None)
+                                    return Response(
+                                        content=fb_resp.content,
+                                        status_code=200,
+                                        media_type=fb_resp.headers.get("content-type", "application/json"),
+                                    )
                     except asyncio.CancelledError:
                         return JSONResponse(
                             status_code=499,
@@ -7890,6 +9161,7 @@ def create_app(
             )
             return JSONResponse(
                 status_code=503,
+                headers={"Retry-After": "2"},
                 content={
                     "error": {
                         "code": 503,

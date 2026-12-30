@@ -783,7 +783,8 @@ class TestCloudCodeClient(unittest.IsolatedAsyncioTestCase):
         # Ensure the compacted prompt stays well within web safety bounds (<40,000 chars)
         self.assertLess(len(prompt), 35000)
         self.assertIn("Bash", prompt)
-        self.assertIn("CRITICAL WORKSPACE TOOL CALLING DIRECTIVE", prompt)
+        self.assertIn("Available tools:", prompt)
+        self.assertIn("```json", prompt)
 
     async def test_gemini_web_failure_does_not_fall_through_to_oauth(self):
         from agy_proxy.auth import GeminiWebSession

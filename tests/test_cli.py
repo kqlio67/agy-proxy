@@ -21,6 +21,13 @@ class TestCliStartup(unittest.TestCase):
         self._temp_dir = tempfile.TemporaryDirectory()
         self._patch_config = patch("agy_proxy.auth.constants.CONFIG_DIR", Path(self._temp_dir.name))
         self._patch_config.start()
+        self._patch_runtime = patch(
+            "agy_proxy.web_launcher.PROXY_RUNTIME_FILE",
+            Path(self._temp_dir.name) / "runtime.json",
+        )
+        self._patch_runtime.start()
+        self._patch_sync_bundle = patch("agy_proxy.web_launcher.sync_bundle_proxy_mode")
+        self._patch_sync_bundle.start()
         self._patch_update = patch(
             "agy_proxy.updater.get_cached_update_info",
             return_value={"update_available": False},
@@ -29,6 +36,8 @@ class TestCliStartup(unittest.TestCase):
 
     def tearDown(self):
         self._patch_update.stop()
+        self._patch_sync_bundle.stop()
+        self._patch_runtime.stop()
         self._patch_config.stop()
         self._temp_dir.cleanup()
         from agy_proxy.compactor import compactor_settings
@@ -320,6 +329,7 @@ class TestCliLoggingFilters(unittest.TestCase):
         self.assertTrue(any(f.__class__.__name__ == "EndpointFilter" for f in httpx_log.filters))
         self.assertTrue(any(f.__class__.__name__ == "EndpointFilter" for f in server_log.filters))
         self.assertTrue(any(f.__class__.__name__ == "WebSocketNoiseFilter" for f in u_error.filters))
+        self.assertTrue(any(f.__class__.__name__ == "ExpectedStreamAbortLogFilter" for f in u_error.filters))
 
     def test_endpoint_filter_behavior(self):
         import logging
@@ -832,6 +842,17 @@ class TestCliV26Subcommands(unittest.TestCase):
         )
         self.assertNotIn("Traceback (most recent call last)", proc.stderr)
         self.assertIn("Operation cancelled by user.", proc.stderr)
+
+    @patch("agy_proxy.cli.handle_patch_command")
+    def test_cli_patch_install_lite_ls_args(self, mock_handle_patch):
+        test_args = ["agy-proxy", "patch", "install", "--lite-ls", "/tmp/antigravity"]
+        with patch.object(sys, "argv", test_args):
+            cli.main()
+            self.assertTrue(mock_handle_patch.called)
+            parsed = mock_handle_patch.call_args[0][0]
+            self.assertEqual(parsed.patch_action, "install")
+            self.assertTrue(parsed.lite_ls)
+            self.assertEqual(parsed.target, "/tmp/antigravity")
 
 
 if __name__ == "__main__":

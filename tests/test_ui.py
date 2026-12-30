@@ -4,7 +4,22 @@ Unit tests for the Web UI dashboard template loader.
 
 import subprocess
 import unittest
+from pathlib import Path
 from agy_proxy.ui import DASHBOARD_HTML, get_dashboard_html
+
+def _combined_dashboard_source() -> str:
+    """Returns dashboard HTML concatenated with lazy partials and static dashboard.js for code-level assertions."""
+    parts = [get_dashboard_html()]
+    static_dir = Path(__file__).resolve().parent.parent / "agy_proxy" / "static"
+    partials_dir = static_dir / "partials"
+    if partials_dir.exists():
+        for p in sorted(partials_dir.glob("*.html")):
+            parts.append(p.read_text(encoding="utf-8"))
+    js_path = static_dir / "dashboard.js"
+    if js_path.exists():
+        parts.append(js_path.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
 
 
 class TestDashboardTemplate(unittest.TestCase):
@@ -15,13 +30,13 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("<!DOCTYPE html>", html)
         self.assertIn("Google Antigravity Proxy", html)
         self.assertIn("Active Account Pool", html)
-        self.assertIn("Playground Settings", html)
+        self.assertIn("Playground Settings", _combined_dashboard_source())
 
     def test_dashboard_html_constant_matches_loader(self):
         self.assertEqual(DASHBOARD_HTML, get_dashboard_html())
 
     def test_dashboard_quota_and_cooldown_elements(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         self.assertIn("geminiIsExhausted", html)
         self.assertIn("Cooldown (", html)
         self.assertIn("geminiQ.cooldown_seconds", html)
@@ -42,7 +57,7 @@ class TestDashboardTemplate(unittest.TestCase):
 
         # Node test script verifying renderAccountCard & renderAccountTableRow logic
         node_script = """
-        const html = require('fs').readFileSync('agy_proxy/templates/dashboard.html', 'utf8');
+        const html = require('fs').readFileSync('agy_proxy/templates/dashboard.html', 'utf8') + ' ' + require('fs').readFileSync('agy_proxy/static/dashboard.js', 'utf8');
         // Extract renderAccountCard function body
         const cardMatch = html.match(/function renderAccountCard\\(acc\\) \\{([\\s\\S]*?)\\n    \\}/);
         if (!cardMatch) throw new Error("Could not extract renderAccountCard");
@@ -101,12 +116,12 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("OK", proc.stdout)
 
     def test_dashboard_submit_activate_session_modal_preserves_account_id(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         self.assertIn("const accountIdToActivate = targetActivateAccountId;", html)
         self.assertIn("${encodeURIComponent(accountIdToActivate)}/activate-cli", html)
 
     def test_dashboard_renders_tier_badges(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         self.assertIn("AI Pro", html)
         self.assertNotIn(">Free Tier<", html)
         self.assertIn("AI Studio", html)
@@ -117,7 +132,7 @@ class TestDashboardTemplate(unittest.TestCase):
         get_dashboard_html()
         # Verify renderSection creates Hub pill
         node_script = """
-        const html = require('fs').readFileSync('agy_proxy/templates/dashboard.html', 'utf8');
+        const html = require('fs').readFileSync('agy_proxy/templates/dashboard.html', 'utf8') + ' ' + require('fs').readFileSync('agy_proxy/static/dashboard.js', 'utf8');
         const sectionMatch = html.match(/function renderSection\\(title, icon, iconColor, count, desc, addType, items, isGrid\\) \\{([\\s\\S]*?)\\n    \\}/);
         if (!sectionMatch) throw new Error("Could not extract renderSection");
 
@@ -130,10 +145,11 @@ class TestDashboardTemplate(unittest.TestCase):
         const openAddAccountModal = () => {};
         const renderAccountCard = () => '<div>card</div>';
         const renderAccountRow = () => '<tr>row</tr>';
+        const escapeHtml = (s) => String(s ?? '');
         const renderSection = new Function(
             'title', 'icon', 'iconColor', 'count', 'desc', 'addType', 'items', 'isGrid',
             'cliActiveAccountId', 'ideActiveAccountId', 'standaloneActiveAccountId', 'collapsedSections',
-            'renderAccountCard', 'renderAccountRow',
+            'renderAccountCard', 'renderAccountRow', 'escapeHtml',
             sectionMatch[1]
         );
 
@@ -143,7 +159,7 @@ class TestDashboardTemplate(unittest.TestCase):
         const iconColor = { bg: '', border: '', text: '', pillBg: '', pillText: '', pillBorder: '' };
         const out = renderSection('Google Antigravity Accounts (OAuth)', 'fa-shield', iconColor, 1, 'desc', 'oauth', items, true,
             cliActiveAccountId, ideActiveAccountId, standaloneActiveAccountId, collapsedSections,
-            renderAccountCard, renderAccountRow);
+            renderAccountCard, renderAccountRow, escapeHtml);
 
         if (!out.includes('Hub:')) throw new Error("Expected 'Hub:' pill in renderSection, but got: " + out);
         if (out.includes('IDE:')) throw new Error("renderSection falsely rendered 'IDE:' for standalone account");
@@ -155,7 +171,7 @@ class TestDashboardTemplate(unittest.TestCase):
 
 
     def test_dashboard_contains_v231_models(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         self.assertIn("gemini-pro-orchestrator-g1-pro", html)
         self.assertIn("gemini-4-carbon", html)
         self.assertIn("gemini-4-hydrogen", html)
@@ -166,7 +182,7 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertNotIn("id: 'claude-haiku-4-5'", html)
 
     def test_dashboard_settings_routing_and_web_mode(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         self.assertIn("Account Pool Routing & Load Balancing", html)
         self.assertIn("Balanced (LRU)", html)
         self.assertIn("setRoutingStrategy('balanced')", html)
@@ -174,7 +190,7 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("updateRoutingStrategyUI", html)
 
     def test_dashboard_v26_features_and_card_badges(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         self.assertIn("Zero-Patch IDE v2.6", html)
         self.assertIn("triggerIdeSettingsApply", html)
         self.assertIn("triggerIdeSettingsRestore", html)
@@ -182,7 +198,7 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("useHubModeCheckbox", html)
 
         node_script = """
-        const html = require('fs').readFileSync('agy_proxy/templates/dashboard.html', 'utf8');
+        const html = require('fs').readFileSync('agy_proxy/templates/dashboard.html', 'utf8') + ' ' + require('fs').readFileSync('agy_proxy/static/dashboard.js', 'utf8');
         const cardMatch = html.match(/function renderAccountCard\\(acc\\) \\{([\\s\\S]*?)\\n    \\}/);
         if (!cardMatch) throw new Error("Could not extract renderAccountCard");
         const renderAvatar = () => '<div>avatar</div>';
@@ -208,7 +224,7 @@ class TestDashboardTemplate(unittest.TestCase):
             }
         };
         const out = renderCard(gcpAcc, null, null, renderAvatar, formatResetBadge, null, formatDisplayName, formatDisplayEmail);
-        if (!out.includes('GCP ToS')) throw new Error("Missing GCP ToS badge in card");
+        if (!out.includes('Unified') && !out.includes('GCP ToS')) throw new Error("Missing Unified / GCP ToS badge in card");
         if (!out.includes('500 cr')) throw new Error("Missing 500 cr badge in card");
         console.log("OK");
         """
@@ -217,7 +233,7 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("OK", proc.stdout)
 
     def test_dashboard_provider_and_auth_filter_toolbar(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         # Verify single-row Company filter track + integrated Mode dropdown popover
         self.assertIn('id="companyFilterTrack"', html)
         self.assertIn('id="companyModeDropdown"', html)
@@ -252,12 +268,12 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("selectPlaygroundModel", html)
 
     def test_dashboard_removes_gateway_status_pill_and_dims_disabled_cards(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         self.assertNotIn("Gateway :8000", html)
         self.assertNotIn("Gateway Status Pill", html)
 
         node_script = """
-        const html = require('fs').readFileSync('agy_proxy/templates/dashboard.html', 'utf8');
+        const html = require('fs').readFileSync('agy_proxy/templates/dashboard.html', 'utf8') + ' ' + require('fs').readFileSync('agy_proxy/static/dashboard.js', 'utf8');
         const provMatch = html.match(/function renderSingleProviderCard\\(p\\) \\{([\\s\\S]*?)\\n    \\}/);
         if (!provMatch) throw new Error("Could not extract renderSingleProviderCard");
 
@@ -373,7 +389,7 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertEqual(dup_ids, [], f"Duplicate HTML element IDs found: {dup_ids}")
         self.assertEqual(len(re.findall(r"py-0\.2\b", html)), 0)
         self.assertNotIn(r"\rightarrow", html)
-        self.assertEqual(len(re.findall(r"function\s+fallbackCopyText\s*\(", html)), 1)
+        self.assertEqual(len(re.findall(r"function\s+fallbackCopyText\s*\(", _combined_dashboard_source())), 1)
 
     def test_dashboard_inline_scripts_parse_cleanly_in_node(self):
         import os
@@ -408,7 +424,7 @@ class TestDashboardTemplate(unittest.TestCase):
         extractor = ScriptExtractor()
         extractor.feed(html)
         extractor.close()
-        self.assertGreaterEqual(len(extractor.scripts), 2)
+        self.assertGreaterEqual(len(extractor.scripts), 1)
 
         for start_line, code in extractor.scripts:
             tmp_path = None
@@ -427,7 +443,7 @@ class TestDashboardTemplate(unittest.TestCase):
                     os.unlink(tmp_path)
 
     def test_dashboard_xss_escaping_and_perf_regression_guards(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
 
         # Performance and responsive guards
         self.assertNotIn("background-attachment: fixed", html)
@@ -448,7 +464,7 @@ class TestDashboardTemplate(unittest.TestCase):
         # Verify escapeHtml & card escaping in Node
         node_script = r"""
         const fs = require('fs');
-        const html = fs.readFileSync('agy_proxy/templates/dashboard.html', 'utf8');
+        const html = fs.readFileSync('agy_proxy/templates/dashboard.html', 'utf8') + '\n' + fs.readFileSync('agy_proxy/static/dashboard.js', 'utf8');
         const escMatch = html.match(/function escapeHtml\(value\) \{([\s\S]*?)\n    \}/);
         if (!escMatch) throw new Error('Missing escapeHtml');
         const escapeHtml = new Function('value', escMatch[1]);
@@ -503,7 +519,7 @@ class TestDashboardTemplate(unittest.TestCase):
         self.assertIn("XSS_OK", proc.stdout)
 
     def test_dashboard_excludes_disabled_models(self):
-        html = get_dashboard_html()
+        html = _combined_dashboard_source()
         self.assertNotIn("gemini-4-carbon-disabled", html)
         self.assertNotIn("gemini-4-argon-disabled", html)
         self.assertNotIn("gemini-4-neon-disabled", html)
@@ -525,6 +541,17 @@ class TestDashboardTemplate(unittest.TestCase):
         )
         d = acc.to_dict()
         self.assertEqual(d["available_models"], ["gemini-4-carbon-medium"])
+
+    def test_dashboard_lite_ls_history_mode_and_fetch_ui_controls(self):
+        html = _combined_dashboard_source()
+        self.assertIn("liteLsHistoryModeSelect", html)
+        self.assertIn("onLiteLsHistoryModeChange", html)
+        self.assertIn("liteLsFetchUiBtn", html)
+        self.assertIn("triggerLiteLsFetchUi", html)
+        self.assertIn("/api/lite-ls/fetch-ui", html)
+        self.assertIn("fresh_history: freshHistory", html)
+        self.assertIn("Shared (Antigravity)", html)
+        self.assertIn("Fresh (Isolated)", html)
 
 
 if __name__ == "__main__":

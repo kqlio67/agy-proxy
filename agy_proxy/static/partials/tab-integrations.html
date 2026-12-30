@@ -1,0 +1,646 @@
+<div id="tabContent-integrations" class="hidden space-y-6">
+
+    <!-- Gateway Server & Endpoints + Quick Connect Card -->
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-5 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-network-wired mr-2 text-indigo-400"></i> Gateway Server & Fast Endpoints
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Direct connection endpoints and 1-click terminal launch commands.</p>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="inline-flex items-center px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold font-mono text-xs">
+            <i class="fa-solid fa-bolt mr-1.5 text-[10px]"></i> OpenAI · Anthropic Ready
+          </span>
+        </div>
+      </div>
+
+      <!-- Quick Connect 1-Click Launchers -->
+      <div class="space-y-2">
+        <div class="text-xs font-semibold text-slate-300 flex items-center space-x-1.5">
+          <i class="fa-solid fa-terminal text-indigo-400"></i>
+          <span>Quick Connect Launchers:</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="copySnippet('claude')" class="px-3 py-2 rounded-xl glass-pill hover:bg-indigo-500/20 hover:text-white hover:border-indigo-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy Claude Code launcher command">
+            <i class="fa-solid fa-copy text-indigo-400 group-hover:scale-110 transition text-xs"></i>
+            <span class="font-bold text-white">Claude Code CLI</span>
+          </button>
+          <button onclick="copySnippet('agy')" class="px-3 py-2 rounded-xl glass-pill hover:bg-emerald-500/20 hover:text-white hover:border-emerald-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy Antigravity CLI command">
+            <i class="fa-solid fa-copy text-emerald-400 group-hover:scale-110 transition text-xs"></i>
+            <span class="font-bold text-white">AGY CLI</span>
+          </button>
+          <button onclick="copySnippet('acp')" class="px-3 py-2 rounded-xl glass-pill hover:bg-cyan-500/20 hover:text-white hover:border-cyan-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy ACP Stdio Server command for Zed/Neovim">
+            <i class="fa-solid fa-network-wired text-cyan-400 group-hover:scale-110 transition text-xs"></i>
+            <span class="font-bold text-white">ACP Server</span>
+          </button>
+          <button onclick="copySnippet('codex')" class="px-3 py-2 rounded-xl glass-pill hover:bg-teal-500/20 hover:text-white hover:border-teal-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy OpenAI Codex CLI command">
+            <i class="fa-solid fa-terminal text-teal-400 group-hover:scale-110 transition text-xs"></i>
+            <span class="font-bold text-white">Codex CLI</span>
+          </button>
+          <button onclick="copySnippet('agyweb')" class="px-3 py-2 rounded-xl glass-pill hover:bg-cyan-500/20 hover:text-white hover:border-cyan-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy Antigravity Web Mode launcher command">
+            <i class="fa-solid fa-globe text-cyan-400 group-hover:scale-110 transition text-xs"></i>
+            <span class="font-bold text-white">Antigravity Web</span>
+          </button>
+          <button onclick="copySnippet('litels')" class="px-3 py-2 rounded-xl glass-pill hover:bg-emerald-500/20 hover:text-white hover:border-emerald-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy Lite LS launcher command (No-Electron · Zero Telemetry)">
+            <i class="fa-solid fa-feather text-emerald-400 group-hover:scale-110 transition text-xs"></i>
+            <span class="font-bold text-white">Lite LS</span>
+          </button>
+          <button onclick="copySnippet('baseurl')" class="px-3 py-2 rounded-xl glass-pill hover:bg-indigo-500/20 hover:text-white hover:border-indigo-500/40 text-slate-200 text-xs font-mono transition flex items-center space-x-2 group shadow-sm" title="Copy API Base URL for Cursor/Cline">
+            <i class="fa-solid fa-link text-cyan-400 group-hover:scale-110 transition text-xs"></i>
+            <span id="quickConnectBaseUrlLabel" class="font-bold text-white">Base URL (:8000/v1)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Endpoints Grid -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-300 flex items-center space-x-1.5">
+              <i class="fa-solid fa-cube text-indigo-400 text-xs"></i>
+              <span>OpenAI Compatible Base URL</span>
+            </span>
+            <button onclick="copySnippet('codeOpenAiEndpoint', this)" class="px-2 py-0.5 rounded-lg glass-pill text-slate-300 text-[10px] transition flex items-center space-x-1">
+              <i class="fa-regular fa-copy"></i><span>Copy</span>
+            </button>
+          </div>
+          <code id="codeOpenAiEndpoint" class="text-xs font-mono text-indigo-400 block truncate select-all">http://localhost:8000/v1</code>
+          <p class="text-[10px] text-slate-400">For Codex CLI, Cursor, Windsurf, Cline, Continue.dev, Aider, and standard OpenAI SDK.</p>
+        </div>
+
+        <div class="p-3.5 rounded-2xl glass-well border border-white/[0.08] space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-300 flex items-center space-x-1.5">
+              <i class="fa-solid fa-brain text-purple-400 text-xs"></i>
+              <span>Anthropic Messages Base URL</span>
+            </span>
+            <button onclick="copySnippet('codeAnthropicEndpoint', this)" class="px-2 py-0.5 rounded-lg glass-pill text-slate-300 text-[10px] transition flex items-center space-x-1">
+              <i class="fa-regular fa-copy"></i><span>Copy</span>
+            </button>
+          </div>
+          <code id="codeAnthropicEndpoint" class="text-xs font-mono text-purple-400 block truncate select-all">http://localhost:8000</code>
+          <p class="text-[10px] text-slate-400">Use with ANTHROPIC_BASE_URL for Claude Code, Roo Code / Cline, Aider, and Anthropic SDK.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Antigravity IDE & Ecosystem Suite Hub -->
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-5 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-rocket mr-2 text-indigo-400"></i> Antigravity IDE & Ecosystem Suite
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Deep cache purger, auto-guard update protector, and remote SSH routing.</p>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="inline-flex items-center px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 font-semibold font-mono text-xs">
+            <i class="fa-solid fa-shield-halved mr-1.5 text-[10px]"></i> Non-Destructive Interception
+          </span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+
+        <!-- 1. Cache Cleaner Card -->
+        <div class="p-4 rounded-2xl glass-well border border-white/[0.08] space-y-3 flex flex-col hover:border-emerald-500/40 transition">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-7 h-7 rounded-xl bg-emerald-600/20 text-emerald-400 flex items-center justify-center text-xs shadow-sm">
+                  <i class="fa-solid fa-broom"></i>
+                </div>
+                <span>Deep Cache Cleaner</span>
+              </span>
+              <span id="ideCacheBloatBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono font-semibold">...</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Safely purges auxiliary logs, GPU/Shader cache, and crash dumps without deleting Brain artifacts.</p>
+          </div>
+          <div class="pt-2 mt-auto">
+            <button onclick="triggerCacheClean()" id="cacheCleanBtn" class="w-full py-1.5 px-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm active:scale-95">
+              <i class="fa-solid fa-broom text-[10px]"></i>
+              <span>Purge Cache Now</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. AutoGuard & Non-Destructive Launcher Card -->
+        <div class="p-4 rounded-2xl glass-well border border-white/[0.08] space-y-3 flex flex-col hover:border-cyan-500/40 transition">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-7 h-7 rounded-xl bg-cyan-600/20 text-cyan-400 flex items-center justify-center text-xs shadow-sm">
+                  <i class="fa-solid fa-shield-heart"></i>
+                </div>
+                <span>Seamless AutoGuard</span>
+              </span>
+              <span id="autoGuardStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 font-mono font-semibold">Active</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Protects against patch decay. Seamlessly auto-rewraps language_server when official updates arrive.</p>
+          </div>
+          <div class="pt-2 mt-auto space-y-2">
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="triggerAutoGuardCheck()" class="py-1.5 px-2 rounded-xl glass-pill hover:bg-cyan-500/20 text-cyan-300 font-semibold text-center text-xs transition flex items-center justify-center space-x-1">
+                <i class="fa-solid fa-stethoscope text-[10px]"></i>
+                <span>Check</span>
+              </button>
+              <button onclick="triggerLauncherInstall()" class="py-1.5 px-2 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm active:scale-95">
+                <i class="fa-solid fa-layer-group text-[10px]"></i>
+                <span>Override</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Zero-Patch IDE v2.6 Settings Card -->
+        <div class="p-4 rounded-2xl glass-well border border-white/[0.08] space-y-3 flex flex-col hover:border-indigo-500/40 transition">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-7 h-7 rounded-xl bg-indigo-600/20 text-indigo-400 flex items-center justify-center text-xs shadow-sm">
+                  <i class="fa-solid fa-sliders"></i>
+                </div>
+                <span>Zero-Patch IDE v2.6</span>
+              </span>
+              <span id="ideSettingsStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.05] text-slate-400 border border-white/[0.08] font-mono font-semibold">...</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Writes <code class="font-mono text-indigo-300">jetski.cloudCodeUrl</code> and <code class="font-mono text-indigo-300">antigravity.serverArgs</code> into IDE <code class="font-mono">settings.json</code>.</p>
+          </div>
+          <div class="pt-2 mt-auto">
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="triggerIdeSettingsApply()" id="ideSettingsApplyBtn" class="py-1.5 px-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm active:scale-95">
+                <i class="fa-solid fa-check text-[10px]"></i>
+                <span>Apply</span>
+              </button>
+              <button onclick="triggerIdeSettingsRestore()" id="ideSettingsRestoreBtn" class="py-1.5 px-2 rounded-xl glass-pill hover:bg-white/[0.1] text-slate-300 font-semibold text-center text-xs transition flex items-center justify-center space-x-1">
+                <i class="fa-solid fa-rotate-left text-[10px]"></i>
+                <span>Restore</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Remote SSH Reverse Tunnel Card -->
+        <div class="p-4 rounded-2xl glass-well border border-white/[0.08] space-y-3 flex flex-col hover:border-purple-500/40 transition">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-7 h-7 rounded-xl bg-purple-600/20 text-purple-400 flex items-center justify-center text-xs shadow-sm">
+                  <i class="fa-solid fa-network-wired"></i>
+                </div>
+                <span>Remote SSH Tunnel</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-400 border border-purple-500/30 font-mono font-semibold">Zero-Root</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Routes remote server AI traffic back through local agy-proxy via SSH reverse port forwarding.</p>
+          </div>
+          <div class="pt-2 mt-auto">
+            <button onclick="copyTunnelSnippet()" class="w-full py-1.5 px-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm active:scale-95">
+              <i class="fa-solid fa-copy text-[10px]"></i>
+              <span>Copy Remote Env Script</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Quick Integrations Guide -->
+    <div class="p-5 sm:p-6 rounded-3xl glass-card space-y-5 relative overflow-hidden">
+      <div class="absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-white/[0.15] to-transparent pointer-events-none"></div>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center">
+            <i class="fa-solid fa-plug-circle-bolt mr-2 text-emerald-400"></i> Client Integrations & Setup Guides
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Click any snippet or copy button to instantly copy ready-to-use configurations.</p>
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="text-xs font-mono text-slate-400">Endpoint:</span>
+          <div class="flex items-center glass-well border border-white/[0.08] rounded-xl px-2.5 py-1 space-x-2">
+            <code id="endpointUrlText" class="text-xs font-mono text-indigo-400">http://localhost:8000/v1</code>
+            <button onclick="copySnippet('endpointUrlText', this)" class="text-slate-400 hover:text-white transition" title="Copy base URL">
+              <i class="fa-regular fa-copy text-xs"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 text-xs">
+
+        <!-- 0. Antigravity Web (No-Electron Mode) -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-cyan-500/30 space-y-3 flex flex-col hover:border-cyan-500/60 transition group shadow-md shadow-cyan-950/20">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-cyan-600/20 text-cyan-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-globe"></i>
+                </div>
+                <span>Antigravity Web</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold font-mono">Saves RAM</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Standalone browser-based IDE mode with zero Electron overhead.</p>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between text-[11px] px-2 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
+              <span class="text-slate-400">Live Status:</span>
+              <span id="webModeLiveStatus" class="font-mono text-cyan-300 font-semibold">Checking...</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button onclick="triggerWebLaunch(false)" id="startWebBtn" class="py-1.5 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Launch Antigravity Web in detached browser mode">
+                <i class="fa-solid fa-play text-[10px]"></i>
+                <span>Start</span>
+              </button>
+              <button onclick="triggerWebLaunch(true)" id="restartWebBtn" class="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border border-slate-700 font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Force restart Antigravity Web Mode">
+                <i class="fa-solid fa-rotate text-[10px]"></i>
+                <span>Restart</span>
+              </button>
+              <button onclick="triggerWebStop()" id="stopWebBtn" class="py-1.5 px-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Stop Antigravity Web Mode">
+                <i class="fa-solid fa-stop text-[10px]"></i>
+                <span>Stop</span>
+              </button>
+            </div>
+            <div class="flex items-center space-x-2">
+              <a id="webModeQuickOpenBtn" href="http://127.0.0.1:44741/" target="_blank" rel="noopener noreferrer" class="flex-1 py-1.5 px-3 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm">
+                <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                <span>Open Web UI</span>
+              </a>
+              <button onclick="copySnippet('agyweb', this)" class="py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-mono text-xs transition border border-slate-700 flex items-center space-x-1" title="Copy CLI launch command">
+                <i class="fa-regular fa-copy"></i>
+                <span>CLI</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeAgyWeb', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-cyan-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeAgyWeb" class="text-cyan-300 font-mono text-[11px] overflow-x-auto custom-scrollbar pr-12"># Start Web Mode:
+agy-proxy web
+
+# Patched Web Hub (Terminal & Models):
+agy-proxy web --patched -k -o</pre>
+          </div>
+        </div>
+
+        <!-- 0b. Lite LS (No-Electron · Zero Telemetry) -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-emerald-500/30 space-y-3 flex flex-col hover:border-emerald-500/60 transition group shadow-md shadow-emerald-950/20">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-emerald-600/20 text-emerald-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-feather"></i>
+                </div>
+                <span>Lite LS</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold font-mono">Zero Telemetry</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Lightweight Go LS with PTY, Git, MCP, pooled quotas &amp; System Prompt Control.</p>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between text-[11px] px-2 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
+              <span class="text-slate-400">Live Status:</span>
+              <span id="liteLsQuickStatus" class="font-mono text-slate-400 font-semibold">Checking...</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button onclick="triggerLiteLsStart(false)" class="py-1.5 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Start Lite LS">
+                <i class="fa-solid fa-play text-[10px]"></i>
+                <span>Start</span>
+              </button>
+              <button onclick="triggerLiteLsStart(true)" class="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border border-slate-700 font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Restart Lite LS">
+                <i class="fa-solid fa-rotate text-[10px]"></i>
+                <span>Restart</span>
+              </button>
+              <button onclick="triggerLiteLsStop()" class="py-1.5 px-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/30 font-semibold text-center text-xs transition flex items-center justify-center space-x-1 shadow-sm" title="Stop Lite LS">
+                <i class="fa-solid fa-stop text-[10px]"></i>
+                <span>Stop</span>
+              </button>
+            </div>
+            <div class="flex items-center space-x-2">
+              <a id="liteLsQuickOpenBtn" href="http://127.0.0.1:45901/" target="_blank" rel="noopener noreferrer" class="flex-1 py-1.5 px-3 rounded-lg bg-emerald-700/90 hover:bg-emerald-600 text-white font-semibold text-center text-xs transition flex items-center justify-center space-x-1.5 shadow-sm pointer-events-none opacity-50">
+                <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                <span>Open Web UI</span>
+              </a>
+              <button onclick="copySnippet('litels', this)" class="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-mono text-xs transition border border-slate-700 flex items-center space-x-1" title="Copy CLI launch command">
+                <i class="fa-regular fa-copy"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeLiteLs', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-emerald-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeLiteLs" class="text-emerald-300 font-mono text-[11px] overflow-x-auto custom-scrollbar pr-12"># Start Proxy + Lite LS:
+agy-proxy --lite-ls
+
+# Custom port:
+agy-proxy --lite-ls --lite-ls-port 45901</pre>
+          </div>
+        </div>
+
+        <!-- 1. Antigravity CLI (agy v1.5.5) & ACP -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-emerald-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-emerald-600/20 text-emerald-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-terminal"></i>
+                </div>
+                <span>Antigravity CLI (agy)</span>
+              </span>
+              <div class="flex items-center space-x-1">
+                <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold font-mono">v1.5.5</span>
+                <span class="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-semibold font-mono">ACP Stdio</span>
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Native terminal agent and Agent Client Protocol stdio server for Zed & Neovim.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeAgyCli', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-emerald-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeAgyCli" class="text-slate-300 font-mono text-[11px] overflow-x-auto custom-scrollbar pr-12"># 1-Click agy CLI Runner:
+agy-proxy agy --mode auto
+
+# Specific account & effort:
+agy-proxy agy -a user@gmail.com -e max
+
+# ACP Stdio Server (Zed / Neovim):
+agy-proxy acp</pre>
+          </div>
+        </div>
+
+        <!-- 2. Claude Code CLI -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-indigo-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-indigo-600/20 text-indigo-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-globe"></i>
+                </div>
+                <span>Claude Code CLI</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-semibold">Anthropic</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Terminal coding agent with full Tool Calling & Thinking.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeClaudeCode', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-indigo-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeClaudeCode" class="text-slate-300 font-mono text-[11px] overflow-x-auto custom-scrollbar pr-12"># 1-Click Fast Launcher:
+agy-proxy claude
+
+# Launch with specific model:
+agy-proxy claude -m claude-sonnet-5-5-high</pre>
+          </div>
+        </div>
+
+        <!-- 3. Cursor / Windsurf -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-cyan-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-cyan-600/20 text-cyan-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-arrow-pointer"></i>
+                </div>
+                <span>Cursor / Windsurf</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-semibold">OpenAI</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">AI code editors with Custom OpenAI provider support.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeCursor', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-cyan-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeCursor" class="text-slate-300 font-mono text-[11px] overflow-x-auto custom-scrollbar pr-12">Base URL: http://localhost:8000/v1
+API Key:  dummy
+Model:    gemini-helium-high</pre>
+          </div>
+        </div>
+
+        <!-- 4. OpenAI Codex CLI -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-teal-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-teal-600/20 text-teal-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-terminal"></i>
+                </div>
+                <span>OpenAI Codex CLI</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-400 border border-teal-500/20 font-semibold">Responses API</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Terminal agent via native WebSocket / Responses API.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeCodexCli', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-teal-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeCodexCli" class="text-slate-300 font-mono text-[10.5px] overflow-x-auto custom-scrollbar pr-12"># 1-Line Launch:
+OPENAI_API_KEY="dummy" codex -c 'openai_base_url="http://localhost:8000/v1"' -m "gemini-helium-high"
+
+# Persistent config (~/.codex/config.toml) with native provider:
+# (Or run: agy-proxy setup-codex)
+model_provider = "antigravity"
+model = "gemini-helium-high"
+
+[model_providers.antigravity]
+name = "Antigravity Proxy"
+base_url = "http://localhost:8000/v1"
+wire_api = "responses"
+model_catalog_url = "http://localhost:8000/api/codex/models.json"</pre>
+          </div>
+        </div>
+
+        <!-- 5. Roo Code / Cline (VS Code) -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-purple-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-purple-600/20 text-purple-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-robot"></i>
+                </div>
+                <span>Roo Code / Cline</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-400 border border-purple-500/20 font-semibold">VS Code</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Autonomous coding assistant extensions for VS Code.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeRooCode', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-purple-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeRooCode" class="text-slate-300 font-mono text-[11px] overflow-x-auto custom-scrollbar pr-12">Provider: OpenAI / Anthropic
+Base URL: http://localhost:8000/v1
+API Key:  dummy
+Model:    gemini-helium-high</pre>
+          </div>
+        </div>
+
+        <!-- 6. Continue.dev -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-emerald-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-emerald-600/20 text-emerald-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-forward"></i>
+                </div>
+                <span>Continue.dev</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">JetBrains/VSCode</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Open-source AI autocomplete and chat copilot.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeContinue', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-emerald-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeContinue" class="text-slate-300 font-mono text-[10.5px] overflow-x-auto custom-scrollbar pr-12">{
+  "models": [{
+    "title": "Antigravity",
+    "provider": "openai",
+    "model": "gemini-helium-high",
+    "apiBase": "http://localhost:8000/v1",
+    "apiKey": "dummy"
+  }]
+}</pre>
+          </div>
+        </div>
+
+        <!-- 7. Aider CLI -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-amber-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-amber-600/20 text-amber-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-keyboard"></i>
+                </div>
+                <span>Aider CLI</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold">Pair-Coder</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Terminal pair-programming assistant with git integration.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeAider', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-amber-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeAider" class="text-slate-300 font-mono text-[11px] overflow-x-auto custom-scrollbar pr-12">OPENAI_API_BASE="http://localhost:8000/v1" OPENAI_API_KEY="dummy" aider --model openai/gemini-helium-high</pre>
+          </div>
+        </div>
+
+        <!-- 8. Python SDK -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-yellow-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-yellow-600/20 text-yellow-400 flex items-center justify-center text-xs">
+                  <i class="fa-brands fa-python"></i>
+                </div>
+                <span>Python SDK</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 font-semibold">SDK</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Scripting and building apps with official SDK clients.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codePython', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-yellow-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codePython" class="text-slate-300 font-mono text-[10px] overflow-x-auto custom-scrollbar pr-12">from openai import OpenAI
+
+client = OpenAI(
+  base_url="http://localhost:8000/v1",
+  api_key="dummy"
+)
+res = client.chat.completions.create(
+  model="gemini-helium-high",
+  messages=[{"role": "user", "content": "Hi!"}]
+)</pre>
+          </div>
+        </div>
+
+        <!-- 9. Gemini Native API (v1beta) -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-blue-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-blue-600/20 text-blue-400 flex items-center justify-center text-xs">
+                  <i class="fa-brands fa-google"></i>
+                </div>
+                <span>Gemini Native API</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 font-semibold">Native</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Raw Google Generative Language REST API format.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeGeminiNative', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-blue-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeGeminiNative" class="text-slate-300 font-mono text-[10px] overflow-x-auto custom-scrollbar pr-12">curl http://localhost:8000/v1beta/models/gemini-helium-high:streamGenerateContent   -H "Content-Type: application/json"   -d '{"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}'</pre>
+          </div>
+        </div>
+
+        <!-- 10. Remote Cloudflare Tunnel -->
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800/90 space-y-3 flex flex-col hover:border-orange-500/40 transition group">
+          <div class="space-y-1">
+            <div class="font-bold text-slate-200 text-sm flex items-center justify-between">
+              <span class="flex items-center space-x-2">
+                <div class="w-6 h-6 rounded-lg bg-orange-600/20 text-orange-400 flex items-center justify-center text-xs">
+                  <i class="fa-brands fa-cloudflare"></i>
+                </div>
+                <span>Remote / Tunnel</span>
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20 font-semibold">Edge Access</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">Public HTTPS URL without port forwarding.</p>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 flex-1 flex flex-col justify-center">
+            <button onclick="copySnippet('codeCloudflare', this)" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-slate-800/80 hover:bg-orange-600 text-slate-300 hover:text-white text-[10px] transition flex items-center space-x-1 shadow" title="Copy code">
+              <i class="fa-regular fa-copy"></i>
+              <span>Copy</span>
+            </button>
+            <pre id="codeCloudflare" class="text-slate-300 font-mono text-[10.5px] overflow-x-auto custom-scrollbar pr-12"># 1. Start Instant Tunnel
+cloudflared tunnel --url http://localhost:8000
+
+# 2. Remote URL:
+https://your-tunnel.trycloudflare.com/v1</pre>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>

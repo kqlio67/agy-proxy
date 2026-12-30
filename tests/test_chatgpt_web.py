@@ -372,3 +372,203 @@ def test_chatgpt_web_hydrates_fingerprint_and_strips_claude_policy():
     assert "DoS attacks" not in prompt
     assert "C2 frameworks" not in prompt
 
+
+@pytest.mark.anyio
+async def test_chatgpt_web_delta_v1_initial_token_and_tool_filtering():
+    """Verifies initial assistant token in dict delta is preserved and image_gen code/tool JSON does not leak."""
+    cfg = ExternalProviderConfig(
+        id="chatgpt-web",
+        name="ChatGPT Web Session",
+        provider_type="chatgpt_web",
+        base_url="https://chatgpt.com/backend-api",
+        api_key="mock_token",
+        enabled=True,
+    )
+    prov = ChatGPTWebProvider(cfg)
+
+    mock_sse = (
+        'event: delta_encoding\n'
+        'data: "v1"\n\n'
+        'event: delta\n'
+        'data: {"p":"","o":"add","v":{"message":{"id":"sys-1","author":{"role":"system"},"content":{"content_type":"text","parts":[""]},"status":"finished_successfully"}}}\n\n'
+        'event: delta\n'
+        'data: {"v":{"message":{"id":"code-1","author":{"role":"assistant"},"content":{"content_type":"code","language":"json","text":"{\\"prompt\\":\\""},"status":"in_progress"}}}\n\n'
+        'event: delta\n'
+        'data: {"p":"/message/content/text","o":"append","v":"size\\":\\"1024x1024\\"}"}\n\n'
+        'event: delta\n'
+        'data: {"o":"add","v":{"message":{"id":"tool-1","author":{"role":"tool","name":"t2uay3k.sj1i4kz"},"content":{"content_type":"multimodal_text","parts":[{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_123"}]},"status":"finished_successfully"}}}\n\n'
+        'event: delta\n'
+        'data: {"v":{"message":{"id":"asst-1","author":{"role":"assistant"},"content":{"content_type":"text","parts":["О"]},"status":"in_progress"}}}\n\n'
+        'event: delta\n'
+        'data: {"o":"patch","v":[{"p":"/message/content/parts/0","o":"append","v":"сь образ!"}]}\n\n'
+        'event: delta\n'
+        'data: {"p":"/message/content/parts/0","o":"append","v":" Готово."}\n\n'
+        'data: [DONE]\n\n'
+    )
+
+    import httpx
+    from unittest.mock import patch, AsyncMock, MagicMock
+
+    class MockStreamResponse:
+        status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def aiter_lines(self):
+            for l in mock_sse.splitlines():
+                yield l
+
+    downloaded_ids = []
+    async def fake_download(client, headers, file_id, conversation_id=None):
+        downloaded_ids.append(file_id)
+        return "data:image/png;base64,iVBORw0KGgo="
+
+    with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
+        mock_post.return_value = MagicMock(status_code=200, json=lambda: {"token": "tok", "conduit_token": "cond_123"})
+        with patch.object(httpx.AsyncClient, "stream", return_value=MockStreamResponse()):
+            with patch.object(prov, "_download_generated_asset", side_effect=fake_download):
+                chunks = []
+                async for chunk in prov._stream_authenticated_chat({"model": "auto", "messages": [{"role": "user", "content": "draw"}]}):
+                    chunks.append(chunk)
+
+    contents = [c["choices"][0]["delta"].get("content") for c in chunks if c["choices"][0]["delta"].get("content")]
+    assert downloaded_ids == ["file_123"]
+    text_only = [t for t in contents if not t.strip().startswith("![Generated Image]")]
+    assert "".join(text_only) == "Ось образ! Готово."
+    assert "1024x1024" not in "".join(text_only)
+    await prov.close()
+
+
+@pytest.mark.anyio
+async def test_chatgpt_web_sentinel_two_step_prepare_finalize():
+    """Verifies the Dec 2026 2-step authenticated sentinel prepare -> finalize flow."""
+    cfg = ExternalProviderConfig(
+        id="chatgpt-web",
+        name="ChatGPT Web Session",
+        provider_type="chatgpt_web",
+        base_url="https://chatgpt.com/backend-api",
+        api_key="mock_token",
+        enabled=True,
+    )
+    prov = ChatGPTWebProvider(cfg)
+
+    import httpx
+    from unittest.mock import patch, AsyncMock, MagicMock
+
+    calls = []
+    async def fake_post(url, json=None, headers=None, timeout=None):
+        calls.append((url, json))
+        if url.endswith("/sentinel/chat-requirements/prepare"):
+            return MagicMock(status_code=200, json=lambda: {
+                "persona": "chatgpt-freeaccount",
+                "prepare_token": "prep_tok_abc",
+                "proofofwork": {"required": True, "seed": "0.123", "difficulty": "0"},
+            })
+        if url.endswith("/sentinel/chat-requirements/finalize"):
+            return MagicMock(status_code=200, json=lambda: {
+                "persona": "chatgpt-freeaccount",
+                "token": "final_tok_xyz",
+                "expire_after": 540,
+            })
+        return MagicMock(status_code=404)
+
+    with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock, side_effect=fake_post):
+        async with httpx.AsyncClient() as client:
+            chat_tok, pow_tok = await prov.get_sentinel_requirements(client, is_octane=False)
+
+    assert len(calls) == 2
+    assert calls[0][0].endswith("/sentinel/chat-requirements/prepare")
+    assert calls[0][1]["p"].startswith("gAAAAAC")
+    assert calls[1][0].endswith("/sentinel/chat-requirements/finalize")
+    assert calls[1][1]["prepare_token"] == "prep_tok_abc"
+    assert calls[1][1]["proofofwork"].startswith("gAAAAAB")
+    assert calls[1][1]["proofofwork"].endswith("~S")
+    assert chat_tok == "final_tok_xyz"
+    assert pow_tok is not None and pow_tok.endswith("~S")
+    await prov.close()
+
+
+@pytest.mark.anyio
+async def test_chatgpt_web_discover_models_filters_hidden_and_detects_thinking():
+    """Verifies hidden alpha models are filtered, thinking flags detected, and titles disambiguated."""
+    cfg = ExternalProviderConfig(
+        id="chatgpt-web",
+        name="ChatGPT Web Session",
+        provider_type="chatgpt_web",
+        base_url="https://chatgpt.com/backend-api",
+        api_key="mock_token",
+        enabled=True,
+    )
+    prov = ChatGPTWebProvider(cfg)
+
+    import httpx
+    from unittest.mock import patch, AsyncMock, MagicMock
+
+    payload = {
+        "models": [
+            {"slug": "gpt-6", "title": "GPT-6", "max_tokens": 34834, "tags": ["history_off_approved"], "reasoning_type": "auto", "configurable_thinking_effort": False, "thinking_efforts": []},
+            {"slug": "gpt-6-t-mini", "title": "GPT-6", "max_tokens": 262144, "tags": ["history_off_approved"], "reasoning_type": "reasoning", "configurable_thinking_effort": False, "thinking_efforts": []},
+            {"slug": "gpt-5.6-terra-wm", "title": "GPT-5.6 Terra", "max_tokens": 262144, "tags": ["history_off_approved"], "reasoning_type": "reasoning", "configurable_thinking_effort": True, "thinking_efforts": [{"thinking_effort": "standard"}, {"thinking_effort": "extended"}]},
+            {"slug": "chatgpt_alpha_model_external_access_reserved_gate_13", "title": "Hidden Gate", "max_tokens": 262144, "tags": ["hidden", "history_off_approved"], "reasoning_type": "none", "configurable_thinking_effort": True},
+        ]
+    }
+    with patch.object(httpx.AsyncClient, "get", new_callable=AsyncMock, return_value=MagicMock(status_code=200, json=lambda: payload)):
+        models = await prov.discover_models()
+
+    by_id = {m.id: m for m in models}
+    assert "chatgpt_alpha_model_external_access_reserved_gate_13" not in by_id
+    assert by_id["gpt-6"].supports_thinking is False
+    assert by_id["gpt-6-t-mini"].supports_thinking is True
+    assert by_id["gpt-5.6-terra-wm"].supports_thinking is True
+    assert by_id["gpt-6"].display_name != by_id["gpt-6-t-mini"].display_name
+    assert "Thinking Mini" in by_id["gpt-6-t-mini"].display_name
+    assert "Work Mode" in by_id["gpt-5.6-terra-wm"].display_name
+    await prov.close()
+
+
+@pytest.mark.anyio
+async def test_chatgpt_web_preserves_new_slugs_and_thinking_effort():
+    """Verifies exact live slugs are not rewritten by substring match and thinking_effort is forwarded."""
+    cfg = ExternalProviderConfig(
+        id="chatgpt-web",
+        name="ChatGPT Web Session",
+        provider_type="chatgpt_web",
+        base_url="https://chatgpt.com/backend-api",
+        api_key="mock_token",
+        enabled=True,
+    )
+    prov = ChatGPTWebProvider(cfg)
+
+    import httpx
+    from unittest.mock import patch, AsyncMock, MagicMock
+
+    captured = []
+    class MockStreamResponse:
+        status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def aiter_lines(self):
+            yield 'data: [DONE]'
+
+    def fake_stream(method, url, json=None, headers=None):
+        captured.append((url, json, headers))
+        return MockStreamResponse()
+
+    with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock, return_value=MagicMock(status_code=200, json=lambda: {"token": "tok", "conduit_token": "cond_123"})):
+        with patch.object(httpx.AsyncClient, "stream", side_effect=fake_stream):
+            async for _ in prov._stream_authenticated_chat({"model": "gpt-5.6-luna-wm", "messages": [{"role": "user", "content": "hi"}]}):
+                pass
+            async for _ in prov._stream_authenticated_chat({"model": "gpt-5.6-terra-wm-extended", "messages": [{"role": "user", "content": "hi"}]}):
+                pass
+
+    assert captured[0][1]["model"] == "gpt-5.6-luna-wm"
+    assert "thinking_effort" not in captured[0][1]
+    assert captured[1][1]["model"] == "gpt-5.6-terra-wm"
+    assert captured[1][1]["thinking_effort"] == "extended"
+    assert captured[0][2]["oai-did"] == captured[0][2]["oai-device-id"]
+    assert "oai-client-session" in captured[0][2]
+    await prov.close()
+

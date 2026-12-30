@@ -41,6 +41,39 @@ logger = logging.getLogger("agy_proxy.providers.deepseek_web")
 
 _MAX_SESSION_TOKENS = 56000
 _MAX_CACHED_SESSIONS = 200
+_REFERENCE_TAG_RE = re.compile(r"\[reference:\d+\]")
+
+
+def _parse_usage_breakdown(ub: Any) -> tuple[int, int, int]:
+    """Parses DeepSeek usage_breakdown into (prompt_tokens, cached_tokens, completion_tokens)."""
+    if not isinstance(ub, dict):
+        return 0, 0, 0
+    prompt_tokens = 0
+    cached_tokens = 0
+    completion_tokens = 0
+    for section in ub.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for item in section.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip().lower()
+            subtitle = str(item.get("subtitle") or "").strip().lower()
+            qty_raw = str(item.get("quantity") or "")
+            m = re.search(r"[\d,]+", qty_raw)
+            if not m:
+                continue
+            try:
+                qty = int(m.group(0).replace(",", ""))
+            except ValueError:
+                continue
+            if title == "input":
+                prompt_tokens += qty
+                if "cache hit" in subtitle:
+                    cached_tokens += qty
+            elif title == "output":
+                completion_tokens += qty
+    return prompt_tokens, cached_tokens, completion_tokens
 
 DEFAULT_CLIENT_VERSION = "2.10.2"
 DEFAULT_CLIENT_BUNDLE_ID = "com.deepseek.chat"
@@ -51,9 +84,9 @@ _CLIENT_PROFILES: dict[str, dict[str, Any]] = {
     "web": {
         "user_agent": (
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
         ),
-        "sec_ch_ua": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
+        "sec_ch_ua": '"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
         "sec_ch_ua_mobile": "?0",
         "sec_ch_ua_platform": '"Linux"',
         "x_client_platform": "web",
@@ -63,9 +96,9 @@ _CLIENT_PROFILES: dict[str, dict[str, Any]] = {
     "mobile_web": {
         "user_agent": (
             "Mozilla/5.0 (Linux; Android 14; SM-A556B) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+            "(KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
         ),
-        "sec_ch_ua": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
+        "sec_ch_ua": '"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
         "sec_ch_ua_mobile": "?1",
         "sec_ch_ua_platform": '"Android"',
         "x_client_platform": "web",
@@ -786,12 +819,15 @@ class DeepSeekWebProvider(BaseExternalProvider):
             effective_ua = headers["User-Agent"]
             sec_ch_ua = self._sec_ch_ua
             if not sec_ch_ua:
-                m = re.search(r"Chrome/(\d+)", effective_ua)
-                sec_ch_ua = (
-                    f'"Chromium";v="{m.group(1)}", "Not.A/Brand";v="24", "Google Chrome";v="{m.group(1)}"'
-                    if m
-                    else profile["sec_ch_ua"]
-                )
+                if self._client_ua:
+                    m = re.search(r"Chrome/(\d+)", effective_ua)
+                    sec_ch_ua = (
+                        f'"Google Chrome";v="{m.group(1)}", "Not/A)Brand";v="8", "Chromium";v="{m.group(1)}"'
+                        if m
+                        else profile["sec_ch_ua"]
+                    )
+                else:
+                    sec_ch_ua = profile["sec_ch_ua"]
             sec_ch_mobile = self._sec_ch_ua_mobile or profile["sec_ch_ua_mobile"]
             sec_ch_platform = self._sec_ch_ua_platform or profile["sec_ch_ua_platform"]
             headers["Accept-Language"] = accept_lang
@@ -1091,7 +1127,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 return None
 
             if status not in ("SUCCESS", "FAILED") and hasattr(client, "get"):
-                poll_headers = self.get_auth_headers(referer=eff_referer)
+                poll_headers = self.get_auth_headers(referer=eff_referer, include_origin=False)
                 poll_headers.pop("Content-Type", None)
                 for _ in range(20):
                     await asyncio.sleep(0.5)
@@ -1146,6 +1182,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
         t0 = time.time()
         client = await self.get_http_client()
         headers = self.get_auth_headers(include_origin=False)
+        headers.pop("Content-Type", None)
 
         if not self.token:
             return {
@@ -1238,7 +1275,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 max_output_tokens=393216,
                 supports_tools=True,
                 supports_thinking=True,
-                supports_vision=False,
+                supports_vision=True,
                 is_fallback=True,
                 enabled=True,
             ),
@@ -1341,6 +1378,10 @@ class DeepSeekWebProvider(BaseExternalProvider):
         emitted_tool_calls: list[dict[str, Any]] = []
         response_message_id: int | None = None
         accumulated_tokens = 0
+        ub_prompt_tokens = 0
+        ub_cached_tokens = 0
+        ub_completion_tokens = 0
+        think_fragments_seen = 0
         sess_id: str | None = None
         yielded_any_output = False
         last_prompt_chars = 0
@@ -1361,7 +1402,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
             return chunks
 
         def _emit_fragment_text(frag_type: str, text: str) -> list[dict[str, Any]]:
-            if not text or frag_type == "SEARCH":
+            if not text or frag_type not in ("THINK", "RESPONSE"):
                 return []
             if frag_type == "THINK":
                 return _collect_and_emit([{
@@ -1371,7 +1412,10 @@ class DeepSeekWebProvider(BaseExternalProvider):
                     "model": model,
                     "choices": [{"index": 0, "delta": {"reasoning_content": text}, "finish_reason": None}],
                 }])
-            return _collect_and_emit(dsml_parser.feed(text))
+            cleaned_text = _REFERENCE_TAG_RE.sub("", text)
+            if not cleaned_text:
+                return []
+            return _collect_and_emit(dsml_parser.feed(cleaned_text))
 
         # Best-effort fetch of hif-leim token before starting completion attempts
         hif_leim = await self._ensure_hif_leim(client)
@@ -1603,6 +1647,8 @@ class DeepSeekWebProvider(BaseExternalProvider):
                                 continue
                             if patch.get("p") == "accumulated_token_usage" and isinstance(patch.get("v"), (int, float)):
                                 accumulated_tokens = int(patch["v"])
+                            elif patch.get("p") == "usage_breakdown" and isinstance(patch.get("v"), dict):
+                                ub_prompt_tokens, ub_cached_tokens, ub_completion_tokens = _parse_usage_breakdown(patch["v"])
                             elif patch.get("p") == "fragments" and isinstance(patch.get("v"), list):
                                 frags_to_process.extend(patch["v"])
                             elif patch.get("p") == "status" and patch.get("v") == "FINISHED":
@@ -1639,6 +1685,11 @@ class DeepSeekWebProvider(BaseExternalProvider):
                             seen_fragment_ids.add(fid)
                             current_fragment_type = f.get("type", current_fragment_type)
                             init_text = f.get("content", "")
+                            if current_fragment_type == "THINK":
+                                if think_fragments_seen > 0 and emitted_reasoning and init_text:
+                                    for chunk in _emit_fragment_text("THINK", "\n\n"):
+                                        yield chunk
+                                think_fragments_seen += 1
                             for chunk in _emit_fragment_text(current_fragment_type, init_text):
                                 yield chunk
 
@@ -1647,7 +1698,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
 
                     # Streamed content delta (append to current fragment)
                     token_delta: str | None = None
-                    if ev.get("p") == "response/fragments/-1/content" and ev.get("o") == "APPEND" and isinstance(ev.get("v"), str):
+                    if ev.get("p") == "response/fragments/-1/content" and ev.get("o") in (None, "APPEND") and isinstance(ev.get("v"), str):
                         token_delta = ev["v"]
                     elif "p" not in ev and "v" in ev and isinstance(ev["v"], str):
                         token_delta = ev["v"]
@@ -1710,11 +1761,23 @@ class DeepSeekWebProvider(BaseExternalProvider):
             next_hash = _hash_turn_prefix(next_turns)
             self._save_session_state(is_reasoning, next_hash, sess_id, response_message_id, accumulated_tokens)
 
-        prompt_tok = max(1, last_prompt_chars // 4) if last_prompt_chars else 0
         reasoning_tok = len("".join(emitted_reasoning)) // 4
         content_tok = len("".join(emitted_content)) // 4
-        completion_tok = max(1, content_tok + reasoning_tok)
-        total_tok = accumulated_tokens or (prompt_tok + completion_tok)
+        prompt_tok = ub_prompt_tokens or (max(1, last_prompt_chars // 4) if last_prompt_chars else 0)
+        completion_tok = ub_completion_tokens or max(1, content_tok + reasoning_tok)
+        total_tok = (
+            (ub_prompt_tokens + ub_completion_tokens)
+            if (ub_prompt_tokens or ub_completion_tokens)
+            else (accumulated_tokens or (prompt_tok + completion_tok))
+        )
+        usage_payload: dict[str, Any] = {
+            "prompt_tokens": prompt_tok,
+            "completion_tokens": completion_tok,
+            "total_tokens": total_tok,
+            "completion_tokens_details": {"reasoning_tokens": reasoning_tok},
+        }
+        if ub_cached_tokens > 0:
+            usage_payload["prompt_tokens_details"] = {"cached_tokens": ub_cached_tokens}
 
         yield {
             "id": req_id,
@@ -1726,12 +1789,7 @@ class DeepSeekWebProvider(BaseExternalProvider):
                 "delta": {},
                 "finish_reason": "tool_calls" if dsml_parser.emitted_tool_calls else "stop",
             }],
-            "usage": {
-                "prompt_tokens": prompt_tok,
-                "completion_tokens": completion_tok,
-                "total_tokens": total_tok,
-                "completion_tokens_details": {"reasoning_tokens": reasoning_tok},
-            },
+            "usage": usage_payload,
         }
 
     async def stream_chat_completion(self, payload: dict[str, Any]) -> AsyncGenerator[str, None]:

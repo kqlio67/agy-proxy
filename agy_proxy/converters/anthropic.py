@@ -226,6 +226,8 @@ def anthropic_to_cloudcode_payload(
         "maxOutputTokens": max_out,
         "thinkingConfig": thinking_config,
     }
+    if "nano-banana" in backend_model.lower() or "pro-image" in backend_model.lower():
+        generation_config.pop("maxOutputTokens", None)
     if req.temperature is not None:
         generation_config["temperature"] = req.temperature
     if req.top_p is not None:

@@ -212,9 +212,9 @@ def clean_gemini_text(text: str) -> str:
         r'\1', text
     )
     # Strip temporary Google usercontent card URLs
-    text = re.sub(r'https?://googleusercontent\.com/card_content/\d+\n?', '', text)
-    # Strip image_generation_content placeholder URLs
-    text = re.sub(r'https?://googleusercontent\.com/image_generation_content/\d+\n?', '', text)
+    text = re.sub(r'https?://googleusercontent\.com/card_content/\d+(?:_\d+)?\n?', '', text)
+    # Strip image_generation_content placeholder URLs (including underscored variants like 2_1172)
+    text = re.sub(r'https?://googleusercontent\.com/image_generation_content/\d+(?:_\d+)?\n?', '', text)
     return text
 
 
@@ -244,13 +244,15 @@ class GeminiWebSession(AccountSession):
         "SAPISID",
         "SIDCC",
         "COMPASS",
+        "OSID",
+        "__Secure-OSID",
         "NID",
         "AEC",
         "OTZ",
         "SEARCH_SAMESITE",
     ]
     # Build label — extracted from first StreamGenerate response or hard-coded fallback
-    _DEFAULT_BL = "boq_gemini-web-uiserver_20261111.13_p0"
+    _DEFAULT_BL = "boq_gemini-web-uiserver_20261218.13_p0"
 
     MODEL_CONFIGS: dict[str, dict[str, Any]] = {
         # -------------------------------------------------------------
@@ -430,6 +432,51 @@ class GeminiWebSession(AccountSession):
             "budget": 1,
             "hash": "56fdd199312815e2",
             "displayName": "Gemini 4 Hydrogen (Web Flagship)",
+        },
+
+        # Gemini Helium Web (6) — Helium4p0 (hash 56fdd199312815e2 from live otAQ7b)
+        "gemini-helium-web-high": {
+            "model_id": 8,
+            "mode": 2,
+            "budget": 2,
+            "hash": "56fdd199312815e2",
+            "displayName": "Gemini Helium High (Web Thinking)",
+        },
+        "gemini-helium-web-medium": {
+            "model_id": 8,
+            "mode": 4,
+            "budget": 1,
+            "hash": "56fdd199312815e2",
+            "displayName": "Gemini Helium Medium (Web Thinking)",
+        },
+        "gemini-helium-web-low": {
+            "model_id": 8,
+            "mode": 1,
+            "budget": 0,
+            "hash": "56fdd199312815e2",
+            "displayName": "Gemini Helium Low (Web)",
+        },
+        "gemini-helium-web-xhigh": {
+            "model_id": 8,
+            "mode": 2,
+            "budget": 3,
+            "hash": "56fdd199312815e2",
+            "displayName": "Gemini Helium XHigh (Web Thinking)",
+        },
+        "gemini-helium-web-spark": {
+            "model_id": 8,
+            "mode": 1,
+            "budget": 0,
+            "feature_mode": 40,
+            "hash": "56fdd199312815e2",
+            "displayName": "Gemini Helium Spark (Web Agent)",
+        },
+        "gemini-helium-web": {
+            "model_id": 8,
+            "mode": 4,
+            "budget": 1,
+            "hash": "56fdd199312815e2",
+            "displayName": "Gemini Helium (Web Flagship)",
         },
 
         # Gemini 3.8 Flash Web (4)
@@ -874,6 +921,13 @@ class GeminiWebSession(AccountSession):
             "gemini-4-hydrogen-web-xhigh": {"displayName": "Gemini 4 Hydrogen XHigh (Web Thinking)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-4-hydrogen-web-spark": {"displayName": "Gemini 4 Hydrogen Spark (Web Agent)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-4-hydrogen-web": {"displayName": "Gemini 4 Hydrogen (Web Flagship)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
+            # Gemini Helium Web (6)
+            "gemini-helium-web-high": {"displayName": "Gemini Helium High (Web Thinking)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
+            "gemini-helium-web-medium": {"displayName": "Gemini Helium Medium (Web Thinking)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
+            "gemini-helium-web-low": {"displayName": "Gemini Helium Low (Web)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
+            "gemini-helium-web-xhigh": {"displayName": "Gemini Helium XHigh (Web Thinking)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
+            "gemini-helium-web-spark": {"displayName": "Gemini Helium Spark (Web Agent)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
+            "gemini-helium-web": {"displayName": "Gemini Helium (Web Flagship)", "maxTokens": 1048576, "maxOutputTokens": 262144, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.8-flash-web-high": {"displayName": "Gemini 3.8 Flash High (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.8-flash-web-medium": {"displayName": "Gemini 3.8 Flash Medium (Web Thinking)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
             "gemini-3.8-flash-web-low": {"displayName": "Gemini 3.8 Flash Low (Web)", "maxTokens": 1048576, "quotaInfo": {"remainingFraction": 1.0}},
@@ -1008,23 +1062,51 @@ class GeminiWebSession(AccountSession):
                                     except Exception:
                                         pass
                             elif "processSession" in url:
+                                req0_values: list[str] = []
                                 for param in req.get("postData", {}).get("params", []):
                                     if "req0" in param.get("name", ""):
-                                        raw_val = unquote(param.get("value", ""))
-                                        try:
-                                            dec = base64.b64decode(raw_val)
-                                            m = re.search(rb'(![a-zA-Z0-9_\-]{100,})', dec)
-                                            if m:
-                                                token = m.group(1).decode("latin1")
-                                                if b"high" in dec:
-                                                    mode_hint = "high"
-                                                elif b"medium" in dec:
-                                                    mode_hint = "medium"
-                                                else:
-                                                    mode_hint = "low"
-                                                break
-                                        except Exception:
-                                            pass
+                                        req0_values.append(unquote(param.get("value", "")))
+                                if not req0_values:
+                                    post_text = req.get("postData", {}).get("text", "")
+                                    if post_text:
+                                        for k, vs in parse_qs(post_text).items():
+                                            if "req0" in k:
+                                                req0_values.extend(vs)
+                                for raw_val in req0_values:
+                                    try:
+                                        pad = raw_val + "=" * (-len(raw_val) % 4)
+                                        dec = base64.b64decode(pad)
+                                        m = re.search(rb'(![a-zA-Z0-9_\-]{100,})', dec)
+                                        if m:
+                                            token = m.group(1).decode("latin1")
+                                            # Protobuf field 50 varint 40 (tag 0x90 0x03, val 0x28) marks Task/Spark mode
+                                            if b"\x90\x03\x28" in dec or any(kw in fn for kw in ("task", "spark", "agent")):
+                                                is_task = True
+                                                mode_hint = "task"
+                                            elif b"high" in dec:
+                                                mode_hint = "high"
+                                            elif b"medium" in dec:
+                                                mode_hint = "medium"
+                                            else:
+                                                mode_hint = "low"
+                                            # Detect active model hash inside processSession header
+                                            if b"e6fa609c3fa255c0" in dec:
+                                                model_id = 4  # Neon
+                                                self._botguard_tokens.setdefault(
+                                                    "gemini-4-neon-task" if is_task else "gemini-4-neon-web-medium", token
+                                                )
+                                                self._botguard_tokens.setdefault("gemini-4-neon-web-spark" if is_task else "gemini-4-neon-high", token)
+                                            elif b"56fdd199312815e2" in dec:
+                                                model_id = 1  # Helium / Flash
+                                                self._botguard_tokens.setdefault("gemini-3.8-flash-web-spark" if is_task else "gemini-3.8-flash-web-medium", token)
+                                                self._botguard_tokens.setdefault("gemini-helium-web-spark" if is_task else "gemini-helium-web-medium", token)
+                                                self._botguard_tokens.setdefault("gemini-helium-spark" if is_task else "gemini-helium-web-high", token)
+                                            elif b"8c46e95b1a07cecc" in dec:
+                                                self._botguard_tokens.setdefault("gemini-auto-web", token)
+                                            self._botguard_tokens.setdefault("default", token)
+                                            break
+                                    except Exception:
+                                        pass
 
                             if token:
                                 if is_task or mode_hint == "task" or mode_hint == "spark":
@@ -1129,6 +1211,14 @@ class GeminiWebSession(AccountSession):
                     or self._botguard_tokens.get("gemini-auto")
                     or default_tok
                 )
+            if "helium" in m:
+                return (
+                    self._botguard_tokens.get("gemini-helium-web-spark")
+                    or self._botguard_tokens.get("gemini-helium-spark")
+                    or self._botguard_tokens.get("spark-helium")
+                    or self._botguard_tokens.get("gemini-helium")
+                    or default_tok
+                )
             if "hydrogen" in m:
                 return (
                     self._botguard_tokens.get("gemini-4-hydrogen-web-spark")
@@ -1172,6 +1262,18 @@ class GeminiWebSession(AccountSession):
             if "low" in m:
                 return self._botguard_tokens.get("gemini-4-hydrogen-web-low") or self._botguard_tokens.get("gemini-4-hydrogen-low") or default_tok
             return self._botguard_tokens.get("gemini-4-hydrogen") or default_tok
+
+        # Helium models
+        if "helium" in m:
+            if "xhigh" in m:
+                return self._botguard_tokens.get("gemini-helium-web-xhigh") or self._botguard_tokens.get("gemini-helium-xhigh") or default_tok
+            if "high" in m:
+                return self._botguard_tokens.get("gemini-helium-web-high") or self._botguard_tokens.get("gemini-helium-high") or default_tok
+            if "medium" in m or "med" in m:
+                return self._botguard_tokens.get("gemini-helium-web-medium") or self._botguard_tokens.get("gemini-helium-medium") or default_tok
+            if "low" in m:
+                return self._botguard_tokens.get("gemini-helium-web-low") or self._botguard_tokens.get("gemini-helium-low") or default_tok
+            return self._botguard_tokens.get("gemini-helium-web") or self._botguard_tokens.get("gemini-helium") or default_tok
 
         # Neon models (medium, low, high, xhigh)
         if "neon" in m:
@@ -1285,6 +1387,8 @@ class GeminiWebSession(AccountSession):
         # Check for spark / task agent mode
         is_spark = any(k in m for k in ("spark", "task", "agent"))
         if is_spark:
+            if "helium" in m:
+                return self.MODEL_CONFIGS["gemini-helium-web-spark"]
             if "hydrogen" in m:
                 return self.MODEL_CONFIGS["gemini-4-hydrogen-web-spark"]
             if "3.8" in m or ("flash" in m and "lite" not in m):
@@ -1311,6 +1415,20 @@ class GeminiWebSession(AccountSession):
             if is_low:
                 return self.MODEL_CONFIGS["gemini-4-hydrogen-web-low"]
             return self.MODEL_CONFIGS["gemini-4-hydrogen-web-medium"]
+
+        # Gemini Helium
+        if "helium" in m:
+            if is_spark:
+                return self.MODEL_CONFIGS["gemini-helium-web-spark"]
+            if is_xhigh:
+                return self.MODEL_CONFIGS["gemini-helium-web-xhigh"]
+            if is_high:
+                return self.MODEL_CONFIGS["gemini-helium-web-high"]
+            if is_med:
+                return self.MODEL_CONFIGS["gemini-helium-web-medium"]
+            if is_low:
+                return self.MODEL_CONFIGS["gemini-helium-web-low"]
+            return self.MODEL_CONFIGS["gemini-helium-web-medium"]
 
         # Gemini 4 Argon
         if "argon" in m:
@@ -1415,19 +1533,19 @@ class GeminiWebSession(AccountSession):
                 result = json.loads(raw)
 
             cookies_list = result.get("result", {}).get("cookies", [])
-            new_cookies: dict[str, str] = {}
-            for cookie in cookies_list:
-                domain = cookie.get("domain", "")
-                name = cookie.get("name", "")
-                value = cookie.get("value", "")
-                if "google.com" in domain and name in self.COOKIE_KEYS and value:
-                    new_cookies[name] = value
+            new_cookies = self._filter_gemini_cookies(cookies_list)
 
             if not new_cookies.get("__Secure-1PSID"):
                 logger.warning("[GeminiWeb] CDP returned cookies but __Secure-1PSID not found among google.com cookies")
                 return False
 
             self._cookies = new_cookies
+            self._at_token = None
+            if self._http_client is not None:
+                try:
+                    self._http_client.cookies.clear()
+                except Exception:
+                    pass
             logger.info("[GeminiWeb] Successfully extracted %d cookies from browser via CDP", len(new_cookies))
 
             # 3. Connect to open Gemini tab if available to grab live AT token, f.sid, and bl
@@ -1491,10 +1609,43 @@ class GeminiWebSession(AccountSession):
             logger.warning("[GeminiWeb] CDP cookie extraction failed: %s", e)
             return False
 
+    @classmethod
+    def _filter_gemini_cookies(cls, cookies_list: list[dict[str, Any]]) -> dict[str, str]:
+        """
+        Selects only cookies valid for https://gemini.google.com/ (path == "/").
+        Prefers exact host cookies (gemini.google.com) over root .google.com cookies,
+        and ignores unrelated subdomains such as mail.google.com, docs.google.com,
+        contacts.google.com, or work.fife.usercontent.google.com.
+        """
+        host_only_keys = {"OSID", "__Secure-OSID", "COMPASS", "OTZ"}
+        root_cookies: dict[str, str] = {}
+        gemini_cookies: dict[str, str] = {}
+        for cookie in cookies_list:
+            domain = str(cookie.get("domain") or "").strip().lower()
+            path = str(cookie.get("path") or "/").strip()
+            name = str(cookie.get("name") or "").strip()
+            value = str(cookie.get("value") or "")
+            if not name or not value or name not in cls.COOKIE_KEYS:
+                continue
+            if path and path != "/":
+                continue
+            if domain in ("gemini.google.com", ".gemini.google.com"):
+                gemini_cookies[name] = value
+            elif domain in (".google.com", "google.com") and name not in host_only_keys:
+                root_cookies[name] = value
+        merged = dict(root_cookies)
+        merged.update(gemini_cookies)
+        return merged
+
     def set_cookies_manual(self, cookies: dict[str, str]) -> None:
         """Allows manually providing cookies when browser is not available."""
         self._cookies = dict(cookies)
         self._at_token = None
+        if self._http_client is not None:
+            try:
+                self._http_client.cookies.clear()
+            except Exception:
+                pass
         logger.info("[GeminiWeb] Cookies updated manually (%d keys)", len(cookies))
 
     def _update_cookies_from_response(self, response: Any) -> bool:
@@ -1592,6 +1743,7 @@ class GeminiWebSession(AccountSession):
                     logger.info("[GeminiWeb] Attempting cookie refresh via CDP (port %d)...", self.cdp_port)
                     if await self.refresh_cookies_from_browser(force=force):
                         await self._notify_token_refreshed()
+                        app_headers["Cookie"] = self._build_cookie_header()
                         # Retry /app with fresh cookies
                         retry_resp = await client.get(
                             app_url,
@@ -1727,8 +1879,8 @@ class GeminiWebSession(AccountSession):
         if self.is_guest:
             m = model_name.lower().strip()
             return "flash-lite" in m or m in ("gemini-2.0-flash-lite", "gemini-flash-lite", "flash-lite")
-        from agy_proxy.models import is_3p_model, normalize_model_name, is_gemini_web_model
-        if is_3p_model(model_name):
+        from agy_proxy.models import is_3p_model, is_aistudio_model, normalize_model_name, is_gemini_web_model
+        if is_3p_model(model_name) or is_aistudio_model(model_name):
             return False
         if is_gemini_web_model(model_name):
             return True
@@ -2162,7 +2314,7 @@ class GeminiWebSession(AccountSession):
                 "sec-fetch-site": "same-origin",
                 "x-goog-ext-525001261-jspb": json.dumps([
                     1, None, None, None, model_config["hash"], None, None, 0,
-                    [4, 5, 6, 8, 16, 19, 20, 4, 5, 6, 8, 16, 19, 20], None, None, 2, None, None,
+                    [4, 33, 22, 5, 6, 8, 16, 19, 20, 38, 41, 43, 52], None, None, 2, None, None,
                     model_config["model_id"], model_config["mode"], session_uuid,
                     [self._bl_token]
                 ]),
@@ -2171,10 +2323,6 @@ class GeminiWebSession(AccountSession):
                 "x-goog-ext-73010990-jspb": "[0,0,0]",
                 "x-same-domain": "1",
             }
-            sapisid_auth = self.get_sapisid_hash(self.GEMINI_WEB_BASE)
-            if sapisid_auth:
-                headers["Authorization"] = sapisid_auth
-                headers["X-Origin"] = self.GEMINI_WEB_BASE
             if self.auth_user > 0:
                 headers["X-Goog-AuthUser"] = str(self.auth_user)
 
@@ -2193,12 +2341,19 @@ class GeminiWebSession(AccountSession):
                         await self._notify_token_refreshed()
 
                     if response.status_code in (401, 403):
+                        logger.debug(
+                            "[GeminiWeb] Auth HTTP %d (auth_user=%d, cookies=%d, has_osid=%s, has_1psidts=%s)",
+                            response.status_code,
+                            self.auth_user,
+                            len(self._cookies),
+                            "__Secure-OSID" in self._cookies or "OSID" in self._cookies,
+                            "__Secure-1PSIDTS" in self._cookies,
+                        )
                         if self.cdp_port and attempt < 2:
                             logger.info("[GeminiWeb] Got %d auth error, attempting CDP refresh (port %d)...", response.status_code, self.cdp_port)
                             if await self.refresh_cookies_from_browser():
                                 await self._notify_token_refreshed()
-                                self._at_token = None
-                                continue  # Retry with refreshed cookies
+                                continue  # Retry with refreshed cookies & freshly extracted AT token
                         yield {"type": "error", "message": f"Auth error ({response.status_code}) — cookies expired. Re-login to Gemini in browser."}
                         return
 
@@ -2596,6 +2751,9 @@ class GeminiWebSession(AccountSession):
             t = text.lower()
             if "flash-lite" in t or "3.5 flash-lite" in t:
                 found_hashes["gemini-3.5-flash-lite"] = h
+            elif any(x in t for x in ("helium", "helium4p0")):
+                found_hashes["gemini-helium"] = h
+                found_hashes.setdefault("gemini-3.8-flash", h)
             elif "flash" in t or "3.8 flash" in t:
                 found_hashes["gemini-3.8-flash"] = h
             elif "pro" in t or "3.1 pro" in t:

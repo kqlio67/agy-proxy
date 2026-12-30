@@ -1397,8 +1397,8 @@ class TestModularConvertersPackage(unittest.TestCase):
         payload_anth = anthropic_to_cloudcode_payload(req_anth, project_id="p-123")
         self.assertIn("safetySettings", payload_anth["request"])
         categories = {s["category"]: s["threshold"] for s in payload_anth["request"]["safetySettings"]}
-        self.assertEqual(categories.get("HARM_CATEGORY_DANGEROUS_CONTENT"), "BLOCK_NONE")
-        self.assertEqual(categories.get("HARM_CATEGORY_HARASSMENT"), "BLOCK_NONE")
+        self.assertIn(categories.get("HARM_CATEGORY_DANGEROUS_CONTENT"), {"BLOCK_NONE", "OFF"})
+        self.assertIn(categories.get("HARM_CATEGORY_HARASSMENT"), {"BLOCK_NONE", "OFF"})
 
         req_oai = OpenAIChatRequest(
             model="gemini-3.8-flash-high",
@@ -1407,7 +1407,7 @@ class TestModularConvertersPackage(unittest.TestCase):
         payload_oai = openai_to_cloudcode_payload(req_oai, project_id="p-123")
         self.assertIn("safetySettings", payload_oai["request"])
         oai_categories = {s["category"]: s["threshold"] for s in payload_oai["request"]["safetySettings"]}
-        self.assertEqual(oai_categories.get("HARM_CATEGORY_DANGEROUS_CONTENT"), "BLOCK_NONE")
+        self.assertIn(oai_categories.get("HARM_CATEGORY_DANGEROUS_CONTENT"), {"BLOCK_NONE", "OFF"})
 
 
 if __name__ == "__main__":

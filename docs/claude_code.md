@@ -45,12 +45,13 @@ agy-proxy claude --danger
 Routes Claude Code requests through `agy-proxy` to Google CloudCode / Gemini endpoints.
 
 ```bash
-# Default recommended model (gemini-3.8-flash-high):
+# Default recommended model (gemini-helium-medium):
 agy-proxy claude
 
 # Specific model variants:
-agy-proxy claude -m gemini-4-neon-high
-agy-proxy claude -m gemini-4-hydrogen-high
+agy-proxy claude -m gemini-helium-medium
+agy-proxy claude -m gemini-4-neon-medium
+agy-proxy claude -m gemini-4-hydrogen-medium
 agy-proxy claude -m claude-sonnet-4-6
 agy-proxy claude -m claude-opus-4-6-thinking
 agy-proxy claude -m gemini-3.8-pro

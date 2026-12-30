@@ -1,0 +1,287 @@
+<div id="tabContent-playground" class="hidden space-y-4">
+
+    <!-- Mobile Segmented View Switcher (lg:hidden) -->
+    <div class="flex lg:hidden items-center justify-center p-1 cortex-pg-well rounded-xl max-w-xs mx-auto text-xs font-semibold">
+      <button type="button" onclick="setPlaygroundMobileView('chat')" id="pgmViewChatBtn" class="flex-1 py-1.5 rounded-lg bg-indigo-600/40 text-indigo-200 border border-indigo-500/40 shadow-sm flex items-center justify-center gap-1.5 transition">
+        <i class="fa-solid fa-comments text-[11px]"></i>
+        <span>Chat</span>
+      </button>
+      <button type="button" onclick="setPlaygroundMobileView('settings')" id="pgmViewSettingsBtn" class="flex-1 py-1.5 rounded-lg text-slate-400 hover:text-white flex items-center justify-center gap-1.5 transition">
+        <i class="fa-solid fa-sliders text-[11px]"></i>
+        <span>Settings &amp; Models</span>
+      </button>
+    </div>
+
+    <!-- Playground & Models Split Workspace (Cortex AI Dark Glassmorphic) -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 cortex-pg-grid" id="playground">
+
+      <!-- Left Column: Controls & Model Catalog -->
+      <div id="playgroundControlsCol" class="hidden lg:flex lg:col-span-1 flex-col gap-4 lg:h-[740px]" style="min-height:0">
+
+        <!-- Config Panel -->
+        <div class="p-4 rounded-2xl cortex-pg-panel space-y-3.5 relative overflow-hidden shrink-0">
+          <div class="absolute inset-x-0 top-0 h-[1px] cortex-violet-line pointer-events-none"></div>
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+              <i class="fa-solid fa-sliders cortex-violet-text text-xs"></i>
+              <span>Playground Settings</span>
+            </h2>
+            <span class="text-[10px] font-mono px-2 py-0.5 rounded-full cortex-violet-pill" id="selectedAccountTypeBadge">Auto Pool</span>
+          </div>
+
+          <div class="space-y-3 text-xs">
+            <div>
+              <label for="playgroundAccountSelect" class="block text-[11px] font-medium text-zinc-400 mb-1">Target Account / Session</label>
+              <select id="playgroundAccountSelect" onchange="onPlaygroundAccountChange()" class="w-full cortex-pg-input rounded-xl px-3 py-2 text-xs text-white font-mono">
+                <option value="">⚡ Auto (Intelligent Pool Rotation)</option>
+              </select>
+              <div id="accountHintBox" class="hidden mt-1.5 p-2 rounded-lg cortex-pg-well text-[11px] text-zinc-400"></div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label for="modelSelect" class="block text-[11px] font-medium text-zinc-400">Target Model</label>
+                <button type="button" onclick="openModelPickerModal()" class="text-[10px] px-2 py-0.5 rounded-full cortex-violet-pill hover:opacity-90 flex items-center gap-1 transition" title="Open company-grouped searchable model picker">
+                  <i class="fa-solid fa-layer-group text-[9px]"></i>
+                  <span>Browse</span>
+                </button>
+              </div>
+              <select id="modelSelect" onchange="onPlaygroundModelChange()" class="w-full cortex-pg-input rounded-xl px-3 py-2 text-xs text-white font-mono">
+                <option value="gemini-helium-medium" selected>gemini-helium-medium (Default · Thinking Medium)</option>
+                <option value="gemini-helium-high">gemini-helium-high (Thinking High)</option>
+                <option value="gemini-helium-low">gemini-helium-low (Fast)</option>
+                <option value="gemini-helium-xhigh">gemini-helium-xhigh (Extra High)</option>
+                <option value="gemini-4-neon-medium">gemini-4-neon-medium (Flagship Medium · New)</option>
+                <option value="gemini-4-neon-high">gemini-4-neon-high (Thinking High · New)</option>
+                <option value="gemini-4-neon-xhigh">gemini-4-neon-xhigh (Extra High · New)</option>
+                <option value="gemini-4-carbon-medium">gemini-4-carbon-medium (Flagship Medium · New)</option>
+                <option value="gemini-4-carbon-high">gemini-4-carbon-high (Thinking High · New)</option>
+                <option value="gemini-4-carbon-low">gemini-4-carbon-low (Fast · New)</option>
+                <option value="gemini-4-hydrogen-medium">gemini-4-hydrogen-medium (Flagship · 256k Output · New)</option>
+                <option value="gemini-4-hydrogen-high">gemini-4-hydrogen-high (Thinking High · 256k · New)</option>
+                <option value="gemini-4-hydrogen-xhigh">gemini-4-hydrogen-xhigh (Thinking XHigh · 256k · New)</option>
+                <option value="gemini-pro-orchestrator-neon">gemini-pro-orchestrator-neon (Orchestrator Neon · New)</option>
+                <option value="gemini-pro-orchestrator">gemini-pro-orchestrator (Orchestrator Carbon · New)</option>
+                <option value="gemini-3.8-flash-tiered">gemini-3.8-flash-tiered (1M Context)</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fast Lite)</option>
+                <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Zero Thinking)</option>
+                <option value="claude-opus-5-5-medium">claude-opus-5-5-medium (New)</option>
+                <option value="claude-opus-5-5-high">claude-opus-5-5-high (New)</option>
+                <option value="claude-sonnet-5-5-medium">claude-sonnet-5-5-medium (New)</option>
+                <option value="claude-sonnet-5-5-high">claude-sonnet-5-5-high (New)</option>
+              </select>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between gap-1 mb-1">
+                <label for="systemPrompt" class="block text-[11px] font-medium text-zinc-400">System Prompt</label>
+                <div class="flex items-center gap-1">
+                  <button type="button" onclick="applySystemPreset('coding')" class="text-[10px] px-1.5 py-0.5 rounded-md glass-pill text-zinc-300 hover:text-white transition" title="Coding assistant preset">Code</button>
+                  <button type="button" onclick="applySystemPreset('concise')" class="text-[10px] px-1.5 py-0.5 rounded-md glass-pill text-zinc-300 hover:text-white transition" title="Concise answers preset">Short</button>
+                  <button type="button" onclick="applySystemPreset('clear')" class="text-[10px] px-1.5 py-0.5 rounded-md glass-pill text-zinc-400 hover:text-rose-300 transition" title="Clear system prompt">×</button>
+                </div>
+              </div>
+              <textarea id="systemPrompt" rows="2" placeholder="You are a helpful coding assistant..." oninput="savePlaygroundPrefs()" class="w-full cortex-pg-input rounded-xl px-3 py-2 text-xs text-white placeholder-slate-400 custom-scrollbar resize-none"></textarea>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label for="tempSlider" class="text-[11px] font-medium text-zinc-400">Temp</label>
+                  <span id="tempVal" class="text-[11px] font-mono cortex-violet-text font-semibold">0.7</span>
+                </div>
+                <input type="range" id="tempSlider" min="0" max="2" step="0.1" value="0.7" class="w-full accent-indigo-500 h-1.5" oninput="document.getElementById('tempVal').innerText=this.value;savePlaygroundPrefs()">
+              </div>
+              <div>
+                <label for="maxTokens" class="block text-[11px] font-medium text-zinc-400 mb-1">Max Tokens</label>
+                <input type="number" id="maxTokens" value="2048" oninput="savePlaygroundPrefs()" class="w-full cortex-pg-input rounded-lg px-2.5 py-1 text-xs text-white font-mono">
+              </div>
+            </div>
+
+            <div class="pt-2.5 flex items-center justify-between border-t border-white/[0.06]">
+              <label class="text-xs font-medium text-zinc-300 flex items-center cursor-pointer gap-2">
+                <input type="checkbox" id="streamToggle" checked onchange="savePlaygroundPrefs()" class="accent-indigo-500 rounded">
+                <span>Stream (SSE)</span>
+              </label>
+              <span class="text-[10px] font-mono text-emerald-400" id="pgStreamStatus">SSE enabled</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Available Models Catalog -->
+        <div class="p-4 rounded-2xl cortex-pg-panel space-y-2.5 flex-1 flex flex-col relative overflow-hidden" style="min-height:260px">
+          <div class="absolute inset-x-0 top-0 h-[1px] cortex-violet-line pointer-events-none"></div>
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+              <i class="fa-solid fa-cubes text-purple-400 text-xs"></i>
+              <span>Model Catalog</span>
+            </h2>
+            <span class="text-[10px] font-mono text-zinc-400 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08]" id="modelCount">0 models</span>
+          </div>
+
+          <div class="relative">
+            <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-[11px] text-slate-400 pointer-events-none"></i>
+            <input
+              type="text"
+              id="modelSearchInput"
+              placeholder="Filter models (claude, gpt, flash)..."
+              class="w-full cortex-pg-input rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-400 font-mono"
+              oninput="filterModelCatalog()"
+            >
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1 py-0.5" id="modelCompanyFilterTrack"></div>
+
+          <div class="space-y-2 overflow-y-auto pr-1 custom-scrollbar flex-1" style="min-height:0" id="modelList">
+            <div class="text-center py-8 text-slate-400 text-xs">Loading model catalog...</div>
+          </div>
+        </div>
+
+      </div> <!-- End Left Column -->
+
+      <!-- Right Column: Interactive Chat Interface -->
+      <div id="playgroundChatCol" class="flex lg:flex lg:col-span-2 flex-col h-[540px] sm:h-[620px] lg:h-[740px] rounded-2xl cortex-pg-panel overflow-hidden relative min-w-0">
+        <div class="absolute inset-x-0 top-0 h-[1px] cortex-violet-line pointer-events-none"></div>
+
+        <!-- Chat Header (clean 2-row layout: actions never clip title or model badges) -->
+        <div class="px-3.5 sm:px-5 py-2.5 border-b border-white/[0.07] bg-white/[0.015] space-y-2">
+          <!-- Row 1: Title & Action Toolbar -->
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <div class="w-7 h-7 rounded-lg cortex-brand-icon flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-comments text-white text-[11px]"></i>
+              </div>
+              <span class="font-semibold text-xs sm:text-sm text-white whitespace-nowrap">Live Playground</span>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="pgFocusBtn" onclick="togglePlaygroundFocus()" class="hidden lg:inline-flex corp-btn corp-btn-secondary px-2 h-7" title="Toggle wide focus mode">
+                <i class="fa-solid fa-expand text-[10px]" id="pgFocusIcon"></i>
+              </button>
+              <button type="button" onclick="copyLastAssistantMessage()" class="corp-btn corp-btn-secondary px-2 h-7" title="Copy last assistant response">
+                <i class="fa-regular fa-copy text-[10px]"></i>
+              </button>
+              <button type="button" onclick="exportChatMarkdown()" class="corp-btn corp-btn-secondary px-2 h-7" title="Export chat as Markdown">
+                <i class="fa-solid fa-download text-[10px]"></i>
+              </button>
+              <button type="button" onclick="clearChat()" class="corp-btn corp-btn-secondary px-2.5 h-7 hover:text-rose-300" title="Clear conversation">
+                <i class="fa-solid fa-trash-can text-[10px]"></i>
+                <span class="hidden sm:inline">Clear</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 2: Active Model / Route Pills & Live Generation Stats -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+              <button type="button" class="text-[10px] sm:text-[11px] font-mono cortex-violet-pill px-2.5 py-0.5 rounded-full cursor-pointer hover:opacity-90 transition inline-flex items-center gap-1.5 min-w-0" style="max-width:260px" id="activeModelBadgeBtn" onclick="openModelPickerModal()" title="Click to browse & switch model by company">
+                <span id="activeModelBadge" class="truncate">gemini-helium-medium</span>
+                <i class="fa-solid fa-chevron-down text-[9px] opacity-75 shrink-0"></i>
+              </button>
+              <span class="text-[10px] sm:text-[11px] font-mono text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/25 truncate" style="max-width:200px" id="activeAccountBadge">Route: Auto Pool</span>
+            </div>
+            <div class="text-[10px] sm:text-[11px] text-slate-400 font-mono whitespace-nowrap" id="tokenUsageBadge"></div>
+          </div>
+        </div>
+
+        <!-- Chat Messages Container -->
+        <div class="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 custom-scrollbar min-w-0 cortex-pg-canvas" id="chatContainer">
+          <div class="text-center py-10 sm:py-16 text-zinc-400">
+            <div class="w-12 h-12 sm:w-14 sm:h-14 mx-auto rounded-2xl cortex-brand-icon flex items-center justify-center mb-4">
+              <i class="fa-solid fa-wand-magic-sparkles text-lg sm:text-xl text-white"></i>
+            </div>
+            <p class="text-sm sm:text-base font-semibold text-white tracking-tight">Start chatting with agy-proxy</p>
+            <p class="text-xs text-zinc-400 mt-1.5 max-w-md mx-auto px-4">Automatic multi-account rotation, thought chain extraction, and context compaction are active.</p>
+            <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-lg mx-auto px-4 text-left">
+              <button type="button" onclick="useStarterPrompt('Explain the difference between Go goroutines and OS threads concisely with a small code example.')" class="cortex-pg-starter">
+                <span class="text-amber-300 text-xs">⚡</span>
+                <span class="text-xs font-medium text-slate-200">Go goroutines vs OS threads</span>
+              </button>
+              <button type="button" onclick="useStarterPrompt('Write a clean Python pytest unit test for a FastAPI endpoint returning JSON.')" class="cortex-pg-starter">
+                <span class="text-emerald-300 text-xs">🧪</span>
+                <span class="text-xs font-medium text-slate-200">FastAPI pytest unit test</span>
+              </button>
+              <button type="button" onclick="useStarterPrompt('Give me a quick regex to validate ISO 8601 dates and explain each part.')" class="cortex-pg-starter">
+                <span class="text-sky-300 text-xs">🔍</span>
+                <span class="text-xs font-medium text-slate-200">ISO 8601 regex breakdown</span>
+              </button>
+              <button type="button" onclick="useStarterPrompt('Generate a clean minimal cyberpunk neon city wallpaper at night.')" class="cortex-pg-starter">
+                <span class="text-purple-300 text-xs">🎨</span>
+                <span class="text-xs font-medium text-slate-200">Minimal neon city prompt</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chat Input Composer -->
+        <div class="p-3 sm:p-4 border-t border-white/[0.07] bg-black/30 space-y-2.5">
+          <!-- Mode Switcher & Vision Attachment Bar -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex items-center rounded-xl cortex-pg-well p-0.5 text-[11px]">
+              <button type="button" id="pgModeText" onclick="setPlaygroundMode('text')" class="px-2.5 py-1 rounded-lg bg-indigo-500/30 text-indigo-200 font-medium transition flex items-center gap-1.5">
+                <i class="fa-solid fa-font text-[10px]"></i><span>Text</span>
+              </button>
+              <button type="button" id="pgModeVision" onclick="setPlaygroundMode('vision')" class="px-2.5 py-1 rounded-lg text-zinc-400 hover:text-slate-200 font-medium transition flex items-center gap-1.5">
+                <i class="fa-solid fa-eye text-[10px]"></i><span>Vision</span>
+              </button>
+              <button type="button" id="pgModeImage" onclick="setPlaygroundMode('image')" class="px-2.5 py-1 rounded-lg text-zinc-400 hover:text-slate-200 font-medium transition flex items-center gap-1.5">
+                <i class="fa-solid fa-image text-[10px]"></i><span>Image / GIF</span>
+              </button>
+            </div>
+            <div class="flex items-center gap-2">
+              <input type="file" id="playgroundImageInput" accept="image/*" class="hidden" onchange="handlePlaygroundImageSelect(event)" />
+              <button type="button" id="pgAttachImageBtn" onclick="document.getElementById('playgroundImageInput').click()" class="corp-btn corp-btn-secondary h-7 px-2.5 text-[11px]" title="Attach image for Vision test">
+                <i class="fa-solid fa-paperclip text-[10px] cortex-violet-text"></i><span>Attach Image</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Attached Image Preview -->
+          <div id="playgroundImagePreviewBar" class="hidden flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl cortex-pg-well border border-indigo-500/30">
+            <img id="playgroundImagePreviewThumb" src="" alt="Attached" class="w-10 h-10 object-cover rounded-lg border border-white/10" />
+            <span id="playgroundImagePreviewName" class="text-[11px] font-mono text-zinc-300 truncate flex-1"></span>
+            <button type="button" onclick="clearPlaygroundImage()" class="text-xs text-zinc-400 hover:text-rose-400 px-1.5 py-0.5" title="Remove image">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+
+          <!-- Input Row -->
+          <form onsubmit="sendMessage(event)" class="flex gap-2 sm:gap-2.5" style="align-items:flex-end">
+            <textarea
+              id="userInput"
+              rows="2"
+              placeholder="Ask anything or paste/drop an image (Enter to send, Shift+Enter for newline)..."
+              class="flex-1 cortex-pg-input rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-slate-400 custom-scrollbar resize-none"
+              onkeydown="if(event.key === 'Enter' && !event.shiftKey){ event.preventDefault(); sendMessage(event); }"
+              onpaste="handlePlaygroundPaste(event)"
+              ondragover="event.preventDefault();this.classList.add('border-indigo-400')"
+              ondragleave="this.classList.remove('border-indigo-400')"
+              ondrop="handlePlaygroundDrop(event)"
+            ></textarea>
+            <button
+              type="button"
+              id="stopGenBtn"
+              onclick="stopPlaygroundGeneration()"
+              style="height:52px"
+              class="hidden px-4 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white font-medium flex items-center justify-center transition shrink-0 active:scale-95"
+              title="Stop generation"
+            >
+              <i class="fa-solid fa-stop text-sm"></i>
+            </button>
+            <button
+              type="submit"
+              id="sendBtn"
+              style="height:52px"
+              class="px-4 sm:px-5 rounded-xl cortex-pg-send text-white font-medium flex items-center justify-center transition disabled:opacity-50 shrink-0 active:scale-95"
+              title="Send message"
+            >
+              <i class="fa-solid fa-paper-plane text-sm" id="sendIcon"></i>
+            </button>
+          </form>
+        </div>
+
+      </div> <!-- End Right Column -->
+
+    </div> <!-- End #playground Grid -->
+
+  </div>

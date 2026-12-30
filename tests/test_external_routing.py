@@ -284,3 +284,178 @@ class TestExternalRouting(unittest.IsolatedAsyncioTestCase):
         # 2. Native model "gemini-4-argon-high" must NOT resolve to external provider
         resolved_native = external_provider_manager.resolve_model("gemini-4-argon-high")
         assert resolved_native is None
+
+    async def test_external_provider_thinking_effort_suffixes_and_isolation(self):
+        # Register a thinking-capable OpenAI-compat provider and a direct Anthropic provider
+        ds_cfg = ExternalProviderConfig(
+            id="deepseek",
+            name="DeepSeek Provider",
+            provider_type="openai_compatible",
+            base_url="https://api.deepseek.com/v1",
+            models=[ExternalModelConfig(id="deepseek-r1", name="DeepSeek R1", supports_thinking=True)],
+        )
+        anth_cfg = ExternalProviderConfig(
+            id="anthropic-direct",
+            name="Anthropic Direct",
+            provider_type="anthropic",
+            base_url="https://api.anthropic.com/v1",
+            models=[ExternalModelConfig(id="claude-sonnet-4", name="Claude Sonnet 4", supports_thinking=True)],
+        )
+        external_provider_manager.add_or_update_provider(ds_cfg)
+        external_provider_manager.add_or_update_provider(anth_cfg)
+
+        # Resolve with effort suffix (both prefixed and unprefixed)
+        res_ds = external_provider_manager.resolve_model_with_effort("deepseek/deepseek-r1-high")
+        assert res_ds is not None
+        assert res_ds[0].id == "deepseek"
+        assert res_ds[1] == "deepseek-r1"
+        assert res_ds[3] == "high"
+
+        res_ds_low = external_provider_manager.resolve_model_with_effort("deepseek-r1-low")
+        assert res_ds_low is not None
+        assert res_ds_low[1] == "deepseek-r1"
+        assert res_ds_low[3] == "low"
+
+        # AI Studio and Gemini Web models must NEVER resolve to external providers
+        assert external_provider_manager.resolve_model_with_effort("aistudio/gemini-helium-high") is None
+        assert external_provider_manager.resolve_model_with_effort("gemini-4-neon-web-high") is None
+
+        # Thinking variants appear in get_all_active_models(include_thinking_variants=True)
+        catalog = external_provider_manager.get_all_active_models(include_thinking_variants=True)
+        ids = {e["id"] for e in catalog}
+        for variant in (
+            "deepseek/deepseek-r1",
+            "deepseek/deepseek-r1-low",
+            "deepseek/deepseek-r1-medium",
+            "deepseek/deepseek-r1-high",
+            "deepseek/deepseek-r1-xhigh",
+            "anthropic-direct/claude-sonnet-4-medium",
+        ):
+            assert variant in ids, f"Missing external variant {variant}"
+
+        # /v1/chat/completions injects reasoning_effort onto OpenAI-compat payload
+        captured = {}
+        mock_ds = MagicMock()
+        mock_ds.id = "deepseek"
+        mock_ds.name = "DeepSeek Provider"
+
+        async def _fake_chat(payload):
+            captured.update(payload)
+            return {
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            }
+
+        mock_ds.chat_completion = _fake_chat
+        external_provider_manager._instances["deepseek"] = mock_ds
+
+        resp = await self.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "deepseek/deepseek-r1-xhigh",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": False,
+            },
+            headers={"Authorization": "Bearer dummy"},
+        )
+        assert resp.status_code == 200
+        assert captured["model"] == "deepseek-r1"
+        assert captured["reasoning_effort"] == "high"
+
+        # AnthropicProvider converts reasoning_effort into thinking.budget_tokens
+        from agy_proxy.providers.anthropic import AnthropicProvider
+        anth_prov = AnthropicProvider(anth_cfg)
+        anth_payload = anth_prov._convert_openai_to_anthropic_payload({
+            "model": "claude-sonnet-4",
+            "messages": [{"role": "user", "content": "think"}],
+            "reasoning_effort": "medium",
+            "temperature": 0.5,
+            "max_tokens": 1000,
+        })
+        assert anth_payload["thinking"] == {"type": "enabled", "budget_tokens": 8192}
+        assert anth_payload["max_tokens"] >= 8192 + 4096
+        assert "temperature" not in anth_payload
+
+        # /v1/models advertises external thinking variants
+        m_resp = await self.client.get("/v1/models", headers={"Authorization": "Bearer dummy"})
+        assert m_resp.status_code == 200
+        m_ids = {m["id"] for m in m_resp.json()["data"]}
+        assert "deepseek/deepseek-r1-high" in m_ids
+        assert "deepseek/deepseek-r1-low" in m_ids
+
+    async def test_external_web_providers_not_hijacked_by_gemini_web(self):
+        """External web providers (deepseek-web/*, chatgpt-web/*, mistral-web/*) must never route to Gemini Web Browser."""
+        from agy_proxy.models import is_gemini_web_model, get_or_assign_model_placeholder
+
+        # 1. is_gemini_web_model strict slash isolation
+        assert is_gemini_web_model("deepseek-web/deepseek-flash") is False
+        assert is_gemini_web_model("deepseek-web/deepseek-v4-pro") is False
+        assert is_gemini_web_model("chatgpt-web/gpt-5") is False
+        assert is_gemini_web_model("chatgpt-web-guest/gpt-5-thinking-mini") is False
+        assert is_gemini_web_model("mistral-web/glm-5.3") is False
+        assert is_gemini_web_model("gemini-4-neon-web-medium") is True
+        assert is_gemini_web_model("gemini-helium-web-medium") is True
+        assert is_gemini_web_model("MODEL_PLACEHOLDER_M513") is True
+
+        # 2. Placeholder enum mapped to deepseek-web/deepseek-flash routes to DeepSeek Web, never Gemini Web
+        ds_cfg = ExternalProviderConfig(
+            id="deepseek-web",
+            name="DeepSeek Web",
+            provider_type="deepseek_web",
+            base_url="https://chat.deepseek.com/api/v0",
+            api_key="dummy-ds-tok",
+            enabled=True,
+            models=[
+                ExternalModelConfig(id="deepseek-flash", display_name="DeepSeek Flash", supports_thinking=False, enabled=True),
+            ],
+        )
+        external_provider_manager.add_or_update_provider(ds_cfg)
+        ph, _ = get_or_assign_model_placeholder("deepseek-web/deepseek-flash", "DeepSeek Flash")
+
+        captured = {}
+
+        class _FakeDS:
+            id = "deepseek-web"
+            name = "DeepSeek Web"
+            enabled = True
+            config = ds_cfg
+
+            async def chat_completion(self, payload):
+                captured["model"] = payload["model"]
+                return {
+                    "id": "chatcmpl-test",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": payload["model"],
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }
+
+        external_provider_manager._instances["deepseek-web"] = _FakeDS()
+        resp = await self.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": ph,
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": False,
+            },
+            headers={"Authorization": "Bearer dummy"},
+        )
+        assert resp.status_code == 200
+        assert captured.get("model") == "deepseek-flash"
+
+        # 3. Disabled external provider fails fast with 503 instead of leaking to Gemini Web / OAuth
+        external_provider_manager.toggle_provider("deepseek-web", enabled=False)
+        resp_disabled = await self.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "deepseek-web/deepseek-flash",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": False,
+            },
+            headers={"Authorization": "Bearer dummy"},
+        )
+        assert resp_disabled.status_code == 503
+        assert "disabled" in resp_disabled.json()["error"]["message"].lower()

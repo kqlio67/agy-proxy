@@ -13,7 +13,7 @@
  */
 
 const DEFAULT_USER_AGENT =
-  "antigravity/hub/2.41.1 (aidev_client; os_type=linux; arch=amd64; cl=1044616450)";
+  "antigravity/hub/2.43.1 (aidev_client; os_type=linux; arch=amd64; cl=1051944599)";
 
 const DEFAULT_MODEL = "gemini-4-hydrogen-high";
 
@@ -140,6 +140,17 @@ const VALID_CLOUDCODE_MODELS = new Set([
 ]);
 
 const MODEL_ALIASES = {
+  // Gemini Helium
+  "gemini-helium": "gemini-helium-high",
+  "gemini-helium-high": "gemini-helium-high",
+  "gemini-helium-medium": "gemini-helium-medium",
+  "gemini-helium-low": "gemini-helium-low",
+  "gemini-helium-xhigh": "gemini-helium-xhigh",
+  "gemini-helium-tiered-high": "gemini-helium-tiered-high",
+  "gemini-helium-tiered-xhigh": "gemini-helium-tiered-xhigh",
+  "gemini-helium-disabled": "gemini-helium-high",
+  "helium": "gemini-helium-high",
+
   // Gemini 4 Neon
   "gemini-4-neon": "gemini-4-neon",
   "gemini-4-neon-medium": "gemini-4-neon-medium",
@@ -296,6 +307,16 @@ const MODEL_ALIASES = {
   "gemini-4-neon-spark": "gemini-4-neon-web-spark",
   "gemini-4-neon-task": "gemini-4-neon-web-spark",
   "spark-neon": "gemini-4-neon-web-spark",
+  "gemini-helium-spark": "gemini-helium-web-spark",
+  "gemini-helium-task": "gemini-helium-web-spark",
+  "gemini-helium-web": "gemini-helium-web-medium",
+  "gemini-helium-web-high": "gemini-helium-web-high",
+  "gemini-helium-web-low": "gemini-helium-web-low",
+  "gemini-helium-web-medium": "gemini-helium-web-medium",
+  "gemini-helium-web-spark": "gemini-helium-web-spark",
+  "gemini-helium-web-task": "gemini-helium-web-spark",
+  "gemini-helium-web-xhigh": "gemini-helium-web-xhigh",
+  "spark-helium": "gemini-helium-web-spark",
   "gemini-4-carbon-web": "gemini-4-carbon-web-medium",
   "gemini-4-carbon-web-high": "gemini-4-carbon-web-high",
   "gemini-4-carbon-web-medium": "gemini-4-carbon-web-medium",

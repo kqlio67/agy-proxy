@@ -42,7 +42,7 @@ logger = logging.getLogger("agy_proxy.providers.chatgpt_web")
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/133.0.0.0 Safari/537.36"
+    "Chrome/159.0.0.0 Safari/537.36"
 )
 
 # Fallback Turnstile placeholder token when running in automated/headless mode
@@ -153,6 +153,44 @@ def generate_proof_token(
 
     fallback_base = base64.b64encode(f'"{seed}"'.encode("utf-8")).decode("utf-8")
     return "gAAAAABwQ8Lk5FbGpA2NcR9dShT6gYjU7VxZ4D" + fallback_base + suffix
+
+
+def generate_sentinel_config_token(user_agent: str = DEFAULT_USER_AGENT) -> str:
+    """
+    Builds the 25-element browser config token ('gAAAAAC...') sent as {"p": ...}
+    to POST /backend-api/sentinel/chat-requirements/prepare.
+    """
+    now_utc = datetime.now(timezone.utc)
+    parse_time = now_utc.strftime("%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)")
+    config = [
+        3369,
+        parse_time,
+        4093378560,
+        1,
+        user_agent,
+        None,
+        "b71031ad9e1c788ce8f31e4f18f8c3038eae5f80",
+        "en-US",
+        "en-US,en",
+        round(random.uniform(2.5, 4.5), 1),
+        "deviceMemory−8",
+        "location",
+        "onappinstalled",
+        round(random.uniform(1000.0, 20000.0), 1),
+        str(uuid.uuid4()),
+        "",
+        2,
+        round(time.time() * 1000, 1),
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]
+    encoded = base64.b64encode(json.dumps(config, separators=(",", ":")).encode("utf-8")).decode("utf-8")
+    return "gAAAAAC" + encoded
 
 
 def extract_chatgpt_token_from_har(raw_or_path: str | dict[str, Any]) -> tuple[str | None, str | None, str | None]:
@@ -275,6 +313,8 @@ class ChatGPTWebProvider(BaseExternalProvider):
         self._sec_ch_ua = cfg_headers.get("sec-ch-ua")
         self._sec_ch_ua_mobile = cfg_headers.get("sec-ch-ua-mobile")
         self._sec_ch_ua_platform = cfg_headers.get("sec-ch-ua-platform")
+        self._client_session_id = str(uuid.uuid4())
+        self._client_session_start_ts = int(time.time() * 1000)
         if not self.base_url.endswith("/backend-api"):
             self.base_url = "https://chatgpt.com/backend-api"
         self._affinity_cache: dict[str, Any] | None = None
@@ -295,14 +335,23 @@ class ChatGPTWebProvider(BaseExternalProvider):
         sec_ch_ua = self._sec_ch_ua
         if not sec_ch_ua:
             m = re.search(r"Chrome/(\d+)", self.user_agent or "")
-            ver = m.group(1) if m else "133"
-            sec_ch_ua = f'"Not A(Brand";v="8", "Chromium";v="{ver}", "Google Chrome";v="{ver}"'
+            ver = m.group(1) if m else "159"
+            sec_ch_ua = f'"Google Chrome";v="{ver}", "Not/A)Brand";v="8", "Chromium";v="{ver}"'
         headers = {
             "User-Agent": self.user_agent,
             "Accept": "text/event-stream, application/json",
             "Accept-Language": "en-US,en;q=0.9",
             "Content-Type": "application/json",
             "oai-device-id": self.device_id,
+            "oai-did": self.device_id,
+            "oai-language": "en-US",
+            "oai-client-session": json.dumps(
+                {
+                    "client_session_id": self._client_session_id,
+                    "client_session_start_ts": self._client_session_start_ts,
+                },
+                separators=(",", ":"),
+            ),
             "origin": "https://chatgpt.com",
             "referer": "https://chatgpt.com/",
             "sec-ch-ua": sec_ch_ua,
@@ -311,6 +360,9 @@ class ChatGPTWebProvider(BaseExternalProvider):
             "sec-fetch-dest": "empty",
             "sec-fetch-mode": "cors",
             "sec-fetch-site": "same-origin",
+            "x-openai-image-gen-result": "1",
+            "x-openai-web-frontend": "codex_webview",
+            "x-openai-codex-window-type": "browser",
         }
         if token and not self.is_anonymous:
             headers["Authorization"] = f"Bearer {token}"
@@ -337,15 +389,36 @@ class ChatGPTWebProvider(BaseExternalProvider):
                                 slug = str(item.get("slug") or item.get("id") or "").strip()
                                 if not slug or slug in seen:
                                     continue
+                                tags = [str(t).lower() for t in (item.get("tags") or [])]
+                                if "hidden" in tags or slug.startswith("chatgpt_alpha_model_"):
+                                    continue
                                 seen.add(slug)
                                 title = str(item.get("title") or slug).strip()
                                 max_tok = int(item.get("max_tokens") or 128000)
-                                tags = [str(t).lower() for t in (item.get("tags") or [])]
-                                is_think = any(k in slug.lower() or k in title.lower() for k in ("think", "reason", "o3", "o4", "sol", "astra")) or "reasoning" in tags
+                                reasoning_type = str(item.get("reasoning_type") or "").lower()
+                                thinking_efforts = item.get("thinking_efforts") or []
+                                is_think = (
+                                    reasoning_type == "reasoning"
+                                    or bool(item.get("configurable_thinking_effort"))
+                                    or bool(thinking_efforts)
+                                    or "-t-" in slug.lower()
+                                    or any(k in slug.lower() or k in title.lower() for k in ("think", "reason", "o3", "o4", "sol", "astra"))
+                                    or "reasoning" in tags
+                                )
+                                if slug.endswith("-t-mini-mini"):
+                                    display_name = f"{title} Thinking Mini Lite (Web)"
+                                elif slug.endswith("-t-mini"):
+                                    display_name = f"{title} Thinking Mini (Web)"
+                                elif slug.endswith("-mini") and "mini" not in title.lower():
+                                    display_name = f"{title} Mini (Web)"
+                                elif slug.endswith("-wm") and "work" not in title.lower():
+                                    display_name = f"{title} Work Mode (Web)"
+                                else:
+                                    display_name = f"{title} (Web)"
                                 discovered.append(
                                     ExternalModelConfig(
                                         id=slug,
-                                        display_name=f"{title} (Web)",
+                                        display_name=display_name,
                                         context_window=max_tok,
                                         supports_thinking=is_think,
                                     )
@@ -357,11 +430,17 @@ class ChatGPTWebProvider(BaseExternalProvider):
 
         base_free = [
             ExternalModelConfig(id="auto", display_name="Auto (Web · Default)"),
+            ExternalModelConfig(id="gpt-6", display_name="GPT-6 (Web · Instant)"),
+            ExternalModelConfig(id="gpt-6-t-mini", display_name="GPT-6 Thinking Mini (Web Reasoning)", context_window=262144, supports_thinking=True),
+            ExternalModelConfig(id="gpt-6-mini", display_name="GPT-6 Mini (Web)"),
             ExternalModelConfig(id="gpt-6-luna", display_name="GPT-6 Luna (Web)"),
             ExternalModelConfig(id="gpt-5-thinking-mini", display_name="GPT-5 Thinking Mini (Web Reasoning)", supports_thinking=True),
         ]
         if not self.is_anonymous:
             base_free.extend([
+                ExternalModelConfig(id="gpt-5.6-terra-wm", display_name="GPT-5.6 Terra Work Mode (Web)", context_window=262144, supports_thinking=True),
+                ExternalModelConfig(id="gpt-5.6-luna-wm", display_name="GPT-5.6 Luna Work Mode (Web)", context_window=262144, supports_thinking=True),
+                ExternalModelConfig(id="gpt-5-6-t-mini", display_name="GPT-5.6 Luna Thinking Mini (Web)", context_window=262144, supports_thinking=True),
                 ExternalModelConfig(id="gpt-6-sol", display_name="GPT-6 Sol (Web Plus / Pro)", supports_thinking=True),
                 ExternalModelConfig(id="gpt-6-astra", display_name="GPT-6 Astra (Web Plus / Pro)", supports_thinking=True),
             ])
@@ -371,19 +450,85 @@ class ChatGPTWebProvider(BaseExternalProvider):
         self, client: httpx.AsyncClient, is_octane: bool = False
     ) -> tuple[str | None, str | None]:
         """
-        Calls /sentinel/chat-requirements to fetch requirements token
-        and solves the Proof-of-Work challenge if required.
+        Fetches OpenAI Sentinel chat requirements token and solves Proof-of-Work.
+        For authenticated sessions, uses the 2-step /sentinel/chat-requirements/prepare
+        -> finalize flow with fallback to legacy /sentinel/chat-requirements.
         """
-        if is_octane:
-            req_url = "https://chatgpt.com/unauth-mweb/sentinel/chat-requirements/prepare"
-        else:
-            req_url = f"{self.base_url}/sentinel/chat-requirements"
-
-        payload = {"p": None}
         headers = self._get_headers()
 
+        if is_octane:
+            req_url = "https://chatgpt.com/unauth-mweb/sentinel/chat-requirements/prepare"
+            try:
+                resp = await client.post(req_url, json={"p": None}, headers=headers, timeout=10.0)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    chat_token = data.get("token") or data.get("prepare_token")
+                    pow_data = data.get("proofofwork") or {}
+                    pow_token = None
+                    if pow_data.get("required"):
+                        loop = asyncio.get_running_loop()
+                        pow_token = await loop.run_in_executor(
+                            None,
+                            generate_proof_token,
+                            True,
+                            pow_data.get("seed", ""),
+                            pow_data.get("difficulty", "0"),
+                            self.user_agent,
+                            None,
+                            True,
+                        )
+                    return chat_token, pow_token
+            except Exception as err:
+                logger.warning("[ChatGPT Web] Sentinel requirements query failed: %s", err)
+            return None, None
+
+        # Authenticated 2-step flow: prepare -> PoW (~S) -> finalize
+        config_p = generate_sentinel_config_token(self.user_agent)
         try:
-            resp = await client.post(req_url, json=payload, headers=headers, timeout=10.0)
+            prep_url = f"{self.base_url}/sentinel/chat-requirements/prepare"
+            resp = await client.post(prep_url, json={"p": config_p}, headers=headers, timeout=10.0)
+            if resp.status_code == 200:
+                data = resp.json()
+                pow_data = data.get("proofofwork") or {}
+                pow_token = None
+                if pow_data.get("required"):
+                    loop = asyncio.get_running_loop()
+                    pow_token = await loop.run_in_executor(
+                        None,
+                        generate_proof_token,
+                        True,
+                        pow_data.get("seed", ""),
+                        pow_data.get("difficulty", "0"),
+                        self.user_agent,
+                        None,
+                        True,
+                    )
+
+                prepare_token = data.get("prepare_token")
+                if prepare_token:
+                    fin_url = f"{self.base_url}/sentinel/chat-requirements/finalize"
+                    fin_payload = {
+                        "prepare_token": prepare_token,
+                        "proofofwork": pow_token or config_p,
+                        "turnstile": DEFAULT_TURNSTILE_TOKEN,
+                    }
+                    fin_resp = await client.post(fin_url, json=fin_payload, headers=headers, timeout=10.0)
+                    if fin_resp.status_code == 200:
+                        fin_data = fin_resp.json()
+                        final_tok = fin_data.get("token")
+                        if final_tok:
+                            return final_tok, pow_token
+                    return data.get("token") or prepare_token, pow_token
+
+                if data.get("token"):
+                    return data["token"], pow_token
+        except Exception as err:
+            logger.debug("[ChatGPT Web] Sentinel 2-step prepare/finalize failed, trying legacy: %s", err)
+
+        # Fallback to legacy single-step /sentinel/chat-requirements
+        try:
+            legacy_url = f"{self.base_url}/sentinel/chat-requirements"
+            resp = await client.post(legacy_url, json={"p": None}, headers=headers, timeout=10.0)
             if resp.status_code == 200:
                 data = resp.json()
                 chat_token = data.get("token") or data.get("prepare_token")
@@ -399,7 +544,7 @@ class ChatGPTWebProvider(BaseExternalProvider):
                         pow_data.get("difficulty", "0"),
                         self.user_agent,
                         None,
-                        is_octane,
+                        False,
                     )
                 return chat_token, pow_token
         except Exception as err:
@@ -514,6 +659,8 @@ class ChatGPTWebProvider(BaseExternalProvider):
         to acquire a conduit_token.
         """
         prep_url = f"{self.base_url}/f/conversation/prepare"
+        prep_headers = dict(headers)
+        prep_headers["x-oai-turn-trace-id"] = str(uuid.uuid4())
         prep_body = {
             "client_prepare_state": "sent",
             "action": "next",
@@ -524,11 +671,18 @@ class ChatGPTWebProvider(BaseExternalProvider):
             "timezone_offset_min": -120,
             "is_do_not_remember": False,
             "temporary_chat_requests_personalization": True,
+            "client_contextual_info": {
+                "app_name": "chatgpt.com",
+                "app_surface": "codex_browser",
+                "has_web_push_capabilities": False,
+                "web_push_notification_permission": "unsupported",
+            },
+            "supported_encodings": ["v1"],
             "client_prepare_dispatch": "debounced",
             "client_prepare_source": "composer_editor_state",
         }
         try:
-            resp = await client.post(prep_url, json=prep_body, headers=headers, timeout=15.0)
+            resp = await client.post(prep_url, json=prep_body, headers=prep_headers, timeout=15.0)
             if resp.status_code == 200:
                 data = resp.json()
                 return data.get("conduit_token")
@@ -665,7 +819,7 @@ class ChatGPTWebProvider(BaseExternalProvider):
         try:
             url = f"{self.base_url}/files/download/{file_id}"
             if conversation_id:
-                url += f"?conversation_id={conversation_id}"
+                url += f"?conversation_id={conversation_id}&download_intent=false&inline=true&include_library_file_state=true"
             r_meta = await client.get(url, headers=headers, timeout=20.0)
             if r_meta.status_code != 200:
                 return None
@@ -735,9 +889,53 @@ class ChatGPTWebProvider(BaseExternalProvider):
             model_name = model_name.split("/")[-1]
 
         m_lower = model_name.lower().strip()
-        if m_lower in ("auto", "gpt-6-luna", "gpt-5.6-luna", "gpt-5-thinking-mini", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"):
-            backend_model = m_lower
-        elif m_lower in ("gpt-4o", "gpt-4o-mini", "o3-mini", "chatgpt-4o-latest"):
+        known_exact_models = {
+            "auto",
+            "gpt-6",
+            "gpt-6-mini",
+            "gpt-6-t-mini",
+            "gpt-6-t-mini-mini",
+            "gpt-5.6-terra-wm",
+            "gpt-5.6-luna-wm",
+            "gpt-5-6-mini",
+            "gpt-5-6-t-mini",
+            "gpt-5-6-t-mini-mini",
+            "research",
+            "gpt-6-luna",
+            "gpt-5.6-luna",
+            "gpt-5-thinking-mini",
+            "gpt-6-sol",
+            "gpt-6-astra",
+            "gpt-5.6-sol",
+            "gpt-4o",
+            "gpt-4o-mini",
+            "o3-mini",
+            "chatgpt-4o-latest",
+        }
+
+        effort_map = {
+            "low": "standard",
+            "medium": "standard",
+            "standard": "standard",
+            "high": "extended",
+            "xhigh": "extended",
+            "max": "extended",
+            "extended": "extended",
+        }
+        raw_effort = str(payload.get("thinking_effort") or payload.get("reasoning_effort") or "").lower().strip()
+        thinking_effort: str | None = effort_map.get(raw_effort)
+
+        if m_lower not in known_exact_models:
+            for sfx in ("-extended", "-standard", "-xhigh", "-high", "-medium", "-low"):
+                if m_lower.endswith(sfx):
+                    cand_base = m_lower[: -len(sfx)]
+                    if cand_base in known_exact_models:
+                        m_lower = cand_base
+                        if not thinking_effort:
+                            thinking_effort = effort_map.get(sfx[1:])
+                        break
+
+        if m_lower in known_exact_models:
             backend_model = m_lower
         elif "thinking" in m_lower:
             backend_model = "gpt-5-thinking-mini"
@@ -773,6 +971,7 @@ class ChatGPTWebProvider(BaseExternalProvider):
             if pow_tok:
                 headers["openai-sentinel-proof-token"] = pow_tok
             headers["openai-sentinel-turnstile-token"] = DEFAULT_TURNSTILE_TOKEN
+            headers["x-oai-turn-trace-id"] = str(uuid.uuid4())
 
             # Phase 1: Try modern conduit token preparation
             conduit_token = await self._prepare_authenticated_conduit(client, backend_model, headers)
@@ -837,6 +1036,8 @@ class ChatGPTWebProvider(BaseExternalProvider):
                     "supported_encodings": ["v1"],
                     "client_prepare_state": "success",
                 }
+                if thinking_effort:
+                    conv_payload["thinking_effort"] = thinking_effort
             else:
                 # Fallback to standard endpoint
                 conv_url = f"{self.base_url}/conversation"
@@ -942,6 +1143,9 @@ class ChatGPTWebProvider(BaseExternalProvider):
                     last_thought_len = 0
                     is_delta_mode = False
                     stream_conv_id: str | None = None
+                    active_delta_role: str | None = None
+                    active_delta_ct: str | None = None
+                    last_delta_path: str = ""
                     uploaded_ids = {a["id"] for a in uploaded_attachments if a.get("id")}
                     generated_file_ids: list[str] = []
 
@@ -975,26 +1179,27 @@ class ChatGPTWebProvider(BaseExternalProvider):
                             continue
                         if not stream_conv_id and isinstance(item.get("conversation_id"), str):
                             stream_conv_id = item["conversation_id"]
-                            continue
+                            if "message" not in item and "v" not in item:
+                                continue
 
                         # Handle RFC 6902 delta encoding (v1)
-                        if is_delta_mode and isinstance(item, dict):
-                            patches = item.get("v")
-                            if isinstance(patches, list):
-                                for patch in patches:
-                                    if not isinstance(patch, dict):
-                                        continue
-                                    p = patch.get("p", "")
-                                    v = patch.get("v")
-                                    o = patch.get("o")
+                        if is_delta_mode:
+                            val = item.get("v")
 
-                                    # Content delta
-                                    if p == "/message/content/parts/0" and v and isinstance(v, str):
-                                        for out_c in tool_parser.feed(v):
+                            # Case A: New message object (carries the initial assistant token!)
+                            if isinstance(val, dict) and "message" in val:
+                                d_msg = val.get("message") or {}
+                                active_delta_role = (d_msg.get("author") or {}).get("role")
+                                d_content = d_msg.get("content") or {}
+                                active_delta_ct = d_content.get("content_type")
+
+                                if active_delta_role == "assistant" and active_delta_ct == "text":
+                                    parts = d_content.get("parts") or []
+                                    if parts and isinstance(parts[0], str) and parts[0]:
+                                        for out_c in tool_parser.feed(parts[0]):
                                             yield out_c
-
-                                    # Reasoning / thinking delta (o3-mini)
-                                    elif p in ("/message/metadata/thought", "/message/metadata/reasoning") and v:
+                                    init_thought = (d_msg.get("metadata") or {}).get("thought") or ""
+                                    if init_thought:
                                         yield {
                                             "id": resp_id,
                                             "object": "chat.completion.chunk",
@@ -1003,11 +1208,97 @@ class ChatGPTWebProvider(BaseExternalProvider):
                                             "choices": [
                                                 {
                                                     "index": 0,
-                                                    "delta": {"reasoning_content": str(v)},
+                                                    "delta": {"reasoning_content": str(init_thought)},
                                                     "finish_reason": None,
                                                 }
                                             ],
                                         }
+                                elif active_delta_role == "assistant" and active_delta_ct == "thoughts":
+                                    for th in d_content.get("thoughts") or []:
+                                        if isinstance(th, dict) and th.get("content"):
+                                            yield {
+                                                "id": resp_id,
+                                                "object": "chat.completion.chunk",
+                                                "created": created_ts,
+                                                "model": model_name,
+                                                "choices": [
+                                                    {
+                                                        "index": 0,
+                                                        "delta": {"reasoning_content": str(th["content"])},
+                                                        "finish_reason": None,
+                                                    }
+                                                ],
+                                            }
+
+                            # Case B: Batched RFC 6902 patch list
+                            elif isinstance(val, list):
+                                for patch in val:
+                                    if not isinstance(patch, dict):
+                                        continue
+                                    p = patch.get("p") or ""
+                                    if p:
+                                        last_delta_path = p
+                                    pv = patch.get("v")
+
+                                    if (
+                                        p == "/message/content/parts/0"
+                                        and pv
+                                        and isinstance(pv, str)
+                                        and active_delta_role in (None, "assistant")
+                                        and active_delta_ct in (None, "text")
+                                    ):
+                                        for out_c in tool_parser.feed(pv):
+                                            yield out_c
+
+                                    elif (
+                                        p in ("/message/metadata/thought", "/message/metadata/reasoning")
+                                        or p.startswith("/message/content/thoughts/")
+                                    ) and pv:
+                                        r_text = pv.get("content") if isinstance(pv, dict) else str(pv)
+                                        if r_text:
+                                            yield {
+                                                "id": resp_id,
+                                                "object": "chat.completion.chunk",
+                                                "created": created_ts,
+                                                "model": model_name,
+                                                "choices": [
+                                                    {
+                                                        "index": 0,
+                                                        "delta": {"reasoning_content": str(r_text)},
+                                                        "finish_reason": None,
+                                                    }
+                                                ],
+                                            }
+
+                            # Case C: Single-op patch {"p": "...", "o": "append", "v": "..."} or shorthand {"v": "..."}
+                            elif isinstance(val, str) and val:
+                                p = item.get("p") or last_delta_path
+                                if item.get("p"):
+                                    last_delta_path = item["p"]
+                                if (
+                                    p == "/message/content/parts/0"
+                                    and active_delta_role in (None, "assistant")
+                                    and active_delta_ct in (None, "text")
+                                ):
+                                    for out_c in tool_parser.feed(val):
+                                        yield out_c
+                                elif (
+                                    p in ("/message/metadata/thought", "/message/metadata/reasoning")
+                                    or p.startswith("/message/content/thoughts/")
+                                ):
+                                    yield {
+                                        "id": resp_id,
+                                        "object": "chat.completion.chunk",
+                                        "created": created_ts,
+                                        "model": model_name,
+                                        "choices": [
+                                            {
+                                                "index": 0,
+                                                "delta": {"reasoning_content": val},
+                                                "finish_reason": None,
+                                            }
+                                        ],
+                                    }
 
                             continue
 

@@ -64,6 +64,17 @@ class RoutingSettings(BaseModel):
     model_fallback_target: str = "gemini-4-hydrogen-high" # Default fallback target if enabled and legacy mapping matched
     model_fallbacks: dict[str, str] = Field(default_factory=dict) # Legacy mapping: e.g. {"claude-opus-4-6": "claude-sonnet-4-6"}
     fallback_rules: list[ModelFallbackRule] = Field(default_factory=list) # Granular model-to-model rules
+    # Google AI Studio Thinking & 503 Guard settings (controlled via Dashboard)
+    aistudio_thinking_guard_enabled: bool = True
+    aistudio_min_tokens_low: int = 2048
+    aistudio_min_tokens_medium: int = 4096
+    aistudio_min_tokens_high: int = 8192
+    aistudio_min_tokens_xhigh: int = 16384
+    aistudio_auto_downgrade_thinking: bool = True
+    aistudio_auto_downgrade_threshold: int = 128
+    aistudio_max_503_retries: int = 1
+    # Web provider system prompt compaction mode: "minimal" (lite_ls-style) | "compact" | "full"
+    web_prompt_mode: str = "minimal"
 
     def get_target_for_model(self, model_id: str) -> str | None:
         """Returns the fallback target model for model_id if fallback is enabled and configured, else None."""
@@ -675,7 +686,7 @@ DEFAULT_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
                 "max_output_tokens": 393216,
                 "supports_tools": True,
                 "supports_thinking": True,
-                "supports_vision": False,
+                "supports_vision": True,
                 "is_fallback": True,
                 "enabled": True,
             },
@@ -698,6 +709,39 @@ DEFAULT_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
                 "supports_thinking": False,
                 "supports_vision": True,
                 "is_fallback": True,
+                "enabled": True,
+            },
+            {
+                "id": "gpt-6",
+                "display_name": "GPT-6 (Web · Instant)",
+                "context_window": 128000,
+                "max_output_tokens": 16384,
+                "supports_tools": True,
+                "supports_thinking": False,
+                "supports_vision": True,
+                "is_fallback": True,
+                "enabled": True,
+            },
+            {
+                "id": "gpt-6-t-mini",
+                "display_name": "GPT-6 Thinking Mini (Web Reasoning)",
+                "context_window": 262144,
+                "max_output_tokens": 100000,
+                "supports_tools": True,
+                "supports_thinking": True,
+                "supports_vision": True,
+                "is_fallback": True,
+                "enabled": True,
+            },
+            {
+                "id": "gpt-5.6-terra-wm",
+                "display_name": "GPT-5.6 Terra Work Mode (Web)",
+                "context_window": 262144,
+                "max_output_tokens": 65536,
+                "supports_tools": True,
+                "supports_thinking": True,
+                "supports_vision": True,
+                "is_fallback": False,
                 "enabled": True,
             },
             {
@@ -761,6 +805,28 @@ DEFAULT_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
                 "max_output_tokens": 16384,
                 "supports_tools": True,
                 "supports_thinking": False,
+                "supports_vision": True,
+                "is_fallback": True,
+                "enabled": True,
+            },
+            {
+                "id": "gpt-6",
+                "display_name": "GPT-6 (Web · Instant)",
+                "context_window": 128000,
+                "max_output_tokens": 16384,
+                "supports_tools": True,
+                "supports_thinking": False,
+                "supports_vision": True,
+                "is_fallback": True,
+                "enabled": True,
+            },
+            {
+                "id": "gpt-6-t-mini",
+                "display_name": "GPT-6 Thinking Mini (Web Reasoning)",
+                "context_window": 262144,
+                "max_output_tokens": 100000,
+                "supports_tools": True,
+                "supports_thinking": True,
                 "supports_vision": True,
                 "is_fallback": True,
                 "enabled": True,

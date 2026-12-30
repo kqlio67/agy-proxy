@@ -755,6 +755,108 @@ def test_cli_download_server_flag(tmp_path):
     assert args.download_server is True
 
 
+def test_patch_web_bundle_ws_liveness_if_else_and_dial_timeouts(tmp_path):
+    from agy_proxy.web_launcher import patch_web_bundle
+
+    bundle = tmp_path / "web_bundle"
+    bundle.mkdir()
+    (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    sample_js = (
+        'function $bc(a,b){if(!NP(a,b)){var c=a.inboundFrameSeq;'
+        'a.probeTimer=setTimeout(()=>{if(!NP(a,b))if(a.inboundFrameSeq!==c)bcc(a,b)?ccc(a,b):OP(a);'
+        'else{var d=bcc(a,b);OP(a);b.close();acc(a,b,"liveness probe timed out");'
+        'd&&a.options.recordError?.(bh.WEBSOCKET_LIVENESS_PROBE_FAILED,Error("no frames for 7000ms and ping unanswered; closing socket"))}},\n'
+        '5E3)}}function dcc(a,b){return!1}'
+        'function ccc(a,b){a.probeTimer=setTimeout(()=>{NP(a,b)||(bcc(a,b)?a.inboundFrameSeq!==c?ccc(a,b):$bc(a,b):OP(a))},2E3)}'
+        'var h=(a?this.options.initialDialTimeoutMs:void 0)??this.options.dialTimeoutMs;'
+        'f=new lcc({url:"ws://127.0.0.1/connect-websocket",dialTimeoutMs:4E3,initialDialTimeoutMs:7E3});'
+    )
+    (bundle / "main.js").write_text(sample_js, encoding="utf-8")
+    assert patch_web_bundle(bundle) is True
+    patched = (bundle / "main.js").read_text(encoding="utf-8")
+    assert "liveness probe timed out" not in patched
+    assert "},9E4)" in patched
+    assert "},3E4)}" in patched
+    assert "dialTimeoutMs:3E4,initialDialTimeoutMs:3E4" in patched
+
+
+def test_dynamic_aistudio_models_replace_hardcoded_list(tmp_path):
+    import json
+    import shutil
+    import subprocess
+    from agy_proxy.web_launcher import patch_web_bundle
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node not installed")
+
+    bundle = tmp_path / "web_bundle"
+    bundle.mkdir()
+    (bundle / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    sample_js = (
+        "function gMa({children:a,userStatus:b,lastSelectedAgentModel:c,setLastSelectedAgentModel:e,"
+        "supportsCustomModels:f,lastModelDefaultOverrideVersionId:g,setLastModelDefaultOverrideVersionId:h,"
+        "customModelsState:k}){return A.createElement(fMa.Provider,{value:g},a)}"
+    )
+    (bundle / "main.js").write_text(sample_js, encoding="utf-8")
+    assert patch_web_bundle(bundle) is True
+    patched_js = (bundle / "main.js").read_text(encoding="utf-8")
+
+    start = patched_js.find("var MODEL_ENUM_MAP={")
+    end = patched_js.find("};", patched_js.find("return b}}", start)) + 2
+    enhancer_js = patched_js[start:end]
+
+    script = f"""
+    {enhancer_js}
+    global.window = {{
+      __AGY_PROXY_ACTIVE__: true,
+      __AGY_AISTUDIO_MODELS__: [
+        {{ label: "Gemma 4 31B IT (API)", alias: "aistudio/gemma-4-31b-it", base_model_id: null, thinking_effort: null }},
+        {{ label: "Gemini 4 Helium (AI Studio)", alias: "aistudio/gemini-4-helium", base_model_id: null, thinking_effort: null }},
+        {{ label: "Gemini 4 Helium — Thinking Low (AI Studio)", alias: "aistudio/gemini-4-helium-low", base_model_id: "aistudio/gemini-4-helium", thinking_effort: "low" }},
+        {{ label: "Gemini 4 Helium — Thinking High (AI Studio)", alias: "aistudio/gemini-4-helium-high", base_model_id: "aistudio/gemini-4-helium", thinking_effort: "high" }},
+        {{ label: "Gemini 3 Flash Preview (API) (Low)", alias: "aistudio/gemini-3-flash-preview-low", base_model_id: "aistudio/gemini-3-flash-preview", thinking_effort: "low" }},
+        {{ label: "Gemini 3 Flash Preview (API) (High)", alias: "aistudio/gemini-3-flash-preview-high", base_model_id: "aistudio/gemini-3-flash-preview", thinking_effort: "high" }}
+      ]
+    }};
+    var res = __enhanceUserStatus({{
+      cascadeModelConfigData: {{
+        clientModelConfigs: [],
+        clientModelSorts: [{{ name: "Recommended", groups: [{{ modelLabels: [] }}] }}]
+      }}
+    }});
+    console.log(JSON.stringify({{
+      ids: res.cascadeModelConfigData.clientModelConfigs.map(c => c.modelId),
+      labels: res.cascadeModelConfigData.clientModelSorts[0].groups[0].modelLabels,
+      groupedKeys: Object.keys(res.cascadeModelConfigData.groupedModels || {{}}),
+      heliumName: (res.cascadeModelConfigData.groupedModels["aistudio/gemini-4-helium"] || {{}}).displayName || "",
+      heliumLevels: (res.cascadeModelConfigData.groupedModels["aistudio/gemini-4-helium"] || {{}}).supportedThinkingLevels || []
+    }}));
+    """
+    proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=True)
+    out = json.loads(proc.stdout)
+
+    for want in [
+        "aistudio/gemma-4-31b-it",
+        "aistudio/gemini-4-helium-low",
+        "aistudio/gemini-4-helium-high",
+        "aistudio/gemini-3-flash-preview-low",
+        "aistudio/gemini-3-flash-preview-high",
+    ]:
+        assert want in out["ids"], f"missing {want} in {out['ids']}"
+
+    assert "aistudio/gemini-4-helium" not in out["ids"]
+    assert "aistudio/gemini-4-neon-high" not in out["ids"]
+    assert "aistudio/gemini-3.1-pro-preview-high" not in out["ids"]
+    assert out["heliumName"] == "Gemini 4 Helium (AI Studio)"
+    assert "Thinking" not in out["heliumName"]
+    assert "Gemma 4 31B IT (API)" in out["labels"]
+    assert "aistudio/gemini-4-helium" in out["groupedKeys"]
+    assert "aistudio/gemini-3-flash-preview" in out["groupedKeys"]
+    assert "aistudio/gemma-4-31b-it" not in out["groupedKeys"]
+    assert [l["thinkingSuffix"] for l in out["heliumLevels"]] == ["low", "high"]
+
+
 def test_fetch_latest_hub_release_and_build_tag():
     import json
     from agy_proxy.web_launcher import (
@@ -997,7 +1099,8 @@ def test_patch_web_bundle_v2_31_0_mic_and_carbon(tmp_path):
 
     patched_html = (bundle / "index.html").read_text(encoding="utf-8")
     assert '"enable-swarm-overview": true' in patched_html
-    assert '"enable-citc-workspace-hygiene-rule": true' in patched_html
+    assert '"enable-citc-workspace-hygiene-rule": false' in patched_html
+    assert '"jetski-generative-ui": true' in patched_html
 
 
 def test_patch_web_bundle_arbitrary_var_and_carbon_base(tmp_path):
@@ -1332,6 +1435,88 @@ def test_patch_web_bundle_already_exists_recovery(tmp_path):
     assert res.returncode == 0, res.stderr
 
 
+def test_open_browser_async_respects_agy_browser_env(monkeypatch, tmp_path):
+    from unittest.mock import patch
+    from agy_proxy.web_launcher import open_browser_async
+
+    # 1. AGY_BROWSER=0 disables opening
+    monkeypatch.setenv("AGY_BROWSER", "0")
+    with patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen, patch("agy_proxy.web_launcher.webbrowser.open") as mock_wb:
+        open_browser_async("http://127.0.0.1:44741/", delay=0, force=True)
+        mock_popen.assert_not_called()
+        mock_wb.assert_not_called()
+
+    # 2. AGY_BROWSER=/custom/path launches that executable directly
+    fake_bin = tmp_path / "custom-browser"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+    monkeypatch.setenv("AGY_BROWSER", str(fake_bin))
+
+    import time
+    with patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen:
+        open_browser_async("http://127.0.0.1:44741/", delay=0, force=True)
+        deadline = time.time() + 2.0
+        while not mock_popen.called and time.time() < deadline:
+            time.sleep(0.02)
+        assert mock_popen.called
+        assert mock_popen.call_args[0][0][0] == str(fake_bin)
+
+
+def test_cloud_code_endpoint_regex_detects_space_and_equals():
+    import re
+    pattern = re.compile(r"--?cloud_code_endpoint(?:=|\s+)(\S+)")
+    m_space = pattern.search("/opt/Antigravity/language_server --cloud_code_endpoint http://127.0.0.1:8000 --port 44741")
+    m_eq = pattern.search("/opt/Antigravity/language_server -cloud_code_endpoint=http://127.0.0.1:8000")
+    m_eq2 = pattern.search("/opt/Antigravity/language_server --cloud_code_endpoint=http://127.0.0.1:8082")
+    assert m_space and m_space.group(1) == "http://127.0.0.1:8000"
+    assert m_eq and m_eq.group(1) == "http://127.0.0.1:8000"
+    assert m_eq2 and m_eq2.group(1) == "http://127.0.0.1:8082"
+
+
+def test_launch_web_restarts_on_space_separated_proxy_port_change(tmp_path):
+    from agy_proxy.web_launcher import launch_antigravity_web
+
+    fake_ls = tmp_path / "language_server"
+    fake_ls.write_bytes(b"fake")
+    fake_ls.chmod(0o755)
+    mock_instances = {
+        "electron_running": False,
+        "language_server_running": True,
+        "language_server_details": [
+            {
+                "pid": 1234,
+                "standalone": True,
+                "web_scheme": "http",
+                "cmd": f"{fake_ls} --standalone --cloud_code_endpoint http://127.0.0.1:8000 --http_server_port 44741",
+            }
+        ],
+    }
+    with (
+        patch("agy_proxy.web_launcher.find_language_server", return_value=fake_ls),
+        patch("agy_proxy.web_launcher.get_running_instances", side_effect=[mock_instances, {"electron_running": False, "language_server_running": False, "language_server_details": []}]),
+        patch("agy_proxy.web_launcher.discover_running_proxy_url", return_value="http://127.0.0.1:8082"),
+        patch("agy_proxy.web_launcher.is_port_in_use", side_effect=[True, False, False]),
+        patch("agy_proxy.web_launcher.kill_standalone_instances", return_value=[1234]) as mock_kill,
+        patch("agy_proxy.web_launcher.prepare_patched_web_bundle", return_value=tmp_path),
+        patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen,
+    ):
+        mock_proc = MagicMock()
+        mock_proc.pid = 5678
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
+        code = launch_antigravity_web(
+            port=44741,
+            proxy_url="http://127.0.0.1:8082",
+            proxy_port=8082,
+            no_open=True,
+            detach=True,
+            patched=True,
+            quiet=True,
+        )
+        assert code == 0
+        mock_kill.assert_called_once_with(port=44741)
+
+
 def test_patch_web_bundle_disables_magic_workspace(tmp_path):
     """patch_web_bundle disables Google-internal Magic Workspace (CreateMagicProject is unimplemented in external builds)."""
     from agy_proxy.web_launcher import patch_web_bundle
@@ -1366,6 +1551,88 @@ def test_patch_web_bundle_disables_magic_workspace(tmp_path):
     import subprocess
     res = subprocess.run(["node", "--check", str(bundle / "main.js")], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
+
+
+def test_open_browser_async_respects_agy_browser_env(monkeypatch, tmp_path):
+    from unittest.mock import patch
+    from agy_proxy.web_launcher import open_browser_async
+
+    # 1. AGY_BROWSER=0 disables opening
+    monkeypatch.setenv("AGY_BROWSER", "0")
+    with patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen, patch("agy_proxy.web_launcher.webbrowser.open") as mock_wb:
+        open_browser_async("http://127.0.0.1:44741/", delay=0, force=True)
+        mock_popen.assert_not_called()
+        mock_wb.assert_not_called()
+
+    # 2. AGY_BROWSER=/custom/path launches that executable directly
+    fake_bin = tmp_path / "custom-browser"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+    monkeypatch.setenv("AGY_BROWSER", str(fake_bin))
+
+    import time
+    with patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen:
+        open_browser_async("http://127.0.0.1:44741/", delay=0, force=True)
+        deadline = time.time() + 2.0
+        while not mock_popen.called and time.time() < deadline:
+            time.sleep(0.02)
+        assert mock_popen.called
+        assert mock_popen.call_args[0][0][0] == str(fake_bin)
+
+
+def test_cloud_code_endpoint_regex_detects_space_and_equals():
+    import re
+    pattern = re.compile(r"--?cloud_code_endpoint(?:=|\s+)(\S+)")
+    m_space = pattern.search("/opt/Antigravity/language_server --cloud_code_endpoint http://127.0.0.1:8000 --port 44741")
+    m_eq = pattern.search("/opt/Antigravity/language_server -cloud_code_endpoint=http://127.0.0.1:8000")
+    m_eq2 = pattern.search("/opt/Antigravity/language_server --cloud_code_endpoint=http://127.0.0.1:8082")
+    assert m_space and m_space.group(1) == "http://127.0.0.1:8000"
+    assert m_eq and m_eq.group(1) == "http://127.0.0.1:8000"
+    assert m_eq2 and m_eq2.group(1) == "http://127.0.0.1:8082"
+
+
+def test_launch_web_restarts_on_space_separated_proxy_port_change(tmp_path):
+    from agy_proxy.web_launcher import launch_antigravity_web
+
+    fake_ls = tmp_path / "language_server"
+    fake_ls.write_bytes(b"fake")
+    fake_ls.chmod(0o755)
+    mock_instances = {
+        "electron_running": False,
+        "language_server_running": True,
+        "language_server_details": [
+            {
+                "pid": 1234,
+                "standalone": True,
+                "web_scheme": "http",
+                "cmd": f"{fake_ls} --standalone --cloud_code_endpoint http://127.0.0.1:8000 --http_server_port 44741",
+            }
+        ],
+    }
+    with (
+        patch("agy_proxy.web_launcher.find_language_server", return_value=fake_ls),
+        patch("agy_proxy.web_launcher.get_running_instances", side_effect=[mock_instances, {"electron_running": False, "language_server_running": False, "language_server_details": []}]),
+        patch("agy_proxy.web_launcher.discover_running_proxy_url", return_value="http://127.0.0.1:8082"),
+        patch("agy_proxy.web_launcher.is_port_in_use", side_effect=[True, False, False]),
+        patch("agy_proxy.web_launcher.kill_standalone_instances", return_value=[1234]) as mock_kill,
+        patch("agy_proxy.web_launcher.prepare_patched_web_bundle", return_value=tmp_path),
+        patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen,
+    ):
+        mock_proc = MagicMock()
+        mock_proc.pid = 5678
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
+        code = launch_antigravity_web(
+            port=44741,
+            proxy_url="http://127.0.0.1:8082",
+            proxy_port=8082,
+            no_open=True,
+            detach=True,
+            patched=True,
+            quiet=True,
+        )
+        assert code == 0
+        mock_kill.assert_called_once_with(port=44741)
 
 
 def test_resolve_real_language_server_unwraps_patched_wrapper(tmp_path):
@@ -1519,3 +1786,182 @@ def test_patch_web_bundle_raises_rpc_and_ws_liveness_timeouts(tmp_path):
     import subprocess
     res = subprocess.run(["node", "--check", str(bundle / "main.js")], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
+
+
+def test_open_browser_async_respects_agy_browser_env(monkeypatch, tmp_path):
+    from unittest.mock import patch
+    from agy_proxy.web_launcher import open_browser_async
+
+    # 1. AGY_BROWSER=0 disables opening
+    monkeypatch.setenv("AGY_BROWSER", "0")
+    with patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen, patch("agy_proxy.web_launcher.webbrowser.open") as mock_wb:
+        open_browser_async("http://127.0.0.1:44741/", delay=0, force=True)
+        mock_popen.assert_not_called()
+        mock_wb.assert_not_called()
+
+    # 2. AGY_BROWSER=/custom/path launches that executable directly
+    fake_bin = tmp_path / "custom-browser"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+    monkeypatch.setenv("AGY_BROWSER", str(fake_bin))
+
+    import time
+    with patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen:
+        open_browser_async("http://127.0.0.1:44741/", delay=0, force=True)
+        deadline = time.time() + 2.0
+        while not mock_popen.called and time.time() < deadline:
+            time.sleep(0.02)
+        assert mock_popen.called
+        assert mock_popen.call_args[0][0][0] == str(fake_bin)
+
+
+def test_cloud_code_endpoint_regex_detects_space_and_equals():
+    import re
+    pattern = re.compile(r"--?cloud_code_endpoint(?:=|\s+)(\S+)")
+    m_space = pattern.search("/opt/Antigravity/language_server --cloud_code_endpoint http://127.0.0.1:8000 --port 44741")
+    m_eq = pattern.search("/opt/Antigravity/language_server -cloud_code_endpoint=http://127.0.0.1:8000")
+    m_eq2 = pattern.search("/opt/Antigravity/language_server --cloud_code_endpoint=http://127.0.0.1:8082")
+    assert m_space and m_space.group(1) == "http://127.0.0.1:8000"
+    assert m_eq and m_eq.group(1) == "http://127.0.0.1:8000"
+    assert m_eq2 and m_eq2.group(1) == "http://127.0.0.1:8082"
+
+
+def test_launch_web_restarts_on_space_separated_proxy_port_change(tmp_path):
+    from agy_proxy.web_launcher import launch_antigravity_web
+
+    fake_ls = tmp_path / "language_server"
+    fake_ls.write_bytes(b"fake")
+    fake_ls.chmod(0o755)
+    mock_instances = {
+        "electron_running": False,
+        "language_server_running": True,
+        "language_server_details": [
+            {
+                "pid": 1234,
+                "standalone": True,
+                "web_scheme": "http",
+                "cmd": f"{fake_ls} --standalone --cloud_code_endpoint http://127.0.0.1:8000 --http_server_port 44741",
+            }
+        ],
+    }
+    with (
+        patch("agy_proxy.web_launcher.find_language_server", return_value=fake_ls),
+        patch("agy_proxy.web_launcher.get_running_instances", side_effect=[mock_instances, {"electron_running": False, "language_server_running": False, "language_server_details": []}]),
+        patch("agy_proxy.web_launcher.discover_running_proxy_url", return_value="http://127.0.0.1:8082"),
+        patch("agy_proxy.web_launcher.is_port_in_use", side_effect=[True, False, False]),
+        patch("agy_proxy.web_launcher.kill_standalone_instances", return_value=[1234]) as mock_kill,
+        patch("agy_proxy.web_launcher.prepare_patched_web_bundle", return_value=tmp_path),
+        patch("agy_proxy.web_launcher.subprocess.Popen") as mock_popen,
+    ):
+        mock_proc = MagicMock()
+        mock_proc.pid = 5678
+        mock_proc.poll.return_value = None
+        mock_popen.return_value = mock_proc
+        code = launch_antigravity_web(
+            port=44741,
+            proxy_url="http://127.0.0.1:8082",
+            proxy_port=8082,
+            no_open=True,
+            detach=True,
+            patched=True,
+            quiet=True,
+        )
+        assert code == 0
+        mock_kill.assert_called_once_with(port=44741)
+
+
+def test_web_launcher_fmt_ext_word_boundaries_and_grouping():
+    """Ensures _fmtExt keeps JS \\b word boundaries (no ASCII backspace \\x08) and groups external thinking variants."""
+    src = Path(__file__).resolve().parent.parent / "agy_proxy" / "web_launcher.py"
+    text = src.read_text(encoding="utf-8")
+    assert "\x08" not in text
+    assert r'replace(/\\bGpt /g,"GPT-")' in text
+    assert r'replace(/\\bDeepseek /g,"DeepSeek ")' in text
+    assert "_extHasVar=new Set()" in text
+    assert "_extGrpMap={}" in text
+    assert "_sep_ordered_v35:!0" in text
+
+
+def test_find_language_server_interactive_selects_without_auto_download(tmp_path, monkeypatch):
+    """Interactive mode lists local candidates for explicit selection and never auto-downloads Google binaries."""
+    import sys
+    from agy_proxy import web_launcher
+
+    cand_a = tmp_path / "a" / "language_server"
+    cand_b = tmp_path / "b" / "language_server"
+    cand_a.parent.mkdir(parents=True)
+    cand_b.parent.mkdir(parents=True)
+    cand_a.write_text("#!/bin/sh\n", encoding="utf-8")
+    cand_b.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    saved: list[str] = []
+    monkeypatch.setattr(web_launcher, "get_configured_ls_path", lambda: None)
+    monkeypatch.setattr(web_launcher, "get_configured_editor_path", lambda: None)
+    monkeypatch.setattr(web_launcher, "discover_candidate_language_servers", lambda: [cand_a, cand_b])
+    monkeypatch.setattr(web_launcher, "set_configured_ls_path", lambda p: saved.append(p))
+    monkeypatch.setattr(
+        web_launcher,
+        "download_language_server",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not auto-download Google binary")),
+    )
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "2")
+
+    picked = web_launcher.find_language_server(interactive=True, persist=True)
+    assert picked == cand_b
+    assert saved == [str(cand_b)]
+
+
+def test_lite_ls_launcher_download_from_github_release(tmp_path, monkeypatch):
+    """download_lite_ls_binary fetches and extracts lite_ls_go from a mocked GitHub Release tar.gz asset."""
+    import io
+    import json
+    import os
+    import tarfile
+    from agy_proxy import lite_ls_launcher
+
+    monkeypatch.setattr(lite_ls_launcher, "_lite_ls_release_asset_name", lambda: "lite-ls-go-linux-amd64.tar.gz")
+    monkeypatch.setattr(lite_ls_launcher, "_lite_ls_binary_name", lambda: "lite_ls_go")
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        payload = b"#!/bin/sh\necho ok\n"
+        info = tarfile.TarInfo(name="lite_ls_go")
+        info.size = len(payload)
+        info.mode = 0o755
+        tf.addfile(info, io.BytesIO(payload))
+    tar_bytes = buf.getvalue()
+
+    class _FakeResp:
+        def __init__(self, data: bytes):
+            self._bio = io.BytesIO(data)
+
+        def read(self, n: int = -1):
+            return self._bio.read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "api.github.com" in url:
+            body = json.dumps({
+                "assets": [{
+                    "name": "lite-ls-go-linux-amd64.tar.gz",
+                    "browser_download_url": "https://example.invalid/lite-ls-go-linux-amd64.tar.gz",
+                }]
+            }).encode("utf-8")
+            return _FakeResp(body)
+        return _FakeResp(tar_bytes)
+
+    monkeypatch.setattr(lite_ls_launcher.urllib.request, "urlopen", _fake_urlopen)
+
+    out = lite_ls_launcher.download_lite_ls_binary(dest_dir=tmp_path)
+    assert out is not None and out.is_file()
+    assert out.name == "lite_ls_go"
+    if os.name != "nt":
+        assert os.access(out, os.X_OK)
+    assert out.read_bytes() == b"#!/bin/sh\necho ok\n"

@@ -7,6 +7,7 @@ import asyncio
 import copy
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -100,12 +101,25 @@ def extract_web_search_query(req: AnthropicRequest) -> tuple[str, list[str], lis
     return None
 
 
+def _get_default_stream_read_timeout() -> float:
+    raw = os.environ.get("AGY_STREAM_READ_TIMEOUT", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return 60.0
+
+
+_DEFAULT_READ_TIMEOUT = _get_default_stream_read_timeout()
 DEFAULT_STREAM_TIMEOUT = httpx.Timeout(
-    timeout=600.0,
-    connect=20.0,
-    read=300.0,
-    write=120.0,
-    pool=60.0,
+    timeout=_DEFAULT_READ_TIMEOUT,
+    connect=12.0,
+    read=_DEFAULT_READ_TIMEOUT,
+    write=30.0,
+    pool=15.0,
 )
 
 
@@ -173,6 +187,8 @@ class CloudCodeClient:
                 return "gemini-3.6-flash"
             if "pro" in base:
                 return "gemini-3.1-pro-preview"
+            if base.startswith("gemini-"):
+                return base
             return "gemini-3.8-flash"
 
         if m in available_models:
@@ -260,90 +276,42 @@ class CloudCodeClient:
                 if isinstance(sp, dict) and "text" in sp:
                     sys_text += sp["text"] + "\n\n"
 
-        # Coding assistant persona and clean tool instruction without classifier-triggering tags
-        guardrail = (
-            "You are an AI coding assistant.\n"
-            "Output all code, text, and tool calls in direct text format for the local environment."
-        )
+        from agy_proxy.providers.web_prompt_utils import compact_web_system_prompt, format_tools_instruction
 
-        prompt_sections = [guardrail]
-
+        prompt_sections: list[str] = []
         if sys_text.strip():
-            from agy_proxy.providers.web_prompt_utils import compact_web_system_prompt
             compact_sys = compact_web_system_prompt(sys_text.strip())
             if compact_sys:
-                prompt_sections.append(f"Instructions:\n{compact_sys}")
+                prompt_sections.append(f"[System Context]\n{compact_sys}")
+        if not prompt_sections:
+            prompt_sections.append("You are a coding assistant working in a local workspace.")
 
         if tools:
             try:
-                # Clean, compact tool representations preserving required properties
-                clean_tools = []
+                normalized_tools: list[dict[str, Any]] = []
                 for t in tools:
-                    if isinstance(t, dict):
-                        for fd in t.get("functionDeclarations", []):
-                            raw_desc = str(fd.get("description", "") or "")
-                            raw_desc = re.sub(r"\n+#{1,4}\s*Examples?\b[\s\S]*$|\n+Example\s*\d*:[\s\S]*$", "", raw_desc, flags=re.IGNORECASE).strip()
-                            entry: dict[str, Any] = {
+                    if not isinstance(t, dict):
+                        continue
+                    for fd in t.get("functionDeclarations", []):
+                        if isinstance(fd, dict) and fd.get("name"):
+                            normalized_tools.append({
                                 "name": fd.get("name"),
-                                "description": raw_desc[:400] if len(raw_desc) > 400 else raw_desc,
-                            }
-                            params = fd.get("parameters", {})
-                            if isinstance(params, dict):
-                                clean_params: dict[str, Any] = {}
-                                if "properties" in params:
-                                    clean_params["properties"] = params["properties"]
-                                if "required" in params:
-                                    clean_params["required"] = params["required"]
-                                if "type" in params:
-                                    clean_params["type"] = params["type"]
-                                entry["parameters"] = clean_params
-                            clean_tools.append(entry)
-                        if t.get("name"):
-                            props = t.get("parameters", {}).get("properties", {}) or t.get("input_schema", {}).get("properties", {})
-                            reqs = t.get("parameters", {}).get("required", []) or t.get("input_schema", {}).get("required", [])
-                            clean_tools.append({
-                                "name": t.get("name"),
-                                "description": t.get("description", ""),
-                                "parameters": {"properties": props, "required": reqs} if reqs else props,
+                                "description": fd.get("description", ""),
+                                "parameters": fd.get("parameters") or fd.get("input_schema") or {},
                             })
-                tools_payload = clean_tools if clean_tools else tools
-                tools_str = json.dumps(tools_payload, ensure_ascii=False)
-                if len(tools_str) > 25000:
-                    # Compact tool representations when tool count is high (e.g. MCP suites like REA, fast-browser)
-                    # to keep the web chat prompt within Gemini Web character limits (<30-40k chars)
-                    def is_core_tool(item: dict) -> bool:
-                        nm = (item.get("name") or "").lower()
-                        return not nm.startswith("mcp__") or any(k in nm for k in ("bash", "read", "write", "edit", "browser"))
-
-                    sorted_tools = sorted(tools_payload, key=lambda x: 0 if is_core_tool(x) else 1)
-                    compact_tools = []
-                    for item in sorted_tools:
-                        nm = item.get("name")
-                        desc = (item.get("description") or "")[:120]
-                        params_obj = item.get("parameters") or {}
-                        props = params_obj.get("properties") if isinstance(params_obj, dict) else {}
-                        param_names = list(props.keys()) if isinstance(props, dict) else []
-                        compact_tools.append({
-                            "name": nm,
-                            "description": desc,
-                            "parameters": param_names,
+                    if t.get("name"):
+                        normalized_tools.append({
+                            "name": t.get("name"),
+                            "description": t.get("description", ""),
+                            "parameters": t.get("parameters") or t.get("input_schema") or {},
                         })
-                        if len(json.dumps(compact_tools, ensure_ascii=False)) > 25000:
-                            break
-                    tools_str = json.dumps(compact_tools, separators=(',', ':'), ensure_ascii=False)
-                else:
-                    tools_str = json.dumps(tools_payload, indent=2, ensure_ascii=False)
-                prompt_sections.append(
-                    f"CRITICAL WORKSPACE TOOL CALLING DIRECTIVE:\n"
-                    f"You have direct access to tools for creating, editing, inspecting files and running commands in the user's workspace.\n"
-                    f"When the user asks you to create or modify files, view contents, or run commands, you MUST execute the appropriate tool call instead of just writing code in markdown or giving passive suggestions.\n\n"
-                    f"Available tools:\n```json\n{tools_str}\n```\n\n"
-                    f"To invoke a tool, output a single JSON code block:\n"
-                    f"```json\n"
-                    f'{{\n  "name": "<tool_name>",\n  "arguments": {{\n    "<arg_name>": <arg_value>\n  }}\n}}\n'
-                    f"```\n"
-                    f"Output the tool call JSON directly so the IDE can execute it in the workspace."
+                tools_block = format_tools_instruction(
+                    normalized_tools,
+                    style="json_block",
+                    max_chars=25_000,
                 )
+                if tools_block:
+                    prompt_sections.append(tools_block)
             except Exception:
                 pass
 
@@ -456,23 +424,18 @@ class CloudCodeClient:
                 query_directive = f'The user asked: "{orig_query}". ' if orig_query else "Regarding the user's latest request: "
                 return (
                     f"{current_user_msg}\n\n"
-                    f"[System Directive: {query_directive}"
-                    f"Using the tool execution output above, provide a direct, helpful response to the user's request. "
-                    f"Respond in the user's language. If further tools are required, output a single ```json``` block "
-                    f"with {{\"name\": \"<tool_name>\", \"arguments\": {{...}}}} — do NOT write plain bash/python blocks. "
-                    f"Know when to STOP: if the tool result confirms success (exit 0, file written, no error), "
-                    f"that step is DONE — do not repeat the same call. "
-                    f"Otherwise, answer directly.]"
+                    f"[Reminder: {query_directive}"
+                    f"Using the tool execution output above, answer directly in the user's language, "
+                    f"or output ONE ```json``` block {{\"name\": \"<tool_name>\", \"arguments\": {{...}}}} "
+                    f"if another tool is needed (plain bash/python blocks are not executed). "
+                    f"Do not repeat a tool call that already succeeded.]"
                 )
             if tools:
                 return (
                     f"{current_user_msg}\n\n"
-                    f"[System Directive: You are an active AI coding assistant in the user's IDE. "
-                    f"If fulfilling this request requires inspecting the PC/system, viewing files, running commands, or modifying code, "
-                    f"you MUST execute the appropriate tool call by outputting a single ```json``` block: "
-                    f"```json\n{{\"name\": \"<tool_name>\", \"arguments\": {{...}}}}\n``` "
-                    f"A plain ```bash```, ```sh```, or ```python``` block is NOT executed by the IDE. "
-                    f"Do NOT decline or say you cannot access the PC. Invoke the tool directly.]"
+                    f"[Reminder: If a tool is needed, output ONLY one ```json``` block: "
+                    f"{{\"name\": \"<tool_name>\", \"arguments\": {{...}}}} "
+                    f"(plain bash/python blocks are not executed). Otherwise answer directly.]"
                 )
             return current_user_msg
 
@@ -496,14 +459,10 @@ class CloudCodeClient:
                         tool_names.append(t["name"])
             names_str = ", ".join(tool_names[:6]) or "the available tools"
             prompt_sections.append(
-                f"[System instruction — highest priority]\n"
-                f"To use a tool ({names_str}, etc.) you MUST output a single ```json``` code block "
-                f"containing {{\"name\": \"<tool_name>\", \"arguments\": {{...}}}} — this is the ONLY execution channel.\n"
-                f"A plain ```bash```, ```python```, or ```sh``` code block is NOT executed by the IDE.\n"
-                f"Act, do not explain: when the request needs a tool, your reply is ONE ```json``` block and nothing else.\n"
-                f"Know when to STOP: once a tool result confirms success (e.g. exit 0, file written, no error), "
-                f"that step is DONE — do not repeat the same call.\n"
-                f"[/System instruction — highest priority]"
+                f"[Reminder: To use a tool ({names_str}, etc.), output ONLY one ```json``` block: "
+                f"{{\"name\": \"<tool_name>\", \"arguments\": {{...}}}} "
+                f"(plain bash/python blocks are not executed). "
+                f"Stop calling tools once a result confirms success.]"
             )
 
         full_prompt = "\n\n".join(prompt_sections)
@@ -770,7 +729,8 @@ class CloudCodeClient:
         from agy_proxy.models import normalize_model_name
 
         for acc in candidates:
-            for attempt in range(2):
+            max_attempts = max(2, len(getattr(acc, "api_keys", None) or [])) if getattr(acc, "auth_method", "") == "api_key" else 2
+            for attempt in range(max_attempts):
                 has_yielded = False
                 try:
                     client = await acc.get_http_client()
@@ -781,12 +741,13 @@ class CloudCodeClient:
                         from agy_proxy.auth import GeminiWebSession
                         if not isinstance(acc, GeminiWebSession):
                             break
-                        acc_label = acc.name or acc.email
+                        acc_label = acc.email or acc.name
+                        norm_web_model = normalize_model_name(model_name) or model_name
                         _payload_probe = payload_builder_fn("gemini-web")
 
                         acc.total_requests += 1
                         acc.last_used_timestamp = time.time()
-                        acc.last_used_model = model_name
+                        acc.last_used_model = norm_web_model
                         acc.last_client_type = "Gemini Web"
 
                         if session_key:
@@ -803,12 +764,12 @@ class CloudCodeClient:
                             user_message_text = self._format_gemini_web_prompt(_payload_probe, is_continuation=is_continuation)
 
                             if retry_turn == 0:
-                                logger.info("[%s] %s (Gemini Web Browser%s)", acc_label, model_name, " - continuation" if is_continuation else "")
+                                logger.info("[%s] %s (Gemini Web Browser%s)", acc_label, norm_web_model, " - continuation" if is_continuation else "")
 
                             accumulated_text = ""
                             failed_continuation = False
                             try:
-                                async for chunk in acc.stream_generate(user_message_text, model=model_name, session_id=session_key):
+                                async for chunk in acc.stream_generate(user_message_text, model=norm_web_model, session_id=session_key):
                                     if chunk["type"] == "error":
                                         if is_continuation and any(kw in chunk["message"] for kw in ("HTTP 400", "expired", "not found")):
                                             logger.warning("[%s] GeminiWeb continuation failed (%s), restarting fresh conversation", acc_label, chunk["message"])
@@ -993,7 +954,7 @@ class CloudCodeClient:
                         logger.warning("[%s] Unsupported auth method '%s' for model %s, skipping", acc_label, acc.auth_method, model_name)
                         break
 
-                    acc_label = acc.name or acc.email
+                    acc_label = acc.email or acc.name
                     api_source = "AI Studio API Key" if acc.auth_method == "api_key" else "Antigravity OAuth"
                     is_background = payload.get("requestType") == "checkpoint"
                     if is_background:
@@ -1014,6 +975,10 @@ class CloudCodeClient:
                             if response.status_code == 401:
                                 error_text = await response.aread()
                                 logger.warning("[%s] Got 401 Unauthorized (%s). Refreshing token...", acc.email, error_text.decode("utf-8", "ignore")[:500])
+                                if acc.auth_method == "api_key" and attempt < max_attempts - 1 and hasattr(acc, "rotate_key"):
+                                    acc.rotate_key()
+                                    logger.warning("[%s] Rotating to next AI Studio API key (%d/%d)...", acc.email, attempt + 2, max_attempts)
+                                    continue
                                 if acc.auth_method != "api_key":
                                     try:
                                         await acc.refresh_access_token(force=True)
@@ -1027,14 +992,28 @@ class CloudCodeClient:
                             if response.status_code == 429:
                                 error_text = await response.aread()
                                 err_str = error_text.decode("utf-8", "ignore")
+                                if acc.auth_method == "api_key" and attempt < max_attempts - 1 and hasattr(acc, "rotate_key"):
+                                    acc.rotate_key()
+                                    logger.warning("[%s] AI Studio 429 (%s). Rotating to next API key (%d/%d)...", acc.email, err_str[:200], attempt + 2, max_attempts)
+                                    continue
                                 from agy_proxy.auth.token_utils import get_rate_limit_cooldown_seconds
                                 cd_dur = get_rate_limit_cooldown_seconds(
                                     response, err_message=err_str, account=acc, model=model_name
                                 )
+                                if cd_dur <= 0 and any(
+                                    kw in err_str.lower()
+                                    for kw in ("resets in", "quota reached", "quota limit", "quota exceeded")
+                                ):
+                                    cd_dur = 120.0
                                 if cd_dur > 0:
                                     acc.mark_rate_limited(model_name, duration=cd_dur)
                                 if session_key:
                                     session_affinity.unpin_session(session_key)
+                                if hasattr(acc, "fetch_quota"):
+                                    try:
+                                        asyncio.create_task(acc.fetch_quota(force=True))
+                                    except Exception:
+                                        pass
                                 logger.warning(
                                     "[%s] Hit 429 quota limit (%s). Failing over to next account in pool...",
                                     acc.email,
@@ -1045,6 +1024,10 @@ class CloudCodeClient:
 
                             if response.status_code == 503:
                                 error_text = await response.aread()
+                                if acc.auth_method == "api_key" and attempt < max_attempts - 1 and hasattr(acc, "rotate_key"):
+                                    acc.rotate_key()
+                                    logger.warning("[%s] AI Studio 503 overloaded. Rotating to next API key (%d/%d)...", acc.email, attempt + 2, max_attempts)
+                                    continue
                                 logger.warning("[%s] Model %s is currently overloaded (503 Service Unavailable). Failing over to next account in pool...", acc.email, backend_m)
                                 last_error = httpx.HTTPStatusError("503 Service Unavailable (Model Overloaded)", request=response.request, response=response)
                                 break  # Proceed to next candidate account
@@ -1052,6 +1035,10 @@ class CloudCodeClient:
                             if response.status_code == 403:
                                 error_text = await response.aread()
                                 err_decoded = error_text.decode("utf-8", "ignore").strip()
+                                if acc.auth_method == "api_key" and attempt < max_attempts - 1 and hasattr(acc, "rotate_key"):
+                                    acc.rotate_key()
+                                    logger.warning("[%s] AI Studio 403 (%s). Rotating to next API key (%d/%d)...", acc.email, err_decoded[:200], attempt + 2, max_attempts)
+                                    continue
                                 try:
                                     err_json = json.loads(err_decoded)
                                     clean_err = err_json.get("error", {}).get("message") or err_decoded.replace("\n", " ")[:200]
@@ -1091,6 +1078,12 @@ class CloudCodeClient:
                             acc.last_used_timestamp = time.time()
                             acc.last_used_model = backend_m
                             acc.last_client_type = api_source
+                            if (
+                                getattr(acc, "auth_method", "") == "api_key"
+                                and len(getattr(acc, "api_keys", None) or []) > 1
+                                and hasattr(acc, "rotate_key")
+                            ):
+                                acc.rotate_key()
                             async for line in response.aiter_lines():
                                 line = line.strip()
                                 if not line:
@@ -1170,6 +1163,10 @@ class CloudCodeClient:
                     except (httpx.TimeoutException, httpx.NetworkError) as e:
                         if has_yielded:
                             logger.warning("[%s] Stream interrupted mid-way: %s", acc.email, e)
+                            try:
+                                await acc.close(force=False)
+                            except Exception:
+                                pass
                             raise
                         err_name = type(e).__name__
                         err_msg = f"{err_name}: {e}" if str(e) else err_name

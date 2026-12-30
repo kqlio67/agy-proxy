@@ -526,13 +526,20 @@ class TestPolymorphicAccountHierarchy(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(candidates_claude), 1)
         self.assertEqual(candidates_claude[0].account_id, "o1")
 
-        # For Gemini model: both accounts are eligible
+        # Strict isolation: standard/OAuth Gemini model must ONLY return OAuth account
         candidates_gemini = pool.get_candidate_accounts("gemini-2.5-flash")
-        self.assertEqual(len(candidates_gemini), 2)
+        self.assertEqual(len(candidates_gemini), 1)
+        self.assertEqual(candidates_gemini[0].account_id, "o1")
 
-        # For anthropic-prefixed Gemini model: both accounts are eligible (not treated as 3P)
+        # Strict isolation: anthropic-prefixed Gemini model must ONLY return OAuth account
         candidates_anthropic_gemini = pool.get_candidate_accounts("anthropic.gemini-2.5-flash")
-        self.assertEqual(len(candidates_anthropic_gemini), 2)
+        self.assertEqual(len(candidates_anthropic_gemini), 1)
+        self.assertEqual(candidates_anthropic_gemini[0].account_id, "o1")
+
+        # Strict isolation: aistudio/* model must ONLY return API Key account
+        candidates_aistudio = pool.get_candidate_accounts("aistudio/gemini-2.5-flash")
+        self.assertEqual(len(candidates_aistudio), 1)
+        self.assertEqual(candidates_aistudio[0].account_id, "k1")
 
     def test_claude_5_5_account_routing_and_isolation(self):
         pool = AccountPool(accounts_file=self.accounts_file)
@@ -1507,8 +1514,9 @@ class TestGeminiWebSession(unittest.TestCase):
             }
         }
         res = CloudCodeClient._format_gemini_web_prompt(payload)
-        self.assertIn("Output all code, text, and tool calls in direct text format", res)
-        self.assertIn("Instructions:\nYou are an expert coder.", res)
+        self.assertNotIn("You are an AI coding assistant.", res)
+        self.assertIn("[System Context]\nYou are an expert coder.", res)
+        self.assertIn("Available tools:", res)
         self.assertIn("run_bash", res)
         self.assertIn("Conversation History:", res)
         self.assertIn("Execute 1+2", res)
@@ -1784,12 +1792,12 @@ class TestGeminiWebSession(unittest.TestCase):
             self.assertIn("does not support model", str(ctx.exception))
 
     def test_candidate_selection_prioritizes_oauth_and_api_keys_over_gemini_web(self):
-        """Verify get_candidate_accounts prioritizes OAuth (consumer) then API Keys over Gemini Web sessions."""
+        """Verify get_candidate_accounts strictly isolates OAuth, AI Studio API Keys, and Gemini Web sessions."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             pool = AccountPool(accounts_file=Path(tmp_dir) / "accounts.json")
             pool.save_accounts = lambda *args, **kwargs: None
             oauth = AntigravityOAuthSession(account_id="oa_test", email="oa@test.com", refresh_token="rt_test")
-            oauth.last_used_timestamp = 100.0  # used more recently
+            oauth.last_used_timestamp = 100.0
             oauth.total_requests = 10
 
             apikey = AIStudioApiKeySession(account_id="key_test", email="key@test.com", api_key="AQ.test")
@@ -1797,20 +1805,30 @@ class TestGeminiWebSession(unittest.TestCase):
             apikey.total_requests = 5
 
             web = GeminiWebSession(account_id="web_test", email="web@test.com", cookies={"__Secure-1PSID": "web_psid"})
-            web.last_used_timestamp = 0.0  # never used yet
+            web.last_used_timestamp = 0.0
             web.total_requests = 0
 
             pool.accounts["web_test"] = web
             pool.accounts["key_test"] = apikey
             pool.accounts["oa_test"] = oauth
 
-            # Request a model supported by all three (e.g. gemini-2.5-flash or gemini-3.8-flash)
-            candidates = pool.get_candidate_accounts("gemini-2.5-flash")
-            # Even though web_test has timestamp 0.0, OAuth must come first, API key second, web last!
-            self.assertEqual(len(candidates), 3)
-            self.assertEqual(candidates[0].account_id, "oa_test")
-            self.assertEqual(candidates[1].account_id, "key_test")
-            self.assertEqual(candidates[2].account_id, "web_test")
+            # Standard OAuth model -> ONLY OAuth
+            oauth_cands = pool.get_candidate_accounts("gemini-2.5-flash")
+            self.assertEqual([a.account_id for a in oauth_cands], ["oa_test"])
+
+            # AI Studio model -> ONLY API Key
+            api_cands = pool.get_candidate_accounts("aistudio/gemini-2.5-flash")
+            self.assertEqual([a.account_id for a in api_cands], ["key_test"])
+
+            # Web model -> ONLY Gemini Web
+            web_cands = pool.get_candidate_accounts("gemini-4-argon-web-high")
+            self.assertEqual([a.account_id for a in web_cands], ["web_test"])
+
+            # When OAuth is disabled, requesting an OAuth model must NOT leak to API Key or Gemini Web!
+            oauth.enabled = False
+            with self.assertRaises(RuntimeError) as ctx:
+                pool.get_candidate_accounts("gemini-2.5-flash")
+            self.assertIn("OAuth", str(ctx.exception))
 
     def test_retired_argon_does_not_hijack_to_gemini_web_when_oauth_exists(self):
         """Verify retired gemini-4-argon raises subscription error instead of silently hijacking to GeminiWeb."""
@@ -2491,9 +2509,9 @@ class TestGeminiWebSession(unittest.TestCase):
     def test_gemini_web_default_bl(self):
         """Verify the updated default build label."""
         from agy_proxy.auth.gemini_web import GeminiWebSession
-        self.assertEqual(GeminiWebSession._DEFAULT_BL, "boq_gemini-web-uiserver_20261111.13_p0")
+        self.assertEqual(GeminiWebSession._DEFAULT_BL, "boq_gemini-web-uiserver_20261218.13_p0")
         session = GeminiWebSession(account_id="test_bl", cookies={"__Secure-1PSID": "mock_psid"})
-        self.assertEqual(session._bl_token, "boq_gemini-web-uiserver_20261111.13_p0")
+        self.assertEqual(session._bl_token, "boq_gemini-web-uiserver_20261218.13_p0")
 
     def test_gemini_web_make_sapisidhash_and_get_hash(self):
         """Verify SAPISIDHASH creation and session integration."""
@@ -3314,6 +3332,71 @@ class TestGcpTosAndAiCredits(unittest.TestCase):
 
         asyncio.run(run_test())
 
+    def test_multi_key_aistudio_session_and_rotation(self):
+        async def run_test():
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_path = Path(tmpdir)
+                pool = AccountPool(accounts_file=tmp_path / "accounts.json")
+                # Add multiple keys in one string (comma/newline separated)
+                keys_input = "AIzaSyKeyOneProjectA\nAIzaSyKeyTwoProjectB, AIzaSyKeyThreeProjectC"
+                acc = await pool.add_api_key_account(api_key=keys_input, name="Multi-Project AI Studio")
+                
+                self.assertEqual(len(acc.api_keys), 3)
+                self.assertEqual(acc.get_active_api_key(), "AIzaSyKeyOneProjectA")
+                
+                # Verify rotation
+                acc.rotate_key()
+                self.assertEqual(acc.get_active_api_key(), "AIzaSyKeyTwoProjectB")
+                acc.rotate_key()
+                self.assertEqual(acc.get_active_api_key(), "AIzaSyKeyThreeProjectC")
+                acc.rotate_key()
+                self.assertEqual(acc.get_active_api_key(), "AIzaSyKeyOneProjectA")
+
+                # Verify persistence and reload
+                pool2 = AccountPool(accounts_file=tmp_path / "accounts.json")
+                pool2.load_accounts()
+                reloaded = pool2.accounts[acc.account_id]
+                self.assertEqual(len(reloaded.api_keys), 3)
+                self.assertEqual(reloaded.get_active_api_key(), "AIzaSyKeyOneProjectA")
+                self.assertEqual(reloaded.to_dict().get("api_keys_count"), 3)
+
+        asyncio.run(run_test())
+
+    def test_aistudio_fetch_models_rotates_and_clears_cooldown(self):
+        from agy_proxy.auth.api_key import AIStudioApiKeySession
+
+        async def run_test():
+            acc = AIStudioApiKeySession(
+                account_id="key_rot_test",
+                api_keys=["AIzaSyBadKey11111", "AIzaSyGoodKey22222"],
+                name="KRAVENHUNTER",
+            )
+            acc.rate_limited_models["gemini"] = time.time() + 1000.0
+            called_urls = []
+
+            class MockClient:
+                async def get(self, url, **kwargs):
+                    called_urls.append(url)
+                    if "BadKey" in url:
+                        return MagicMock(status_code=429, json=lambda: {"error": {"message": "Quota exceeded"}})
+                    return MagicMock(
+                        status_code=200,
+                        json=lambda: {
+                            "models": [
+                                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}
+                            ]
+                        },
+                    )
+
+            acc.get_http_client = AsyncMock(return_value=MockClient())
+            models = await acc.fetch_models()
+            self.assertIn("gemini-2.5-flash", models)
+            self.assertEqual(len(called_urls), 2)
+            self.assertNotIn("gemini", acc.rate_limited_models)
+            self.assertIsNone(acc.error_message)
+
+        asyncio.run(run_test())
+
     def test_free_tier_ignores_disabled_claude_models_when_quota_summary_empty(self):
         acc = AntigravityOAuthSession(
             account_id="acc_free_disabled_3p",
@@ -3344,6 +3427,113 @@ class TestGcpTosAndAiCredits(unittest.TestCase):
         self.assertEqual(qd["gemini"]["window"], "weekly")
         self.assertEqual(qd["gemini"]["reset_time"], "2026-12-16T09:18:50Z")
         self.assertFalse(qd["gemini"]["5h"]["available"])
+
+    def test_unified_oauth_consumer_project_routes_to_daily_endpoint(self):
+        from agy_proxy.auth.constants import (
+            CLOUDCODE_CONSUMER_BASE_URL,
+            CLOUDCODE_GCP_TOS_BASE_URL,
+            GCP_TOS_CLIENT_ID,
+        )
+
+        # Regular consumer account authenticated with Unified OAuth client
+        consumer_unified = AntigravityOAuthSession(
+            account_id="acc_unified_consumer",
+            email="consumer@gmail.com",
+            refresh_token="rf_u1",
+            client_id=GCP_TOS_CLIENT_ID,
+            is_gcp_tos=True,
+            project_id="aicode-consumers",
+            tier_info={"id": "free-tier"},
+        )
+        self.assertEqual(consumer_unified.cloudcode_base_url, CLOUDCODE_CONSUMER_BASE_URL)
+
+        # Explicit usesGcpTos=True stays on cloudcode-pa
+        explicit_gcp = AntigravityOAuthSession(
+            account_id="acc_explicit_gcp",
+            email="corp@company.com",
+            refresh_token="rf_u2",
+            client_id=GCP_TOS_CLIENT_ID,
+            is_gcp_tos=True,
+            project_id="aicode-consumers",
+            tier_info={"id": "standard-tier", "usesGcpTos": True},
+        )
+        self.assertEqual(explicit_gcp.cloudcode_base_url, CLOUDCODE_GCP_TOS_BASE_URL)
+
+        # Custom GCP project stays on cloudcode-pa
+        custom_proj = AntigravityOAuthSession(
+            account_id="acc_custom_proj",
+            email="ent@company.com",
+            refresh_token="rf_u3",
+            client_id=GCP_TOS_CLIENT_ID,
+            is_gcp_tos=True,
+            project_id="my-gcp-project-123",
+        )
+        self.assertEqual(custom_proj.cloudcode_base_url, CLOUDCODE_GCP_TOS_BASE_URL)
+
+        # gcp_managed=True stays on cloudcode-pa
+        managed = AntigravityOAuthSession(
+            account_id="acc_managed",
+            email="managed@company.com",
+            refresh_token="rf_u4",
+            client_id=GCP_TOS_CLIENT_ID,
+            is_gcp_tos=True,
+            project_id="aicode-consumers",
+            gcp_managed=True,
+        )
+        self.assertEqual(managed.cloudcode_base_url, CLOUDCODE_GCP_TOS_BASE_URL)
+
+    def test_neon_carbon_rejected_when_populated_catalog_lacks_family(self):
+        acc_no_neon = AntigravityOAuthSession(
+            account_id="acc_no_neon",
+            email="starter_no_neon@gmail.com",
+            refresh_token="rf_nn",
+            available_models={
+                "gemini-4-hydrogen-medium": {"quotaInfo": {"remainingFraction": 1.0}},
+                "gemini-helium-medium": {"quotaInfo": {"remainingFraction": 1.0}},
+            },
+        )
+        self.assertFalse(acc_no_neon.is_model_supported("gemini-4-neon-medium"))
+        self.assertFalse(acc_no_neon.is_model_supported("gemini-4-carbon-high"))
+        self.assertTrue(acc_no_neon.is_model_supported("gemini-4-hydrogen-medium"))
+
+        acc_empty = AntigravityOAuthSession(
+            account_id="acc_empty",
+            email="empty@gmail.com",
+            refresh_token="rf_em",
+            available_models={},
+        )
+        self.assertTrue(acc_empty.is_model_supported("gemini-4-neon-medium"))
+        self.assertTrue(acc_empty.is_model_supported("gemini-4-carbon-high"))
+
+        acc_with_neon = AntigravityOAuthSession(
+            account_id="acc_with_neon",
+            email="pro@gmail.com",
+            refresh_token="rf_wn",
+            available_models={
+                "gemini-4-neon-medium": {"quotaInfo": {"remainingFraction": 0.8}},
+                "gemini-4-carbon-high": {"quotaInfo": {"remainingFraction": 0.8}},
+            },
+        )
+        self.assertTrue(acc_with_neon.is_model_supported("gemini-4-neon-medium"))
+        self.assertTrue(acc_with_neon.is_model_supported("gemini-4-carbon-high"))
+
+    def test_quota_details_fallback_treats_omitted_remaining_fraction_as_zero(self):
+        acc = AntigravityOAuthSession(
+            account_id="acc_zero_qi",
+            email="exhausted@gmail.com",
+            refresh_token="rf_z",
+            quota_summary={},
+            available_models={
+                "gemini-4-neon-medium": {
+                    "quotaInfo": {"resetTime": "2026-12-29T15:20:35Z"}
+                },
+            },
+        )
+        qd = acc.get_quota_details()
+        self.assertEqual(qd["gemini"]["fraction"], 0.0)
+        self.assertEqual(qd["gemini"]["percent"], 0.0)
+        self.assertEqual(qd["gemini"]["reset_time"], "2026-12-29T15:20:35Z")
+        self.assertTrue(acc.is_quota_exhausted("gemini-4-neon-medium"))
 
 
 if __name__ == "__main__":

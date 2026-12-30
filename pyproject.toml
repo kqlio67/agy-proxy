@@ -1,9 +1,9 @@
 [project]
 name = "agy-proxy"
-version = "2.5.0"
+version = "2.6.0"
 description = "High-performance OpenAI and Anthropic compatible proxy server for Google Antigravity & Gemini Code Assist."
 readme = "README.md"
-license = { text = "GPL-3.0-or-later" }
+license = "GPL-3.0-or-later"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.110.0",
@@ -38,7 +38,7 @@ build-backend = "setuptools.build_meta"
 include = ["agy_proxy*"]
 
 [tool.setuptools.package-data]
-agy_proxy = ["static/*", "templates/*", "*.json"]
+agy_proxy = ["static/*", "static/partials/*", "templates/*", "*.json", "auth/*.json", "providers/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

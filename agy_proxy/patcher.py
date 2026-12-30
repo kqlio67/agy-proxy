@@ -147,6 +147,41 @@ def is_wrapper_script(file_path: Path) -> bool:
     return False
 
 
+def lite_ls_marker_path(file_path: Path) -> Path:
+    """Returns the sidecar marker JSON path used to identify a lite_ls_go drop-in binary."""
+    return file_path.parent / f".{file_path.name}.lite-ls.json"
+
+
+def is_lite_ls_binary(file_path: Path) -> bool:
+    """Checks whether the file is a lite_ls_go drop-in replacement binary."""
+    if not file_path.is_file() or is_wrapper_script(file_path):
+        return False
+    try:
+        file_size = file_path.stat().st_size
+    except Exception:
+        return False
+
+    marker = lite_ls_marker_path(file_path)
+    if marker.is_file():
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("mode") == "lite_ls":
+                expected_size = data.get("size")
+                if expected_size is None or expected_size == file_size:
+                    return True
+        except Exception:
+            pass
+
+    # Fallback check for manually copied lite_ls_go binaries without a marker
+    if file_size < 50 * 1024 * 1024:
+        try:
+            with open(file_path, "rb") as f:
+                return b"/v1/lite/rpc-map" in f.read()
+        except Exception:
+            pass
+    return False
+
+
 def run_privileged_cmd(cmd: List[str]) -> subprocess.CompletedProcess:
     """Executes a command, prompting for sudo if normal execution lacks permissions."""
     try:
@@ -462,9 +497,9 @@ class LanguageServerPatcher:
             if p.is_file():
                 candidate = p
             elif p.is_dir():
-                candidate = find_language_server(custom_path=p, interactive=False)
+                candidate = find_language_server(custom_path=p, interactive=False, persist=False)
         else:
-            candidate = find_language_server(interactive=False)
+            candidate = find_language_server(interactive=False, persist=False)
 
         if not candidate:
             return None, None
@@ -540,9 +575,16 @@ class LanguageServerPatcher:
                     pass
         return killed
 
-    def install(self, force: bool = False) -> Dict[str, Any]:
+    def install(
+        self,
+        force: bool = False,
+        lite_ls: bool = False,
+        lite_ls_bin: Optional[str | Path] = None,
+        extract_ui: bool = True,
+    ) -> Dict[str, Any]:
         """
-        Installs the wrapper script to route language_server through agy-proxy.
+        Installs either the proxy wrapper script (default) or replaces language_server
+        with the pure-Go lite_ls_go drop-in binary (lite_ls=True).
         Backs up the original binary to language_server.real.
         """
         ls_file, real_file = self.resolve_target()
@@ -555,8 +597,34 @@ class LanguageServerPatcher:
             }
 
         bin_dir = ls_file.parent
+        marker = lite_ls_marker_path(ls_file)
 
-        # 1. Ensure real binary is present
+        # Resolve lite_ls_go source binary up front before touching target files
+        source_bin: Optional[Path] = None
+        if lite_ls:
+            if lite_ls_bin:
+                cand = Path(lite_ls_bin).expanduser().resolve()
+                if not cand.is_file():
+                    return {
+                        "success": False,
+                        "error": f"lite_ls_go binary not found at: {cand}",
+                        "ls_file": ls_file,
+                        "real_file": real_file,
+                    }
+                source_bin = cand
+            else:
+                from agy_proxy.lite_ls_launcher import download_lite_ls_binary, resolve_lite_ls_binary
+
+                source_bin = resolve_lite_ls_binary() or download_lite_ls_binary()
+                if not source_bin or not source_bin.is_file():
+                    return {
+                        "success": False,
+                        "error": "Could not find or download lite_ls_go binary. Build lite_ls/lite_ls_go or pass --lite-ls-bin.",
+                        "ls_file": ls_file,
+                        "real_file": real_file,
+                    }
+
+        # 1. Ensure real binary backup is valid and present
         if real_file.is_file():
             if is_wrapper_script(real_file):
                 return {
@@ -565,11 +633,25 @@ class LanguageServerPatcher:
                     "ls_file": ls_file,
                     "real_file": real_file,
                 }
+            if is_lite_ls_binary(real_file):
+                return {
+                    "success": False,
+                    "error": f"{real_file.name} appears to be a lite_ls_go binary, not the original binary!",
+                    "ls_file": ls_file,
+                    "real_file": real_file,
+                }
         elif ls_file.is_file():
             if is_wrapper_script(ls_file):
                 return {
                     "success": False,
                     "error": f"{ls_file.name} is already a wrapper script, but {real_file.name} is missing!",
+                    "ls_file": ls_file,
+                    "real_file": real_file,
+                }
+            if is_lite_ls_binary(ls_file):
+                return {
+                    "success": False,
+                    "error": f"{ls_file.name} is already a lite_ls_go binary, but {real_file.name} is missing!",
                     "ls_file": ls_file,
                     "real_file": real_file,
                 }
@@ -596,7 +678,92 @@ class LanguageServerPatcher:
                 "real_file": real_file,
             }
 
-        # 2. Write wrapper script
+        # 2A. Drop-in lite_ls_go binary replacement
+        if lite_ls and source_bin is not None:
+            tmp_path: Optional[Path] = None
+            try:
+                if os.access(bin_dir, os.W_OK) and (not ls_file.exists() or os.access(ls_file, os.W_OK)):
+                    with tempfile.NamedTemporaryFile(dir=str(bin_dir), prefix=f".{ls_file.name}.", delete=False) as tmp:
+                        tmp_path = Path(tmp.name)
+                    shutil.copy2(str(source_bin), str(tmp_path))
+                    os.chmod(str(tmp_path), 0o755)
+                    os.replace(str(tmp_path), str(ls_file))
+                    tmp_path = None
+                else:
+                    run_privileged_cmd(["cp", str(source_bin), str(ls_file)])
+                    run_privileged_cmd(["chmod", "755", str(ls_file)])
+            except Exception as e:
+                return {
+                    "success": False,
+                    "error": f"Failed to install lite_ls_go binary to {ls_file}: {e}",
+                    "ls_file": ls_file,
+                    "real_file": real_file,
+                }
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except Exception:
+                        pass
+
+            # Write sidecar marker JSON
+            marker_payload = json.dumps(
+                {
+                    "mode": "lite_ls",
+                    "proxy_url": self.proxy_url,
+                    "source_binary": str(source_bin),
+                    "size": ls_file.stat().st_size,
+                },
+                indent=2,
+            )
+            tmp_marker: Optional[Path] = None
+            try:
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tm:
+                    tm.write(marker_payload)
+                    tmp_marker = Path(tm.name)
+                if os.access(bin_dir, os.W_OK):
+                    shutil.copy2(str(tmp_marker), str(marker))
+                    os.chmod(str(marker), 0o644)
+                else:
+                    run_privileged_cmd(["cp", str(tmp_marker), str(marker)])
+                    run_privileged_cmd(["chmod", "644", str(marker)])
+            except Exception as e:
+                logger.warning("Could not write lite_ls marker %s: %s", marker, e)
+            finally:
+                if tmp_marker is not None and tmp_marker.exists():
+                    try:
+                        tmp_marker.unlink()
+                    except Exception:
+                        pass
+
+            # Best-effort Web UI extraction into ~/.config/agy-proxy/web_ui_lite_ls
+            ui_dir = Path.home() / ".config" / "agy-proxy" / "web_ui_lite_ls"
+            ui_extracted = False
+            if extract_ui and not (ui_dir / "main.js").is_file():
+                try:
+                    res = subprocess.run(
+                        [str(source_bin), "--extract-ui", str(real_file), "--ui-dir", str(ui_dir)],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    ui_extracted = bool(res.returncode == 0 and (ui_dir / "main.js").is_file())
+                except Exception as e:
+                    logger.debug("Optional web_ui extraction skipped: %s", e)
+
+            return {
+                "success": True,
+                "status": "installed",
+                "mode": "lite_ls",
+                "ls_file": ls_file,
+                "real_file": real_file,
+                "lite_ls_bin": source_bin,
+                "proxy_url": self.proxy_url,
+                "ui_extracted": ui_extracted,
+                "ui_dir": str(ui_dir),
+            }
+
+        # 2B. Write wrapper script
         wrapper_content = generate_wrapper_script(
             proxy_url=self.proxy_url,
             proxy_host=self.proxy_host,
@@ -630,9 +797,20 @@ class LanguageServerPatcher:
             if tmp_path.exists():
                 tmp_path.unlink()
 
+        # Remove leftover lite_ls marker if switching from lite_ls -> wrapper
+        if marker.exists():
+            try:
+                if os.access(bin_dir, os.W_OK):
+                    marker.unlink()
+                else:
+                    run_privileged_cmd(["rm", "-f", str(marker)])
+            except Exception as e:
+                logger.warning("Could not remove stale lite_ls marker %s: %s", marker, e)
+
         return {
             "success": True,
             "status": "installed",
+            "mode": "wrapper",
             "ls_file": ls_file,
             "real_file": real_file,
             "proxy_url": self.proxy_url,
@@ -653,8 +831,16 @@ class LanguageServerPatcher:
             }
 
         bin_dir = ls_file.parent
+        marker = lite_ls_marker_path(ls_file)
 
         if not real_file.is_file():
+            if ls_file.is_file() and is_lite_ls_binary(ls_file):
+                return {
+                    "success": False,
+                    "error": f"{ls_file.name} is a lite_ls_go binary, but backup binary {real_file.name} does not exist!",
+                    "ls_file": ls_file,
+                    "real_file": real_file,
+                }
             if ls_file.is_file() and not is_wrapper_script(ls_file):
                 return {
                     "success": True,
@@ -678,17 +864,29 @@ class LanguageServerPatcher:
                 "real_file": real_file,
             }
 
+        if is_lite_ls_binary(real_file):
+            return {
+                "success": False,
+                "error": f"Backup file {real_file.name} is a lite_ls_go binary, not the original binary!",
+                "ls_file": ls_file,
+                "real_file": real_file,
+            }
+
         try:
             if os.access(bin_dir, os.W_OK):
                 if ls_file.exists():
                     ls_file.unlink()
                 shutil.move(str(real_file), str(ls_file))
                 os.chmod(str(ls_file), 0o755)
+                if marker.exists():
+                    marker.unlink()
             else:
                 if ls_file.exists():
                     run_privileged_cmd(["rm", "-f", str(ls_file)])
                 run_privileged_cmd(["mv", str(real_file), str(ls_file)])
                 run_privileged_cmd(["chmod", "755", str(ls_file)])
+                if marker.exists():
+                    run_privileged_cmd(["rm", "-f", str(marker)])
         except Exception as e:
             return {
                 "success": False,
@@ -713,7 +911,10 @@ class LanguageServerPatcher:
         ls_file, real_file = self.resolve_target()
         ls_exists = ls_file.is_file() if ls_file else False
         real_exists = real_file.is_file() if real_file else False
-        is_patched = is_wrapper_script(ls_file) if ls_file and ls_exists else False
+        is_wrapper = is_wrapper_script(ls_file) if ls_file and ls_exists else False
+        is_lite = is_lite_ls_binary(ls_file) if ls_file and ls_exists else False
+        patch_mode = "lite_ls" if is_lite else ("wrapper" if is_wrapper else "original")
+        is_patched = is_wrapper or is_lite
 
         running_pids = self.get_running_pids(real_file if real_exists else ls_file)
         proxy_alive = check_proxy_alive(self.proxy_url)
@@ -739,6 +940,8 @@ class LanguageServerPatcher:
             "real_file": real_file,
             "exists": ls_exists or real_exists,
             "is_patched": is_patched,
+            "is_lite_ls": is_lite,
+            "patch_mode": patch_mode,
             "backup_exists": real_exists,
             "proxy_url": self.proxy_url,
             "proxy_alive": proxy_alive,
@@ -753,6 +956,9 @@ def patch_language_server(
     proxy_url: str = DEFAULT_PROXY_URL,
     wait_timeout: int = DEFAULT_WAIT_TIMEOUT,
     enable_watchdog: bool = True,
+    lite_ls: bool = False,
+    lite_ls_bin: Optional[str | Path] = None,
+    extract_ui: bool = True,
 ) -> Dict[str, Any]:
     patcher = LanguageServerPatcher(
         target_path=target_path,
@@ -760,7 +966,7 @@ def patch_language_server(
         wait_timeout=wait_timeout,
         enable_watchdog=enable_watchdog,
     )
-    return patcher.install()
+    return patcher.install(lite_ls=lite_ls, lite_ls_bin=lite_ls_bin, extract_ui=extract_ui)
 
 
 def restore_language_server(target_path: Optional[str | Path] = None) -> Dict[str, Any]:

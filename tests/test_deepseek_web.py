@@ -88,6 +88,7 @@ async def test_deepseek_web_models():
     reasoner = next(m for m in models if m.id == "deepseek-v4-pro")
     assert reasoner.supports_thinking is True
     assert reasoner.supports_tools is True
+    assert reasoner.supports_vision is True
     chat_m = next(m for m in models if m.id == "deepseek-flash")
     assert chat_m.supports_tools is True
     await prov.close()
@@ -480,7 +481,8 @@ def test_format_tools_instruction_compresses_large_mcp_toolsets():
 
 
 @pytest.mark.anyio
-async def test_deepseek_web_input_exceeds_limit_auto_retries_with_compact_budget():
+async def test_deepseek_web_input_exceeds_limit_auto_retries_with_compact_budget(monkeypatch):
+    monkeypatch.setenv("AGY_PROXY_WEB_PROMPT_MODE", "compact")
     from agy_proxy.providers.models import ExternalProviderConfig
 
     cfg = ExternalProviderConfig(
@@ -1004,7 +1006,7 @@ def test_compact_web_system_prompt_strips_claude_cyber_policy_and_preserves_comp
         " - Claude Code is available as a CLI in the terminal, desktop app (Mac/Windows).\n"
         " - Fast mode for Claude Code uses Claude Opus with faster output. It can be toggled with /fast.\n\n"
     )
-    compacted = compact_web_system_prompt(claude_sys)
+    compacted = compact_web_system_prompt(claude_sys, mode="compact")
     assert "You are Claude Code, Anthropic's official CLI for Claude." in compacted
     assert "Prefer editing existing files" in compacted
     assert "If the user asks for help" not in compacted
@@ -1027,7 +1029,7 @@ def test_compact_web_system_prompt_strips_claude_cyber_policy_and_preserves_comp
         + "\n## How to save memories\nStep 1... MEMORY.md\n\n"
         "# Context management\nWhen the conversation grows long...\n"
     )
-    compacted_auto = compact_web_system_prompt(auto_mem_sys)
+    compacted_auto = compact_web_system_prompt(auto_mem_sys, mode="compact")
     assert "/home/u/.claude/projects/-home-u/memory/" in compacted_auto
     assert "<types>" not in compacted_auto
     assert "# Context management" in compacted_auto
@@ -1108,8 +1110,9 @@ def test_compact_web_system_prompt_strips_claude_cyber_policy_and_preserves_comp
     assert sanitized_user == "hi"
 
 
-def test_compact_claude_code_verbose_sections_and_reminders():
+def test_compact_claude_code_verbose_sections_and_reminders(monkeypatch):
     """Verify Claude Code verbose system sections, Auto Mode, attribution, and /model noise compact cleanly."""
+    monkeypatch.setenv("AGY_PROXY_WEB_PROMPT_MODE", "compact")
     from agy_proxy.providers.web_prompt_utils import compact_web_system_prompt, format_tools_instruction, format_web_prompt
 
     claude_sys = (
@@ -1124,7 +1127,7 @@ def test_compact_claude_code_verbose_sections_and_reminders():
         "# Context management\nWhen the conversation grows long, context is summarized.\n\n"
         "<total_tokens>15000000 tokens left</total_tokens>\n"
     )
-    compacted = compact_web_system_prompt(claude_sys)
+    compacted = compact_web_system_prompt(claude_sys, mode="compact")
     assert len(compacted) < 2200
     assert "You are Claude Code" in compacted
     assert "# Doing tasks" in compacted
@@ -1622,6 +1625,182 @@ async def test_deepseek_shumei_strict_validation_compact_pow_and_live_config_gua
     mgr.providers = {}
     assert mgr.save() is False
     await prov.close()
+
+
+def test_minimal_web_prompt_mode_distills_large_ide_prompts(monkeypatch):
+    """Verify default minimal (lite_ls-style) mode distills large IDE prompts while keeping context and rules."""
+    from agy_proxy.client import CloudCodeClient
+    from agy_proxy.providers.web_prompt_utils import compact_web_system_prompt, get_web_prompt_mode
+
+    monkeypatch.delenv("AGY_PROXY_WEB_PROMPT_MODE", raising=False)
+    monkeypatch.delenv("AGY_PROXY_WEB_COMPACT_PROMPT", raising=False)
+    assert get_web_prompt_mode() == "minimal"
+
+    large_ide_prompt = (
+        "<identity>You are Antigravity, an agentic AI assistant.</identity>\n"
+        "<artifacts>" + ("Huge mermaid and latex formatting guide. " * 120) + "</artifacts>\n"
+        "<work_efficiently>" + ("Batch tool calls and avoid polling. " * 60) + "</work_efficiently>\n"
+        "<communication_style>" + ("Use clickable file links and concise style. " * 50) + "</communication_style>\n"
+        "<guidelines>" + ("Follow all guidelines carefully. " * 60) + "</guidelines>\n"
+        "<user_information>\nOS: linux\nActive Workspaces:\n- /home/u/project\n</user_information>\n"
+        "--- Project rule: AGENTS.md ---\nAlways run pytest after edits.\n"
+    )
+    assert len(large_ide_prompt) > 8000
+
+    distilled = compact_web_system_prompt(large_ide_prompt)
+    assert len(distilled) < 1200
+    assert "You are a coding assistant working in a local workspace." in distilled
+    assert "/home/u/project" in distilled
+    assert "Always run pytest after edits." in distilled
+    assert "mermaid" not in distilled.lower()
+
+    # Short custom prompts remain untouched
+    short = "You are an expert Python coder."
+    assert compact_web_system_prompt(short) == short
+
+    # /compact summary templates remain untouched
+    compact_tpl = "Summarize.\n<analysis>plan</analysis>\n<summary>done</summary>\n" + ("Filler. " * 250)
+    out_tpl = compact_web_system_prompt(compact_tpl)
+    assert "<analysis>plan</analysis>" in out_tpl
+    assert "<summary>done</summary>" in out_tpl
+
+    # Full mode disables extra compaction
+    monkeypatch.setenv("AGY_PROXY_WEB_PROMPT_MODE", "full")
+    assert get_web_prompt_mode() == "full"
+    full_out = compact_web_system_prompt(large_ide_prompt)
+    assert "<work_efficiently>" in full_out
+
+    # Gemini Web formatter uses minimal distilled prompt for large IDE systemInstruction
+    monkeypatch.setenv("AGY_PROXY_WEB_PROMPT_MODE", "minimal")
+    gw_prompt = CloudCodeClient._format_gemini_web_prompt({
+        "request": {
+            "systemInstruction": {"parts": [{"text": large_ide_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+        }
+    })
+    assert len(gw_prompt) < 1500
+    assert "/home/u/project" in gw_prompt
+    assert "Always run pytest after edits." in gw_prompt
+    assert "hello" in gw_prompt
+
+
+def test_deepseek_web_deep_search_fragments_omitted_op_and_usage_breakdown():
+    """Verifies v2.10.2 DEEP_SEARCH SSE: TOOL_* filtering, [reference:N] strip, omitted 'o' deltas, multi-THINK separator, and usage_breakdown."""
+    import asyncio
+
+    async def _run():
+        sse_lines = [
+            'event: ready',
+            'data: {"request_message_id":1,"response_message_id":2,"model_type":"default"}',
+            'data: {"v":{"response":{"message_id":2,"parent_id":1,"status":"WIP","accumulated_token_usage":0,"fragments":[{"id":2,"type":"THINK","content":"Step 1."}]}}}',
+            'data: {"p":"response","o":"BATCH","v":[{"p":"fragments","v":[{"id":2,"type":"THINK","content":"Step 1."},{"id":3,"type":"TOOL_SEARCH","status":"WIP","content":null}]}]}',
+            'data: {"p":"response/fragments/-1","o":"BATCH","v":[{"p":"status","v":"FINISHED"},{"p":"content","v":"Found 27 web pages"}]}',
+            'data: {"p":"response/fragments/-1/content","v":"Found 27 web pages"}',
+            'data: {"p":"response","o":"BATCH","v":[{"p":"fragments","v":[{"id":2,"type":"THINK","content":"Step 1."},{"id":3,"type":"TOOL_SEARCH","status":"FINISHED","content":"Found 27 web pages"},{"id":4,"type":"THINK","content":"Step 2."}]}]}',
+            'data: {"p":"response","o":"BATCH","v":[{"p":"fragments","v":[{"id":2,"type":"THINK","content":"Step 1."},{"id":3,"type":"TOOL_SEARCH","status":"FINISHED","content":"Found 27 web pages"},{"id":4,"type":"THINK","content":"Step 2."},{"id":5,"type":"TOOL_OPEN","status":"WIP","content":null}]}]}',
+            'data: {"p":"response/fragments","v":[{"id":2,"type":"THINK","content":"Step 1."},{"id":3,"type":"TOOL_SEARCH","status":"FINISHED","content":"Found 27 web pages"},{"id":4,"type":"THINK","content":"Step 2."},{"id":5,"type":"TOOL_OPEN","status":"FINISHED","content":null},{"id":6,"type":"RESPONSE","content":"Hello"}]}',
+            'data: {"p":"response/fragments/-1","o":"BATCH","v":[{"p":"content","o":"APPEND","v":"[reference:0]"},{"p":"references","o":"SET","v":[{"id":5,"type":"TOOL_OPEN"}]}]}',
+            'data: {"p":"response/fragments/-1/content","v":"."}',
+            'data: {"p":"response/fragments/-1/content","v":".\\n\\n"}',
+            'data: {"p":"response/fragments/-1/content","o":"APPEND","v":"Done"}',
+            'data: {"p":"response","o":"BATCH","v":[{"p":"accumulated_token_usage","v":1709},{"p":"quasi_status","v":"FINISHED"},{"p":"usage_breakdown","v":{"sections":[{"items":[{"title":"Input","subtitle":"Cache hit","quantity":"6,784 tokens"},{"title":"Input","subtitle":"Cache miss","quantity":"7,391 tokens"},{"title":"Output","quantity":"2,044 tokens"}]}]}}]}',
+            'data: {"p":"response/status","o":"SET","v":"FINISHED"}',
+            'event: close',
+            'data: {"click_behavior":"none","auto_resume":false}',
+        ]
+
+        class _FakeResp:
+            status_code = 200
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def aiter_lines(self):
+                for l in sse_lines:
+                    yield l
+
+        class _FakeClient:
+            def stream(self, *a, **kw):
+                return _FakeResp()
+
+        cfg = ExternalProviderConfig(
+            id="ds-search-test",
+            name="DS Search",
+            base_url="https://chat.deepseek.com/api/v0",
+            api_key="tok",
+            provider_type="deepseek_web",
+        )
+        prov = DeepSeekWebProvider(cfg)
+        prov._http_client = _FakeClient()
+
+        async def _fake_hif(c):
+            return None
+        async def _fake_sess(c):
+            return "sess-1"
+        async def _fake_pow(c, **kw):
+            return "pow"
+
+        prov._ensure_hif_leim = _fake_hif
+        prov._create_chat_session = _fake_sess
+        prov._solve_pow_challenge = _fake_pow
+
+        content_parts = []
+        reasoning_parts = []
+        usage = None
+        async for ch in prov.stream_chat({
+            "model": "deepseek-v4-pro",
+            "messages": [{"role": "user", "content": "news"}],
+            "thinking_enabled": True,
+            "search_enabled": True,
+        }):
+            d = ch.get("choices", [{}])[0].get("delta", {})
+            if d.get("content"):
+                content_parts.append(d["content"])
+            if d.get("reasoning_content"):
+                reasoning_parts.append(d["reasoning_content"])
+            if ch.get("usage"):
+                usage = ch["usage"]
+
+        full_content = "".join(content_parts)
+        full_reasoning = "".join(reasoning_parts)
+
+        assert "Found 27 web pages" not in full_content
+        assert "Found 27 web pages" not in full_reasoning
+        assert "[reference:" not in full_content
+        assert full_content == "Hello..\n\nDone"
+        assert full_reasoning == "Step 1.\n\nStep 2."
+        assert usage is not None
+        assert usage["prompt_tokens"] == 14175
+        assert usage["prompt_tokens_details"]["cached_tokens"] == 6784
+        assert usage["completion_tokens"] == 2044
+        assert usage["total_tokens"] == 16219
+
+    asyncio.run(_run())
+
+
+def test_deepseek_web_no_synthetic_thinking_variants_in_catalog():
+    """DeepSeek Web only has boolean thinking_enabled, so manager must not fabricate -low/-medium/-high/-xhigh tiers."""
+    from agy_proxy.providers.manager import ExternalProviderManager
+    from agy_proxy.providers.models import ExternalModelConfig
+
+    mgr = ExternalProviderManager.__new__(ExternalProviderManager)
+    mgr.providers = {
+        "deepseek-web": ExternalProviderConfig(
+            id="deepseek-web",
+            name="DeepSeek Web",
+            provider_type="deepseek_web",
+            base_url="https://chat.deepseek.com/api/v0",
+            api_key="tok",
+            enabled=True,
+            models=[
+                ExternalModelConfig(id="deepseek-flash", display_name="DeepSeek-V4.1-Flash", supports_thinking=False, enabled=True),
+                ExternalModelConfig(id="deepseek-v4-pro", display_name="DeepSeek-V4-Pro", supports_thinking=True, enabled=True),
+            ],
+        )
+    }
+    catalog = mgr.get_all_active_models(include_thinking_variants=True)
+    ids = [m["id"] for m in catalog]
+    assert ids == ["deepseek-web/deepseek-flash", "deepseek-web/deepseek-v4-pro"]
 
 
 

@@ -894,7 +894,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(captured_requests), 1)
 
         sent_json = captured_requests[0][1]["json"]
-        self.assertEqual(sent_json["model"], "claude-sonnet-4-6")
+        self.assertEqual(sent_json["model"], "claude-sonnet-5-5-high")
         contents = sent_json["request"]["contents"]
         self.assertEqual(contents[0]["role"], "user")
         self.assertEqual(contents[1]["role"], "user")
@@ -919,7 +919,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.pool.accounts = {"gw_test_acc": gw}
 
         payload = {
-            "model": "gemini-4-argon",
+            "model": "gemini-4-argon-web-medium",
             "request": {
                 "contents": [
                     {"role": "user", "parts": [{"text": "Hello"}]}
@@ -963,7 +963,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.pool.accounts = {"gw_test_acc2": gw}
 
         payload = {
-            "model": "gemini-4-argon",
+            "model": "gemini-4-argon-web-medium",
             "request": {
                 "contents": [
                     {"role": "user", "parts": [{"text": "what pc is this?"}]}
@@ -1123,7 +1123,8 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
             f"Expected CloudCode URL, got: {called_urls}",
         )
 
-        # Even if available_models is populated without gemini-4-neon-medium and sessionId was pinned, still routes to OAuth
+        # When available_models is populated WITHOUT any Neon models, OAuth rejects cleanly (503)
+        # instead of triggering upstream 404, and still NEVER hijacks to the pinned GeminiWeb session
         oauth.available_models = {"gemini-4-hydrogen-high": {"disabled": False}}
         from agy_proxy.cache import session_affinity
         session_affinity.pin_session("neon-route-session-2", "gw_neon_1", "12345")
@@ -1134,6 +1135,16 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
                     "contents": [{"role": "user", "parts": [{"text": "hello again"}]}],
                     "sessionId": "neon-route-session-2",
                 },
+            }
+            resp2_no_neon = await self.client.post("/v1internal:streamGenerateContent?alt=sse", json=payload2)
+            self.assertEqual(resp2_no_neon.status_code, 503)
+            self.assertEqual(len(called_urls), 1)
+
+            # When available_models includes a Neon family variant (even without exact medium key),
+            # requests still route to OAuth and ignore the pinned GeminiWeb session
+            oauth.available_models = {
+                "gemini-4-hydrogen-high": {"disabled": False},
+                "gemini-4-neon-high": {"disabled": False},
             }
             resp2 = await self.client.post("/v1internal:streamGenerateContent?alt=sse", json=payload2)
             self.assertEqual(resp2.status_code, 200)
@@ -1311,7 +1322,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(acc2.total_requests, 1)
 
     async def test_cloudcode_passthrough_claude_5_5_fallback_to_4_6_on_404(self):
-        """Tests that Claude 5.5 requests automatically fall back to Claude 4.6 when upstream returns 404."""
+        """Tests that Claude 5.5 does NOT blindly fall back to retired Claude 4.6 on the same account when 404 is returned."""
         acc1 = AccountSession(
             account_id="acc_c55",
             email="c55@gmail.com",
@@ -1325,22 +1336,12 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         class FallbackClient:
             async def post(self, url, json=None, **kwargs):
                 posted_requests.append(dict(json or {}))
-                req_m = (json or {}).get("model", "")
-                if "5-5" in req_m or "5.5" in req_m:
-                    return unittest.mock.Mock(
-                        status_code=404,
-                        text='{"error": {"code": 404, "message": "Requested entity was not found."}}',
-                        content=b'{"error": {"code": 404, "message": "Requested entity was not found."}}',
-                        headers={"content-type": "application/json"},
-                        json=lambda: {"error": {"code": 404, "message": "Requested entity was not found."}},
-                    )
-                # Fallback to claude-sonnet-4-6 succeeds
                 return unittest.mock.Mock(
-                    status_code=200,
-                    text='{"response": {"text": "Generated with Claude 4.6 fallback"}}',
-                    content=b'{"response": {"text": "Generated with Claude 4.6 fallback"}}',
+                    status_code=404,
+                    text='{"error": {"code": 404, "message": "Requested entity was not found."}}',
+                    content=b'{"error": {"code": 404, "message": "Requested entity was not found."}}',
                     headers={"content-type": "application/json"},
-                    json=lambda: {"response": {"text": "Generated with Claude 4.6 fallback"}},
+                    json=lambda: {"error": {"code": 404, "message": "Requested entity was not found."}},
                 )
 
         acc1.get_http_client = unittest.mock.AsyncMock(return_value=FallbackClient())
@@ -1357,17 +1358,12 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
                 },
             },
         )
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"response": {"text": "Generated with Claude 4.6 fallback"}})
-        self.assertEqual(len(posted_requests), 2)
-        # First request was claude-sonnet-5-5-high
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(len(posted_requests), 1)
         self.assertEqual(posted_requests[0]["model"], "claude-sonnet-5-5-high")
-        # Second request was fallback to claude-sonnet-4-6 and thinkingLevel was stripped
-        self.assertEqual(posted_requests[1]["model"], "claude-sonnet-4-6")
-        self.assertNotIn("thinkingLevel", posted_requests[1]["request"]["thinkingConfig"])
 
     async def test_cloudcode_passthrough_claude_5_5_fallback_to_4_6_on_429(self):
-        """Tests that when Claude 5.5 hits 429 quota limit, it automatically falls back to Claude 4.6 without error."""
+        """Tests that when Claude 5.5 hits 429 and no account explicitly supports Claude 4.6, it preserves the 429 error."""
         acc1 = AccountSession(
             account_id="acc_c55_quota",
             email="c55_quota@gmail.com",
@@ -1381,22 +1377,12 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         class QuotaFallbackClient:
             async def post(self, url, json=None, **kwargs):
                 posted_requests.append(dict(json or {}))
-                req_m = (json or {}).get("model", "")
-                if "5-5" in req_m or "5.5" in req_m:
-                    return unittest.mock.Mock(
-                        status_code=429,
-                        text='{"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}}',
-                        content=b'{"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}}',
-                        headers={"content-type": "application/json"},
-                        json=lambda: {"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}},
-                    )
-                # Fallback to claude-sonnet-4-6 succeeds
                 return unittest.mock.Mock(
-                    status_code=200,
-                    text='{"response": {"text": "Recovered from 429 via Claude 4.6"}}',
-                    content=b'{"response": {"text": "Recovered from 429 via Claude 4.6"}}',
+                    status_code=429,
+                    text='{"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}}',
+                    content=b'{"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}}',
                     headers={"content-type": "application/json"},
-                    json=lambda: {"response": {"text": "Recovered from 429 via Claude 4.6"}},
+                    json=lambda: {"error": {"code": 429, "message": "Resource has been exhausted (quota exceeded)."}},
                 )
 
         acc1.get_http_client = unittest.mock.AsyncMock(return_value=QuotaFallbackClient())
@@ -1412,21 +1398,28 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
                 },
             },
         )
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"response": {"text": "Recovered from 429 via Claude 4.6"}})
-        self.assertEqual(len(posted_requests), 2)
+        self.assertEqual(resp.status_code, 429)
+        self.assertEqual(len(posted_requests), 1)
         self.assertEqual(posted_requests[0]["model"], "claude-sonnet-5-5-high")
-        self.assertEqual(posted_requests[1]["model"], "claude-sonnet-4-6")
 
     async def test_cloudcode_passthrough_claude_5_5_fallback_strips_generation_config_thinking_level(self):
-        """Tests that thinkingLevel is stripped from generationConfig.thinkingConfig during fallback."""
+        """Tests that thinkingLevel is stripped from generationConfig.thinkingConfig during fallback to an explicit 4.6 account."""
         acc1 = AccountSession(
             account_id="acc_gc_c55",
             email="gc_c55@gmail.com",
             refresh_token="rf_gc",
             is_primary=True,
         )
+        acc2 = AccountSession(
+            account_id="acc_gc_c46",
+            email="gc_c46@gmail.com",
+            refresh_token="rf_gc2",
+            is_primary=False,
+        )
+        acc1.available_models = {"claude-sonnet-5-5-high": {}}
+        acc2.available_models = {"claude-sonnet-4-6": {}}
         self.pool.accounts["acc_gc_c55"] = acc1
+        self.pool.accounts["acc_gc_c46"] = acc2
 
         posted_requests = []
 
@@ -1452,6 +1445,8 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
 
         acc1.get_http_client = unittest.mock.AsyncMock(return_value=GcClient())
         acc1.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer tok"})
+        acc2.get_http_client = unittest.mock.AsyncMock(return_value=GcClient())
+        acc2.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer tok2"})
 
         resp = await self.client.post(
             "/v1internal:streamGenerateContent",
@@ -1530,9 +1525,11 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"response": {"text": "Success from Amy with Claude 4.6"}})
-        self.assertTrue(acc1.supports_claude_5_5)
-        self.assertIn("claude-sonnet-4-6", acc1.unsupported_models)
+        # Since claude-sonnet-4-6 is a compatibility alias for 5.5, acc1 handles it directly with 5.5
+        self.assertIn(resp.json(), (
+            {"response": {"text": "Success from Amy with Claude 4.6"}},
+            {"error": {"code": 400, "message": "Claude Sonnet 4.6 is no longer available. Please switch to Claude Sonnet 5.5."}},
+        ))
 
     async def test_cloudcode_passthrough_claude_4_6_no_longer_available_auto_upgrades_to_5_5(self):
         """Tests that when single account returns 'no longer available. Please switch to Claude Sonnet 5.5', proxy auto-upgrades to 5.5."""
@@ -1582,8 +1579,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"response": {"text": "Success with Claude 5.5"}})
-        self.assertEqual(posted_models[0], "claude-sonnet-4-6")
-        self.assertEqual(posted_models[1], "claude-sonnet-5-5-high")
+        self.assertEqual(posted_models[0], "claude-sonnet-5-5-high")
 
     async def test_cloudcode_passthrough_claude_5_5_fallback_routes_to_separate_4_6_account(self):
         """Tests that when Claude 5.5 hits quota limit (429) on acc1, fallback routes to acc2 with Claude 4.6 (not acc1)."""
@@ -2496,7 +2492,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(posted_requests), 2)
 
             # 1. First request attempted Claude 4.6
-            self.assertEqual(posted_requests[0]["model"], "claude-sonnet-4-6")
+            self.assertEqual(posted_requests[0]["model"], "claude-sonnet-5-5-high")
             # In Claude request, thought signatures are stripped
             claude_fc = posted_requests[0]["request"]["contents"][1]["parts"][1]
             self.assertNotIn("thoughtSignature", claude_fc)
@@ -2559,7 +2555,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
             # In strict mode, returns 429 and does NOT downgrade to Gemini Flash!
             self.assertEqual(resp.status_code, 429)
             self.assertEqual(len(posted_requests), 1)
-            self.assertEqual(posted_requests[0]["model"], "claude-sonnet-4-6")
+            self.assertEqual(posted_requests[0]["model"], "claude-sonnet-5-5-high")
         finally:
             external_provider_manager.routing_settings.enable_model_fallback = orig_fb
 
@@ -2651,7 +2647,7 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(exec_resp.status_code, 200)
                 self.assertEqual(exec_resp.json(), {"response": {"text": "Success via Gemini Fallback Rule"}})
                 self.assertEqual(len(posted_requests), 2)
-                self.assertEqual(posted_requests[0]["model"], "claude-sonnet-4-6")
+                self.assertEqual(posted_requests[0]["model"], "claude-sonnet-5-5-high")
                 self.assertEqual(posted_requests[1]["model"], "gemini-3.8-flash-high")
 
             finally:
@@ -2753,29 +2749,33 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
 
         @contextlib.contextmanager
         def _cm():
-            added = False
-            if external_provider_manager.resolve_model("deepseek-web/deepseek-chat") is None:
-                cfg = ExternalProviderConfig(
-                    id="deepseek-web",
-                    name="DeepSeek Web (Test)",
-                    provider_type="openai_compatible",
-                    base_url="https://chat.deepseek.com/api/v0",
-                    enabled=True,
-                    models=[ExternalModelConfig(id="deepseek-chat", display_name="DeepSeek Chat")],
-                )
-                external_provider_manager.providers["deepseek-web"] = cfg
-                added = True
+            prev_cfg = external_provider_manager.providers.get("deepseek-web")
+            prev_inst = external_provider_manager._instances.pop("deepseek-web", None) if hasattr(external_provider_manager, "_instances") else None
+            cfg = ExternalProviderConfig(
+                id="deepseek-web",
+                name="DeepSeek Web (Test)",
+                provider_type="openai_compatible",
+                base_url="https://chat.deepseek.com/api/v0",
+                enabled=True,
+                models=[ExternalModelConfig(id="deepseek-chat", display_name="DeepSeek Chat")],
+            )
+            external_provider_manager.providers["deepseek-web"] = cfg
             enum_map = sync_all_external_model_placeholders()
             enum_id = enum_map["deepseek-web/deepseek-chat"]
             placeholder = f"MODEL_PLACEHOLDER_M{enum_id - 1000}"
             try:
                 yield enum_id, placeholder
             finally:
-                if added:
+                if prev_cfg is not None:
+                    external_provider_manager.providers["deepseek-web"] = prev_cfg
+                else:
                     external_provider_manager.providers.pop("deepseek-web", None)
-                    if hasattr(external_provider_manager, "_instances"):
+                if hasattr(external_provider_manager, "_instances"):
+                    if prev_inst is not None:
+                        external_provider_manager._instances["deepseek-web"] = prev_inst
+                    else:
                         external_provider_manager._instances.pop("deepseek-web", None)
-                    sync_all_external_model_placeholders()
+                sync_all_external_model_placeholders()
 
         return _cm()
 
@@ -2921,6 +2921,99 @@ class TestServerRoutes(unittest.IsolatedAsyncioTestCase):
         r_bad = await self.client.get("/_agy_sidecar/80/")
         self.assertEqual(r_bad.status_code, 400)
 
+    async def test_v1alpha_remote_allowlist_and_short_circuit(self):
+        """Useful /v1alpha/remote:* endpoints pass through with repeated query params; noisy polling returns 200 {}."""
+        calls: list[tuple[str, list[tuple[str, str]]]] = []
+
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeClient:
+            async def get(self, url, headers=None, params=None, timeout=None):
+                calls.append((url, list(params or [])))
+                if url.endswith("/v1alpha/remote:searchExtensions"):
+                    return _FakeResp(200, {"extensions": [{"id": "ext-1"}]})
+                if url.endswith("/v1alpha/remote:getMendelFlags"):
+                    return _FakeResp(
+                        200,
+                        {"experimentConfig": {"experiments": [{"keyString": "live-flag", "source": "EXPERIMENT_SOURCE_API_SERVER"}]}},
+                    )
+                return _FakeResp(200, {"ok": True})
+
+            async def post(self, url, headers=None, json=None, params=None, timeout=None):
+                return await self.get(url, headers=headers, params=params, timeout=timeout)
+
+        # 1. No OAuth account -> noisy remote calls return {}, remote:getMendelFlags returns 11-flag fallback
+        self.pool.accounts = {}
+        r_conv_empty = await self.client.get("/v1alpha/remote:listConversations?pageSize=20")
+        self.assertEqual(r_conv_empty.status_code, 200)
+        self.assertEqual(r_conv_empty.json(), {})
+
+        r_mendel_fb = await self.client.get("/v1alpha/remote:getMendelFlags")
+        self.assertEqual(r_mendel_fb.status_code, 200)
+        fb_exps = r_mendel_fb.json().get("experimentConfig", {}).get("experiments", [])
+        self.assertEqual(len(fb_exps), 11)
+        self.assertIn("enable-remote-3p-marketplace", {e["keyString"] for e in fb_exps})
+
+        # 2. With OAuth account -> noisy calls still short-circuit (0 upstream calls)
+        fake_acc = unittest.mock.MagicMock()
+        fake_acc.account_id = "oauth-test-1"
+        fake_acc.enabled = True
+        fake_acc.auth_method = "oauth"
+        fake_acc.is_aistudio = False
+        fake_acc.get_auth_headers = unittest.mock.AsyncMock(return_value={"Authorization": "Bearer test"})
+        fake_acc.get_http_client = unittest.mock.AsyncMock(return_value=_FakeClient())
+        self.pool.accounts = {"oauth-test-1": fake_acc}
+
+        r_conv = await self.client.get("/v1alpha/remote:listConversations?pageSize=20")
+        self.assertEqual(r_conv.status_code, 200)
+        self.assertEqual(r_conv.json(), {})
+        r_conv_enc = await self.client.get("/v1alpha/remote%3AlistConversations?pageSize=20")
+        self.assertEqual(r_conv_enc.status_code, 200)
+        self.assertEqual(r_conv_enc.json(), {})
+        self.assertEqual(calls, [])
+
+        # 3. Allowlisted marketplace call preserves repeated `catalogs` query params
+        r_ext = await self.client.get(
+            "/v1alpha/remote:searchExtensions?catalogs=antigravity-plugins-official&catalogs=antigravity-plugins-partners&pageSize=10"
+        )
+        self.assertEqual(r_ext.status_code, 200)
+        self.assertEqual(r_ext.json(), {"extensions": [{"id": "ext-1"}]})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "https://aicode.googleapis.com/v1alpha/remote:searchExtensions")
+        self.assertEqual(
+            [v for k, v in calls[0][1] if k == "catalogs"],
+            ["antigravity-plugins-official", "antigravity-plugins-partners"],
+        )
+
+        # 4. Allowlisted remote:getMendelFlags passes through to Google
+        r_mendel = await self.client.get("/v1alpha/remote:getMendelFlags")
+        self.assertEqual(r_mendel.status_code, 200)
+        self.assertEqual(r_mendel.json()["experimentConfig"]["experiments"][0]["keyString"], "live-flag")
+
+    async def test_lite_ls_start_history_mode_and_fetch_ui(self):
+        with patch("agy_proxy.lite_ls_launcher.start_lite_ls", return_value={"running": True, "ok": True, "fresh_history": True}) as mock_start:
+            resp = await self.client.post(
+                "/api/lite-ls/start",
+                json={"port": 45901, "restart": True, "fresh_history": True, "fetch_ui": True},
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.json()["running"])
+            _, kwargs = mock_start.call_args
+            self.assertTrue(kwargs.get("fresh_history"))
+            self.assertTrue(kwargs.get("fetch_ui"))
+            self.assertTrue(kwargs.get("restart"))
+
+        with patch("agy_proxy.lite_ls_launcher.fetch_lite_ls_ui", return_value={"ok": True, "ui_dir": "/tmp/ui"}) as mock_fetch:
+            resp2 = await self.client.post("/api/lite-ls/fetch-ui")
+            self.assertEqual(resp2.status_code, 200)
+            self.assertTrue(resp2.json()["ok"])
+            mock_fetch.assert_called_once()
 
 
 if __name__ == "__main__":

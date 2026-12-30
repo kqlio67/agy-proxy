@@ -174,7 +174,7 @@ All in-depth technical guides, configuration references, and tutorials are organ
 
 | Section | Topic | Description |
 | :--- | :--- | :--- |
-| 🪶 | [Lite LS Guide (No-Electron · Zero Telemetry)](docs/LITE_LS_GUIDE.md) | Lightweight Python replacement for `language_server` with PTY, Git, MCP, FTS5 search, pooled quotas, System Prompt Control, and read-only Antigravity chat import. |
+| 🪶 | [Lite LS Guide (No-Electron · Zero Telemetry)](docs/LITE_LS_GUIDE.md) | Lightweight pure Go replacement for `language_server` (`lite_ls/`) with PTY, Git, MCP, FTS5 search, pooled quotas, System Prompt Control, and read-only Antigravity chat import. Legacy Python version is archived on the [`lite-ls-py`](https://github.com/kqlio67/agy-proxy/tree/lite-ls-py) branch for reference and developers. |
 | 🔄 | [Upgrading to a New Antigravity Version](docs/UPGRADING_ANTIGRAVITY.md) | Separate update checklists for `agy-proxy`, `lite_ls`, and `web_ui`. |
 | 💻 | [Antigravity CLI & ACP Guide](docs/antigravity_cli.md) | Official `agy` v1.5.5 runner, ACP stdio server for Zed & Neovim, autonomous execution. |
 | 🖥️ | [Antigravity IDE Integration](docs/antigravity_ide.md) | Zero-Patch mode, SQLite Protobuf state sync, Dual OAuth, and binary patcher. |

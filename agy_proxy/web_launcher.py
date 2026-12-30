@@ -46,14 +46,14 @@ console = Console()
 DEFAULT_WEB_PORT = 44741
 DEFAULT_PROXY_PORT = 8000
 DEFAULT_PROXY_URL = f"http://127.0.0.1:{DEFAULT_PROXY_PORT}"
-DEFAULT_IDE_VERSION = "2.42.0"
+DEFAULT_IDE_VERSION = "2.43.1"
 DEFAULT_BUNDLE_DIR = Path.home() / ".config" / "agy-proxy" / "web_ui"
 DEFAULT_BIN_DIR = Path.home() / ".config" / "agy-proxy" / "bin"
 
 # ─── Auto-download URLs for the Antigravity Hub standalone binary ────────────
 #   Platform key → (download_url, archive_type)
 #   archive_type: "tar.gz" → extract language_server from tar; "exe" → copy directly
-_BUILD_TAG = "2.37.0-6712985268387840"
+_BUILD_TAG = "2.43.1-4643048328658944"
 _BASE_URL = f"https://storage.googleapis.com/antigravity-public/antigravity-hub/{_BUILD_TAG}"
 RELEASES_API_URL = "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases"
 CLI_MANIFEST_BASE_URL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
@@ -544,7 +544,7 @@ def download_language_server(
     # 1. Fast path for Linux: direct download of pre-built unsigned ELF without archive overhead
     if pkey in ("linux-x64", "linux-arm"):
         tag = get_hub_build_tag()
-        arch_suffix = "x64" if pkey == "linux-x64" else "arm"
+        arch_suffix = "x64" if pkey == "linux-x64" else "arm64"
         direct_url = f"https://storage.googleapis.com/antigravity-public/antigravity-hub/{tag}/unsigned/language_server-linux-{arch_suffix}"
         try:
             console.print(f"[bold green]⬇️  Downloading standalone language_server binary directly ({pkey})...[/bold green]")
@@ -800,6 +800,63 @@ def _download_with_progress(url: str, dest: Path) -> None:
         urllib.request.urlretrieve(url, str(dest))
 
 
+def discover_candidate_language_servers() -> list[Path]:
+    """
+    Scans known installation directories, ~/Antigravity/Antigravity-x64-*, and PATH
+    for existing language_server binaries without modifying user configuration.
+    """
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(cand: Optional[Path]) -> None:
+        if not cand:
+            return
+        try:
+            resolved = cand.resolve()
+        except Exception:
+            return
+        if not resolved.is_file():
+            return
+        key = str(resolved)
+        if key not in seen:
+            seen.add(key)
+            found.append(resolved)
+
+    try:
+        user_agy = Path.home() / "Antigravity"
+        if user_agy.is_dir():
+            versioned_dirs = sorted(
+                user_agy.glob("Antigravity-x64-*"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for vdir in versioned_dirs:
+                _add(search_dir_for_language_server(vdir))
+    except Exception:
+        pass
+
+    for d_str in KNOWN_CANDIDATE_DIRS:
+        if not d_str or "%" in d_str:
+            continue
+        try:
+            d = Path(d_str).expanduser().resolve()
+            if not d.exists():
+                continue
+            if d.is_file() and d.name.startswith("language_server"):
+                _add(d)
+            elif d.is_dir():
+                _add(search_dir_for_language_server(d))
+        except Exception:
+            continue
+
+    for bname in ("language_server", "language_server.exe"):
+        which_ls = shutil.which(bname)
+        if which_ls:
+            _add(Path(which_ls))
+
+    return found
+
+
 def find_language_server(
     custom_path: Optional[str | Path] = None,
     interactive: bool = False,
@@ -811,9 +868,10 @@ def find_language_server(
       1. Custom path (CLI argument / function param), file or directory
       2. Environment variables (ANTIGRAVITY_LS_PATH, ANTIGRAVITY_EDITOR_PATH, etc.)
       3. Persistent user config (~/.config/agy-proxy/config.json)
-      4. Standard installation directories for the current OS
-      5. PATH search
-      6. Interactive prompt fallback (if interactive=True and running in TTY)
+      4. Interactive prompt when interactive=True and running in a TTY:
+         lists detected local installations as numbered choices or accepts a custom path.
+         Never auto-downloads Google's binary.
+      5. Non-interactive fallback: first detected local installation or None.
     """
     # 1. Custom path if explicitly provided
     if custom_path:
@@ -848,30 +906,11 @@ def find_language_server(
                 if found:
                     return found
 
-    # 3. Persistent user configuration
+    # 3. Persistent user configuration (always respect user's explicit saved choice)
     try:
         cfg_ls = get_configured_ls_path()
         if cfg_ls:
             p_cfg = Path(cfg_ls).resolve()
-            # If configured path is inside a temporary directory, prefer standard system install if present
-            if any(part.startswith("tmp") for part in p_cfg.parts) or not p_cfg.is_file():
-                for opt_path in ("/opt/Antigravity/resources/bin/language_server", "/opt/Antigravity IDE/resources/bin/language_server"):
-                    opt_cand = Path(opt_path)
-                    if opt_cand.is_file():
-                        set_configured_ls_path(str(opt_cand))
-                        return opt_cand
-            # Check if a newer versioned user install is available (only if current config is missing or already in ~/Antigravity)
-            user_agy = Path.home() / "Antigravity"
-            if user_agy.is_dir() and (not p_cfg.is_file() or str(p_cfg).startswith(str(user_agy))):
-                for vdir in sorted(user_agy.glob("Antigravity-x64-*"), key=lambda p: p.stat().st_mtime, reverse=True):
-                    cand = search_dir_for_language_server(vdir)
-                    if cand and cand.is_file():
-                        try:
-                            if not p_cfg.is_file() or cand.stat().st_mtime > p_cfg.stat().st_mtime:
-                                set_configured_ls_path(str(cand))
-                                return cand
-                        except Exception:
-                            pass
             if p_cfg.is_file():
                 return p_cfg
         cfg_ed = get_configured_editor_path()
@@ -882,86 +921,51 @@ def find_language_server(
     except Exception:
         pass
 
-    # 3b. Dynamic discovery of latest versioned installations (e.g. ~/Antigravity/Antigravity-x64-v2.32.1/...)
-    try:
-        user_agy = Path.home() / "Antigravity"
-        if user_agy.is_dir():
-            versioned_dirs = sorted(
-                user_agy.glob("Antigravity-x64-*"),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
-            )
-            for vdir in versioned_dirs:
-                found = search_dir_for_language_server(vdir)
-                if found:
-                    return found
-    except Exception:
-        pass
+    # 4. Discover local installations without silently choosing one in interactive mode
+    candidates = discover_candidate_language_servers()
 
-    # 4. Known directory locations
-    for d_str in KNOWN_CANDIDATE_DIRS:
-        if not d_str or "%" in d_str:
-            continue
-        try:
-            d = Path(d_str).expanduser().resolve()
-            if not d.exists():
-                continue
-            if d.is_file() and d.name.startswith("language_server"):
-                return d
-            if d.is_dir():
-                found = search_dir_for_language_server(d)
-                if found:
-                    return found
-        except Exception:
-            continue
-
-    # 5. PATH search
-    for bname in ("language_server", "language_server.exe"):
-        which_ls = shutil.which(bname)
-        if which_ls:
-            return Path(which_ls).resolve()
-
-    # 6. Interactive fallback: ask for manual path or offer auto-download
     if interactive and sys.stdin and sys.stdin.isatty():
-        console.print("[bold yellow]⚠️  Could not auto-detect Antigravity language_server path.[/bold yellow]")
-        console.print("[dim]Antigravity may be installed in a custom location or not in standard system paths.[/dim]")
+        if candidates:
+            console.print("\n[bold yellow]Select your Antigravity language_server binary:[/bold yellow]")
+            for idx, cand in enumerate(candidates, start=1):
+                console.print(f"  [bold cyan][{idx}][/bold cyan] {cand}")
+            prompt_text = "Select a number, enter a custom path to your Antigravity folder or language_server binary, or press Enter to skip: "
+        else:
+            console.print("[bold yellow]No local Antigravity installation was selected or found.[/bold yellow]")
+            console.print("[dim]Download official Antigravity from https://antigravity.google/download[/dim]")
+            prompt_text = "Enter path to Antigravity directory or language_server binary (or press Enter to skip): "
 
-        # 6a. Offer to auto-download
-        pkey = detect_platform_key()
-        if pkey and pkey in DOWNLOAD_URLS:
-            downloaded = download_language_server(interactive=True, platform_key=pkey)
-            if downloaded and downloaded.is_file():
-                if persist:
-                    try:
-                        set_configured_ls_path(str(downloaded))
-                    except Exception:
-                        pass
-                return downloaded
-
-        # 6b. Manual path entry
         try:
-            user_input = input("Enter path to Antigravity directory or language_server binary (or press Enter to skip): ").strip()
+            user_input = input(prompt_text).strip()
         except (EOFError, KeyboardInterrupt):
             return None
 
-        if user_input:
-            clean_input = user_input.strip("'\"")
-            resolved = find_language_server(custom_path=clean_input, interactive=False, persist=persist)
-            if resolved:
-                console.print(f"[bold green]✓ Found and saved binary:[/bold green] [cyan]{resolved}[/cyan]")
-                return resolved
-            else:
-                console.print(f"[bold red]❌ Could not locate valid language_server in:[/bold red] {clean_input}")
+        if not user_input:
+            return None
 
-    # 7. Non-interactive: check if downloaded binary exists in default bin dir
-    cached_bin = DEFAULT_BIN_DIR / "language_server"
-    if cached_bin.is_file() and os.access(cached_bin, os.X_OK):
-        logger.info(f"Found cached language_server in bin dir: {cached_bin}")
-        return cached_bin
-    cached_bin_exe = DEFAULT_BIN_DIR / "language_server.exe"
-    if cached_bin_exe.is_file():
-        return cached_bin_exe
+        if candidates and user_input.isdigit():
+            choice = int(user_input)
+            if 1 <= choice <= len(candidates):
+                selected = candidates[choice - 1]
+                if persist:
+                    try:
+                        set_configured_ls_path(str(selected))
+                    except Exception:
+                        pass
+                console.print(f"[bold green]✓ Selected and saved binary:[/bold green] [cyan]{selected}[/cyan]")
+                return selected
 
+        clean_input = user_input.strip("'\"")
+        resolved = find_language_server(custom_path=clean_input, interactive=False, persist=persist)
+        if resolved:
+            console.print(f"[bold green]✓ Found and saved binary:[/bold green] [cyan]{resolved}[/cyan]")
+            return resolved
+        console.print(f"[bold red]❌ Could not locate valid language_server in:[/bold red] {clean_input}")
+        return None
+
+    # 5. Non-interactive fallback: return first discovered local binary (never auto-download Google binaries)
+    if candidates:
+        return candidates[0]
     return None
 
 
@@ -974,12 +978,12 @@ def resolve_real_language_server(ls_path: Path | str) -> Path:
     """
     p = Path(ls_path)
     try:
-        from agy_proxy.patcher import is_wrapper_script
+        from agy_proxy.patcher import is_lite_ls_binary, is_wrapper_script
 
-        if is_wrapper_script(p):
+        if is_wrapper_script(p) or is_lite_ls_binary(p):
             real_cand = p.parent / f"{p.name}.real"
-            if real_cand.is_file() and not is_wrapper_script(real_cand):
-                logger.info(f"Resolved patched wrapper {p} → real binary {real_cand}")
+            if real_cand.is_file() and not is_wrapper_script(real_cand) and not is_lite_ls_binary(real_cand):
+                logger.info(f"Resolved patched binary {p} → real binary {real_cand}")
                 return real_cand
     except Exception:
         pass
@@ -1738,7 +1742,7 @@ def patch_web_bundle(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
                     break
 
     # 1.8 Inject Model Enum Map, __enhanceUserStatus and state provider (dynamic structural matching + static fallback)
-    if "_sep_ordered_v28" not in js or "agy.selectedModelLabel" not in js:
+    if "_sep_ordered_v35" not in js or "agy.selectedModelLabel" not in js:
         enhancer_common = '''var MODEL_ENUM_MAP={
 "gemini-4-neon":1533,"gemini-4-neon-medium":1533,"gemini-4-neon-high":1532,"gemini-4-neon-low":1534,"gemini-4-neon-xhigh":1535,"gemini-4-neon-disabled":1533,
 "Gemini 4 Neon":1533,"Gemini 4 Neon (Medium)":1533,"Gemini 4 Neon (High)":1532,"Gemini 4 Neon (Low)":1534,"Gemini 4 Neon (XHigh)":1535,
@@ -1753,11 +1757,21 @@ def patch_web_bundle(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
 "Gemini 4 Argon":1418,"Gemini 4 Argon (High)":1417,"Gemini 4 Argon (Medium)":1418,"Gemini 4 Argon (Low)":1419,
 "gemini-4-hydrogen":1526,"gemini-4-hydrogen-high":1525,"gemini-4-hydrogen-medium":1526,"gemini-4-hydrogen-low":1527,"gemini-4-hydrogen-xhigh":1528,"gemini-4-hydrogen-disabled":1526,
 "Gemini 4 Hydrogen":1526,"Gemini 4 Hydrogen (High)":1525,"Gemini 4 Hydrogen (Medium)":1526,"Gemini 4 Hydrogen (Low)":1527,"Gemini 4 Hydrogen (XHigh)":1528,"Gemini 4 Hydrogen (Extra-High)":1528,
-"gemini-4-hydrogen-sonar":1578,"Gemini 4 Hydrogen (Sonar)":1578,
-"gemini-4-hydrogen-tiered-high":1530,"Gemini 4 Hydrogen (Tiered High)":1530,
-"gemini-4-hydrogen-tiered-xhigh":1531,"Gemini 4 Hydrogen (Tiered XHigh)":1531,
+"gemini-4-hydrogen-sonar":1578,"gemini-4-hydrogen-tiered-sonar":1578,"Gemini 4 Hydrogen (Sonar)":1578,"Gemini 4 Hydrogen (Tiered) (Sonar)":1578,
+"gemini-4-hydrogen-tiered-high":1530,"Gemini 4 Hydrogen (Tiered) (High)":1530,"Gemini 4 Hydrogen (Tiered High)":1530,
+"gemini-4-hydrogen-tiered-xhigh":1531,"Gemini 4 Hydrogen (Tiered) (XHigh)":1531,"Gemini 4 Hydrogen (Tiered XHigh)":1531,
+"gemini-helium":1556,"gemini-helium-high":1556,"gemini-helium-medium":1557,"gemini-helium-low":1558,"gemini-helium-xhigh":1559,
+"Gemini Helium":1556,"Gemini Helium (High)":1556,"Gemini Helium (Medium)":1557,"Gemini Helium (Low)":1558,"Gemini Helium (XHigh)":1559,
+"gemini-helium-tiered-high":1561,"Gemini Helium (Tiered) (High)":1561,"Gemini Helium (High) (Tiered)":1561,
+"gemini-helium-tiered-xhigh":1562,"Gemini Helium (Tiered) (XHigh)":1562,"Gemini Helium (XHigh) (Tiered)":1562,
 "gemini-4-hydrogen-web-high":1551,"gemini-4-hydrogen-web-medium":1552,"gemini-4-hydrogen-web-low":1553,"gemini-4-hydrogen-web-xhigh":1554,"gemini-4-hydrogen-web-spark":1555,"gemini-4-hydrogen-web-task":1555,
 "Gemini 4 Hydrogen (Web) (High)":1551,"Gemini 4 Hydrogen (Web) (Medium)":1552,"Gemini 4 Hydrogen (Web) (Low)":1553,"Gemini 4 Hydrogen (Web) (XHigh)":1554,"Gemini 4 Hydrogen (Web) (Spark Agent)":1555,
+"gemini-4-neon-web-low":1600,"gemini-4-neon-web-medium":1601,"gemini-4-neon-web-high":1602,"gemini-4-neon-web-xhigh":1603,"gemini-4-neon-web-spark":1604,"gemini-4-neon-web-task":1604,
+"Gemini 4 Neon (Web) (Low)":1600,"Gemini 4 Neon (Web) (Medium)":1601,"Gemini 4 Neon (Web) (High)":1602,"Gemini 4 Neon (Web) (XHigh)":1603,"Gemini 4 Neon (Web) (Spark Agent)":1604,
+"gemini-4-carbon-web-low":1605,"gemini-4-carbon-web-medium":1606,"gemini-4-carbon-web-high":1607,"gemini-4-carbon-web-spark":1608,"gemini-4-carbon-web-task":1608,
+"Gemini 4 Carbon (Web) (Low)":1605,"Gemini 4 Carbon (Web) (Medium)":1606,"Gemini 4 Carbon (Web) (High)":1607,"Gemini 4 Carbon (Web) (Spark Agent)":1608,
+"gemini-helium-web-low":1609,"gemini-helium-web-medium":1610,"gemini-helium-web-high":1611,"gemini-helium-web-xhigh":1612,"gemini-helium-web-spark":1613,"gemini-helium-web-task":1613,
+"Gemini Helium (Web) (Low)":1609,"Gemini Helium (Web) (Medium)":1610,"Gemini Helium (Web) (High)":1611,"Gemini Helium (Web) (XHigh)":1612,"Gemini Helium (Web) (Spark Agent)":1613,
 "gemini-3.8-flash-high":1318,"gemini-3.8-flash-medium":1319,"gemini-3.8-flash-low":1320,"gemini-3.8-flash-tiered":1322,"gemini-3.8-flash-deepagent":1522,
 "Gemini 3.8 Flash (High)":1318,"Gemini 3.8 Flash (Medium)":1319,"Gemini 3.8 Flash (Low)":1320,"Gemini 3.8 Flash (Tiered)":1322,"Gemini 3.8 Flash (DeepAgent)":1522,
 "gemini-3.7-flash":1315,"gemini-3.7-flash-high":1315,"gemini-3.7-flash-medium":1316,"gemini-3.7-flash-low":1317,"gemini-3.7-flash-tiered":1523,
@@ -1778,8 +1792,8 @@ def patch_web_bundle(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
 "gemini-horizondawn":336,"Gemini HorizonDawn":336,"gemini-pureprism":337,"Gemini PurePrism":337,"gemini-gentleisland":338,"Gemini GentleIsland":338,
 "gemini-rainsong":339,"Gemini RainSong":339,
 "gemini-riftrunner":348,"Gemini Riftrunner":348,"gemini-infinityjet":350,"Gemini InfinityJet":350,"gemini-infinitybloom":351,"Gemini InfinityBloom":351,
-"claude-sonnet-4-6-deepagent":1556,"claude-opus-4-6-deepagent":1557,
-"Claude Sonnet 4.6 (DeepAgent)":1556,"Claude Opus 4.6 (DeepAgent)":1557,
+"claude-sonnet-4-6-deepagent":1575,"claude-opus-4-6-deepagent":1576,
+"Claude Sonnet 4.6 (DeepAgent)":1575,"Claude Opus 4.6 (DeepAgent)":1576,
 "claude-sonnet-5-5-low":1403,"claude-sonnet-5-5-medium":1404,"claude-sonnet-5-5-high":1405,
 "Claude Sonnet 5.5 (Low)":1403,"Claude Sonnet 5.5 (Medium)":1404,"Claude Sonnet 5.5 (High)":1405,
 "claude-opus-5-5-low":1400,"claude-opus-5-5-medium":1401,"claude-opus-5-5-high":1402,
@@ -1799,6 +1813,7 @@ def patch_web_bundle(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
 "gemini-3.5-flash-lite-medium":1545,"Gemini 3.5 Flash-Lite (Medium)":1545,
 "gemini-3.5-flash-lite-low":1546,"Gemini 3.5 Flash-Lite (Low)":1546,
 "gemini-3.1-flash-image":1021,"Gemini 3.1 Flash (Image)":1021,
+"gemini-nano-banana-3":1470,"Nano Banana 3 (Image)":1470,"Nano Banana 3":1470,
 "tab_flash_lite_preview":1019,"tab_jump_flash_lite_preview":1028,
 "Tab Flash Lite Preview [Unlimited]":1019,"Tab Jump Prediction [Unlimited]":1028,
 "aistudio/gemini-helium":1580,"aistudio/gemini-helium-high":1580,"aistudio/gemini-helium-medium":1581,"aistudio/gemini-helium-low":1582,"aistudio/gemini-helium-xhigh":1583,
@@ -1833,7 +1848,7 @@ var _getDynEnum=function(alias,label){
   if(label)MODEL_ENUM_MAP[label]=val;
   return val;
 };
-var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;try{var isProxyActive=false;try{if(typeof window!=="undefined"&&window.__AGY_PROXY_ACTIVE__!==undefined){isProxyActive=Boolean(window.__AGY_PROXY_ACTIVE__)}else if(typeof localStorage!=="undefined"&&localStorage.getItem("agy.proxyActive")!==null){isProxyActive=localStorage.getItem("agy.proxyActive")==="true"}}catch(e){}var _rawExt=(typeof window!=="undefined"&&Array.isArray(window.__AGY_EXTERNAL_MODELS__))?window.__AGY_EXTERNAL_MODELS__:[],_rawWeb=(typeof window!=="undefined"&&Array.isArray(window.__AGY_WEB_MODELS__))?window.__AGY_WEB_MODELS__:[];if(b._agyEnhanced&&b._proxyActive===isProxyActive&&b._agyExtRef===_rawExt&&b._agyExtLen===_rawExt.length&&b._agyWebRef===_rawWeb&&b._agyWebLen===_rawWeb.length)return b;var d=b.cascadeModelConfigData,origConfigs=d.clientModelConfigs||[],origSorts=d.clientModelSorts||[];try{origConfigs.forEach(m=>{if(m&&m.modelId&&m.value){MODEL_ENUM_MAP[m.modelId]=m.value;if(m.label)MODEL_ENUM_MAP[m.label]=m.value}})}catch(e){}var REMOVED_MODEL_IDS=new Set(["gemini-flash-worker-agy","claude-haiku-4-5","claude-haiku-4-5-thinking","gemini-4-argon","gemini-4-argon-high","gemini-4-argon-medium","gemini-4-argon-low","gemini-4-argon-disabled","gemini-3.8-flash","gemini-3.8-flash-high","gemini-3.8-flash-medium","gemini-3.8-flash-low","gpt-oss-120b-medium","gpt-oss-120b","gemini-pro-agent","claude-sonnet-4-6","claude-opus-4-6-thinking","gemini-2.5-pro"]);var REMOVED_LABELS=new Set(["Gemini Flash (Execution Worker)","Gemini 4 Argon","Gemini 4 Argon (High)","Gemini 4 Argon (Medium)","Gemini 4 Argon (Low)","Gemini 3.8 Flash","Gemini 3.8 Flash (High)","Gemini 3.8 Flash (Medium)","Gemini 3.8 Flash (Low)","GPT-OSS 120B (Medium)","GPT-OSS 120B","Gemini Pro Agent","Claude Sonnet 4.6 (Thinking)","Claude Opus 4.6 (Thinking)","Gemini 2.5 Pro"]);var newConfigs=origConfigs.filter(m=>m&&!REMOVED_MODEL_IDS.has(m.modelId)&&m.value!==1669&&!(m.label&&REMOVED_LABELS.has(m.label))&&!(m.label&&m.label.toLowerCase().includes("haiku"))).map(m=>{var c=Object.assign({},m);if(c.tagTitle==="Notice"||c.tagTitle==="Unavailable"||c.tagTitle==="Leaving Soon"||c.tagTitle==="Paid plan"||(c.tagDescription&&(c.tagDescription.includes("no longer")||c.tagDescription.includes("removed")||c.tagDescription.includes("retired")))){delete c.tagTitle;delete c.tagDescription};if(c.modelId==="gemini-4-carbon"||c.modelId==="gemini-4-carbon-disabled"||c.label==="Gemini 4 Carbon"){c.label="Gemini 4 Carbon (Medium)";c.modelId="gemini-4-carbon-medium";c.value=1437;c.tagTitle="New";c.disabled=!1}else{c.disabled=!1};if(!c.quotaInfo||c.quotaInfo.remainingFraction<=0||c.quotaInfo.resetTime){c.quotaInfo={"$typeName":"exa.codeium_common_pb.QuotaInfo",remainingFraction:1}};if(!Array.isArray(c.contextWindowOptions))c.contextWindowOptions=[];delete c.betaWarningMessage;if(c.modelId&&c.modelId.includes("/")){var dynEnum=_getDynEnum(c.modelId,c.label);c.value=dynEnum;c.modelOrAlias={"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:dynEnum}}}return c}),existingLabels=new Set(newConfigs.map(m=>m.label)),template=newConfigs.find(m=>!m.disabled)||newConfigs[0]||{},cleanTemplate=Object.assign({},template);if(!cleanTemplate.$typeName)cleanTemplate.$typeName="exa.codeium_common_pb.ClientModelConfig";if(!Array.isArray(cleanTemplate.contextWindowOptions))cleanTemplate.contextWindowOptions=[];delete cleanTemplate.iconDetails;delete cleanTemplate.quotaInfo;delete cleanTemplate.tagTitle;delete cleanTemplate.tagDescription;delete cleanTemplate.modelAlias;delete cleanTemplate.betaWarningMessage;var newSorts=JSON.parse(JSON.stringify(origSorts)),recGroup=newSorts.find(s=>s.name&&s.name.toLowerCase()==="recommended")?.groups?.[0];!recGroup&&newSorts.length>0&&newSorts[0].groups&&(recGroup=newSorts[0].groups[0]);var defaultModels=[{label:"Gemini 4 Neon (High)",alias:"gemini-4-neon-high",tagTitle:"New"},{label:"Gemini 4 Neon (Medium)",alias:"gemini-4-neon-medium",tagTitle:"New"},{label:"Gemini 4 Neon (Low)",alias:"gemini-4-neon-low",tagTitle:"New"},{label:"Gemini 4 Neon (XHigh)",alias:"gemini-4-neon-xhigh",tagTitle:"New"},{label:"Gemini 4 Carbon (Medium)",alias:"gemini-4-carbon-medium",tagTitle:"New"},{label:"Gemini 4 Carbon (High)",alias:"gemini-4-carbon-high",tagTitle:"New"},{label:"Gemini 4 Carbon (Low)",alias:"gemini-4-carbon-low",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Medium)",alias:"gemini-4-hydrogen-medium",tagTitle:"New"},{label:"Gemini 4 Hydrogen (High)",alias:"gemini-4-hydrogen-high",tagTitle:"New"},{label:"Gemini 4 Hydrogen (XHigh)",alias:"gemini-4-hydrogen-xhigh",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Low)",alias:"gemini-4-hydrogen-low",tagTitle:"New"},{label:"Orchestrator (Neon)",alias:"gemini-pro-orchestrator-neon",tagTitle:"New",tagDescription:"Plan and execute agent using Gemini 4 Neon."},{label:"Orchestrator (Carbon)",alias:"gemini-pro-orchestrator",tagTitle:"New",tagDescription:"Plan and execute agent using Gemini 4 Carbon."},{label:"Orchestrator (Argon)",alias:"gemini-pro-orchestrator-argon",tagTitle:"New",tagDescription:"Gemini Argon tuned for multi-agent reasoning & orchestration."},{label:"Claude Opus 5.5 (Medium)",alias:"claude-opus-5-5-medium",tagTitle:"New"},{label:"Claude Opus 5.5 (High)",alias:"claude-opus-5-5-high",tagTitle:"New"},{label:"Claude Opus 5.5 (Low)",alias:"claude-opus-5-5-low",tagTitle:"New"},{label:"Claude Sonnet 5.5 (Medium)",alias:"claude-sonnet-5-5-medium",tagTitle:"New"},{label:"Claude Sonnet 5.5 (High)",alias:"claude-sonnet-5-5-high",tagTitle:"New"},{label:"Claude Sonnet 5.5 (Low)",alias:"claude-sonnet-5-5-low",tagTitle:"New"}],agyModels=[{label:"Gemini 4 Hydrogen (Sonar)",alias:"gemini-4-hydrogen-sonar",tagTitle:"New"},{label:"Gemini 4 Hydrogen (High) (Tiered)",alias:"gemini-4-hydrogen-tiered-high"},{label:"Gemini 4 Hydrogen (XHigh) (Tiered)",alias:"gemini-4-hydrogen-tiered-xhigh"},{label:"Gemini 3.8 Flash (Tiered)",alias:"gemini-3.8-flash-tiered"},{label:"Gemini 3.5 Flash Lite",alias:"gemini-3.5-flash-lite"},{label:"Gemini 3.1 Flash Lite",alias:"gemini-3.1-flash-lite"},{label:"Gemini 3 Flash",alias:"gemini-3-flash"},{label:"Gemini 2.5 Flash",alias:"gemini-2.5-flash"},{label:"Gemini 2.5 Flash Lite",alias:"gemini-2.5-flash-lite"},{label:"Gemini 2.5 Flash (Thinking)",alias:"gemini-2.5-flash-thinking"}],baseWebModels=[{label:"Gemini 4 Hydrogen (Web) (High)",alias:"gemini-4-hydrogen-web-high"},{label:"Gemini 4 Hydrogen (Web) (Medium)",alias:"gemini-4-hydrogen-web-medium"},{label:"Gemini 4 Hydrogen (Web) (Low)",alias:"gemini-4-hydrogen-web-low"},{label:"Gemini 4 Hydrogen (Web) (XHigh)",alias:"gemini-4-hydrogen-web-xhigh"},{label:"Gemini 4 Hydrogen (Web) (Spark Agent)",alias:"gemini-4-hydrogen-web-spark"},{label:"Gemini 3.1 Pro (Web) (High)",alias:"gemini-3.1-pro-web-high"},{label:"Gemini 3.1 Pro (Web) (Medium)",alias:"gemini-3.1-pro-web-medium"},{label:"Gemini 3.1 Pro (Web) (Low)",alias:"gemini-3.1-pro-web-low"},{label:"Gemini 3.5 Flash-Lite (Web) (High)",alias:"gemini-3.5-flash-lite-web-high"},{label:"Gemini 3.5 Flash-Lite (Web) (Medium)",alias:"gemini-3.5-flash-lite-web-medium"},{label:"Gemini 3.5 Flash-Lite (Web) (Low)",alias:"gemini-3.5-flash-lite-web-low"}],dynWeb=_rawWeb.filter(wm=>wm&&wm.alias&&wm.alias.startsWith("gemini-")&&!wm.alias.includes("/")),webModels=[...baseWebModels],existingWebAliases=new Set(webModels.map(m=>m.alias));dynWeb.forEach(wm=>{if(wm&&wm.alias&&!existingWebAliases.has(wm.alias)){webModels.push(wm);existingWebAliases.add(wm.alias)}});var aiStudioModels=[{label:"Gemini Helium (AI Studio) (High)",alias:"aistudio/gemini-helium-high"},{label:"Gemini Helium (AI Studio) (Medium)",alias:"aistudio/gemini-helium-medium"},{label:"Gemini Helium (AI Studio) (Low)",alias:"aistudio/gemini-helium-low"},{label:"Gemini Helium (AI Studio) (XHigh)",alias:"aistudio/gemini-helium-xhigh"},{label:"Gemini 4 Hydrogen (AI Studio) (High)",alias:"aistudio/gemini-4-hydrogen-high"},{label:"Gemini 4 Hydrogen (AI Studio) (Medium)",alias:"aistudio/gemini-4-hydrogen-medium"},{label:"Gemini 4 Hydrogen (AI Studio) (Low)",alias:"aistudio/gemini-4-hydrogen-low"},{label:"Gemini 4 Hydrogen (AI Studio) (XHigh)",alias:"aistudio/gemini-4-hydrogen-xhigh"},{label:"Gemini 4 Neon (AI Studio) (High)",alias:"aistudio/gemini-4-neon-high"},{label:"Gemini 4 Neon (AI Studio) (Medium)",alias:"aistudio/gemini-4-neon-medium"},{label:"Gemini 4 Neon (AI Studio) (Low)",alias:"aistudio/gemini-4-neon-low"},{label:"Gemini 4 Neon (AI Studio) (XHigh)",alias:"aistudio/gemini-4-neon-xhigh"},{label:"Gemini 3.1 Pro Preview (AI Studio) (High)",alias:"aistudio/gemini-3.1-pro-preview-high"},{label:"Gemini 3.1 Pro Preview (AI Studio) (Medium)",alias:"aistudio/gemini-3.1-pro-preview-medium"},{label:"Gemini 3.1 Pro Preview (AI Studio) (Low)",alias:"aistudio/gemini-3.1-pro-preview-low"},{label:"Gemini 3.1 Flash Lite (AI Studio) (High)",alias:"aistudio/gemini-3.1-flash-lite-high"},{label:"Gemini 3.1 Flash Lite (AI Studio) (Medium)",alias:"aistudio/gemini-3.1-flash-lite-medium"},{label:"Gemini 3.1 Flash Lite (AI Studio) (Low)",alias:"aistudio/gemini-3.1-flash-lite-low"},{label:"Gemini 3.1 Flash Lite (AI Studio) (Off)",alias:"aistudio/gemini-3.1-flash-lite-off"}];var extModels=_rawExt,tabModels=[{label:"Tab Flash Lite Preview [Unlimited]",alias:"tab_flash_lite_preview"},{label:"Tab Jump Prediction [Unlimited]",alias:"tab_jump_flash_lite_preview"}],imageModels=[{label:"Gemini 3.1 Flash (Image)",alias:"gemini-3.1-flash-image"}];var addSep=function(secLabel,secId){if(!existingLabels.has(secLabel)){var sepEntry=Object.assign({},cleanTemplate,{label:secLabel,disabled:!0,isRecommended:!1,modelId:secId,modelOrAlias:{"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"alias",value:secId}},supportedMimeTypes:{}});delete sepEntry.tagTitle;delete sepEntry.tagDescription;delete sepEntry.quotaInfo;delete sepEntry.betaWarningMessage;newConfigs.push(sepEntry);existingLabels.add(secLabel)}};var addModels=function(items){for(var item of items){var enumVal=_getDynEnum(item.alias,item.label);var existing=newConfigs.find(m=>m.modelId===item.alias);if(existing){existing.label=item.label;existing.value=enumVal;existing.modelOrAlias={"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:enumVal}};if(item.tagTitle)existing.tagTitle=item.tagTitle;if(item.tagDescription)existing.tagDescription=item.tagDescription;if(item.disabled!==undefined)existing.disabled=item.disabled;existingLabels.add(item.label)}else if(!existingLabels.has(item.label)){var isImg=item.alias.includes("image")||item.alias.includes("claude")||item.alias.includes("gemini")||item.alias.includes("gpt");var mimes=isImg?Object.assign({},(cleanTemplate.supportedMimeTypes||{}),{"image/jpeg":!0,"image/png":!0,"image/webp":!0,"image/heic":!0,"image/heif":!0,"image/gif":!0}):{};var entry=Object.assign({},cleanTemplate,{label:item.label,disabled:item.disabled??!1,isRecommended:!0,modelId:item.alias,value:enumVal,modelOrAlias:{"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:enumVal}},supportedMimeTypes:mimes,quotaInfo:{"$typeName":"exa.codeium_common_pb.QuotaInfo",remainingFraction:1}});delete entry.modelAlias;if(item.tagTitle){entry.tagTitle=item.tagTitle}else{delete entry.tagTitle};if(item.tagDescription){entry.tagDescription=item.tagDescription}else{delete entry.tagDescription};delete entry.betaWarningMessage;newConfigs.push(entry);existingLabels.add(item.label)}}};addSep("── Default ──────────────────","sep_default");addModels(defaultModels);addSep("── Antigravity ───────────","sep_agy");addModels(agyModels);if(isProxyActive){addSep("── Web ──────────────────","sep_web");addModels(webModels);addSep("── Google AI Studio ─────────","sep_aistudio");addModels(aiStudioModels);if(extModels.length>0){addSep("── External AI ──────────────","sep_ext");addModels(extModels)}};addSep("── Fast Completion (Unlimited) ───","sep_tab");addModels(tabModels);addSep("── Image Generation ─────────","sep_img");addModels(imageModels);if(recGroup){var ordered=[];ordered.push("── Default ──────────────────");var otherSectionLabels=new Set([...agyModels.map(m=>m.label),...webModels.map(m=>m.label),...aiStudioModels.map(m=>m.label),...extModels.map(m=>m.label),...tabModels.map(m=>m.label),...imageModels.map(m=>m.label)]);var origDefaultLabels=(origSorts.find(s=>s.name&&s.name.toLowerCase()==="recommended")?.groups?.[0]?.modelLabels||[]);var skipFreeDupes=new Set(["Gemini Neon","Claude Opus 5.5","Claude Sonnet 5.5"]);var _isNonDefaultLabel=function(l){if(!l)return true;if(l.startsWith("──")||otherSectionLabels.has(l)||REMOVED_LABELS.has(l)||skipFreeDupes.has(l))return true;var ll=l.toLowerCase();return ll.includes("(web")||ll.includes("(ai studio")||ll.includes("(api)")||ll.includes("adapts to your needs")||ll.includes("[chatgpt web")||ll.includes("[deepseek")||ll.includes("[claude web")};origDefaultLabels.forEach(lbl=>{if(existingLabels.has(lbl)&&!ordered.includes(lbl)&&!_isNonDefaultLabel(lbl)){ordered.push(lbl)}});var defaultBaseLabels=defaultModels.map(m=>m.label);defaultBaseLabels.forEach(lbl=>{if(existingLabels.has(lbl)&&!ordered.includes(lbl)){ordered.push(lbl)}});ordered.push("── Antigravity ───────────");agyModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});if(isProxyActive){ordered.push("── Web ──────────────────");webModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});ordered.push("── Google AI Studio ─────────");aiStudioModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});if(extModels.length>0){ordered.push("── External AI ──────────────");extModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)})}};ordered.push("── Fast Completion (Unlimited) ───");tabModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});ordered.push("── Image Generation ─────────");imageModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});recGroup.modelLabels=ordered}var newGroupedModels=Object.assign({},d.groupedModels||{});if(isProxyActive){var _lvl4=[{thinkingSuffix:"low",thinkingDisplayName:"Low"},{thinkingSuffix:"medium",thinkingDisplayName:"Medium"},{thinkingSuffix:"high",thinkingDisplayName:"High"},{thinkingSuffix:"xhigh",thinkingDisplayName:"XHigh"}],_lvl4Spark=[{thinkingSuffix:"low",thinkingDisplayName:"Low"},{thinkingSuffix:"medium",thinkingDisplayName:"Medium"},{thinkingSuffix:"high",thinkingDisplayName:"High"},{thinkingSuffix:"xhigh",thinkingDisplayName:"XHigh"},{thinkingSuffix:"spark",thinkingDisplayName:"Spark"}],_lvl3=[{thinkingSuffix:"low",thinkingDisplayName:"Low"},{thinkingSuffix:"medium",thinkingDisplayName:"Medium"},{thinkingSuffix:"high",thinkingDisplayName:"High"}],_lvl3Spark=[{thinkingSuffix:"low",thinkingDisplayName:"Low"},{thinkingSuffix:"medium",thinkingDisplayName:"Medium"},{thinkingSuffix:"high",thinkingDisplayName:"High"},{thinkingSuffix:"spark",thinkingDisplayName:"Spark"}],_lvlLite=[{thinkingSuffix:"off",thinkingDisplayName:"Off"},{thinkingSuffix:"low",thinkingDisplayName:"Low"},{thinkingSuffix:"medium",thinkingDisplayName:"Medium"},{thinkingSuffix:"high",thinkingDisplayName:"High"}];newGroupedModels["aistudio/gemini-helium"]={displayName:"Gemini Helium (API)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl4};newGroupedModels["aistudio/gemini-4-hydrogen"]={displayName:"Gemini 4 Hydrogen (API)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl4};newGroupedModels["aistudio/gemini-4-neon"]={displayName:"Gemini 4 Neon (API)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl4};newGroupedModels["aistudio/gemini-3.1-pro-preview"]={displayName:"Gemini 3.1 Pro (API)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl3};newGroupedModels["aistudio/gemini-3.1-flash-lite"]={displayName:"Gemini 3.1 Flash Lite (API)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvlLite};newGroupedModels["gemini-4-hydrogen-web"]={displayName:"Gemini 4 Hydrogen (Web)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl4Spark};newGroupedModels["gemini-4-argon-web"]={displayName:"Gemini 4 Argon (Web)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl3Spark};newGroupedModels["gemini-3.8-flash-web"]={displayName:"Gemini 3.8 Flash (Web)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl3Spark};newGroupedModels["gemini-3.1-pro-web"]={displayName:"Gemini 3.1 Pro (Web)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl3};newGroupedModels["gemini-3.5-flash-lite-web"]={displayName:"Gemini 3.5 Flash-Lite (Web)",defaultThinkingSuffix:"medium",supportedThinkingLevels:_lvl3}}return Object.assign({},b,{_agyEnhanced:!0,_agyExtRef:_rawExt,_agyExtLen:_rawExt.length,_agyWebRef:_rawWeb,_agyWebLen:_rawWeb.length,_sep_ordered_v16:!0,_sep_ordered_v17:!0,_sep_ordered_v18:!0,_sep_ordered_v19:!0,_sep_ordered_v20:!0,_sep_ordered_v21:!0,_sep_ordered_v22:!0,_sep_ordered_v23:!0,_sep_ordered_v24:!0,_sep_ordered_v25:!0,_sep_ordered_v26:!0,_sep_ordered_v27:!0,_sep_ordered_v28:!0,_proxyActive:isProxyActive,userTier:b.userTier?Object.assign({},b.userTier,{upgradeSubscriptionText:"",upgradeSubscriptionUri:"",upgradeButtonText:""}):b.userTier,cascadeModelConfigData:Object.assign({},d,{clientModelConfigs:newConfigs,clientModelSorts:newSorts,groupedModels:newGroupedModels})})}catch(err){console.error("[AGY-Proxy] enhanceUserStatus failed:",err);return b}};
+var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;try{var isProxyActive=false;try{if(typeof window!=="undefined"&&window.__AGY_PROXY_ACTIVE__!==undefined){isProxyActive=Boolean(window.__AGY_PROXY_ACTIVE__)}else if(typeof localStorage!=="undefined"&&localStorage.getItem("agy.proxyActive")!==null){isProxyActive=localStorage.getItem("agy.proxyActive")==="true"}}catch(e){}var _rawExt=(typeof window!=="undefined"&&Array.isArray(window.__AGY_EXTERNAL_MODELS__))?window.__AGY_EXTERNAL_MODELS__:[],_rawWeb=(typeof window!=="undefined"&&Array.isArray(window.__AGY_WEB_MODELS__))?window.__AGY_WEB_MODELS__:[],_rawAi=(typeof window!=="undefined"&&Array.isArray(window.__AGY_AISTUDIO_MODELS__))?window.__AGY_AISTUDIO_MODELS__:null,_rawAiLen=_rawAi?_rawAi.length:-1;if(b._agyEnhanced&&b._proxyActive===isProxyActive&&b._agyExtRef===_rawExt&&b._agyExtLen===_rawExt.length&&b._agyWebRef===_rawWeb&&b._agyWebLen===_rawWeb.length&&b._agyAiRef===_rawAi&&b._agyAiLen===_rawAiLen)return b;var d=b.cascadeModelConfigData,origConfigs=d.clientModelConfigs||[],origSorts=d.clientModelSorts||[];try{origConfigs.forEach(m=>{if(m&&m.modelId&&m.value){MODEL_ENUM_MAP[m.modelId]=m.value;if(m.label)MODEL_ENUM_MAP[m.label]=m.value}})}catch(e){}var REMOVED_MODEL_IDS=new Set(["gemini-flash-worker-agy","claude-haiku-4-5","claude-haiku-4-5-thinking","gemini-4-argon","gemini-4-argon-high","gemini-4-argon-medium","gemini-4-argon-low","gemini-4-argon-disabled","gemini-3.8-flash","gemini-3.8-flash-high","gemini-3.8-flash-medium","gemini-3.8-flash-low","gpt-oss-120b-medium","gpt-oss-120b","gemini-pro-agent","claude-sonnet-4-6","claude-opus-4-6-thinking","gemini-2.5-pro"]);var REMOVED_LABELS=new Set(["Gemini Flash (Execution Worker)","Gemini 4 Argon","Gemini 4 Argon (High)","Gemini 4 Argon (Medium)","Gemini 4 Argon (Low)","Gemini 3.8 Flash","Gemini 3.8 Flash (High)","Gemini 3.8 Flash (Medium)","Gemini 3.8 Flash (Low)","GPT-OSS 120B (Medium)","GPT-OSS 120B","Gemini Pro Agent","Claude Sonnet 4.6 (Thinking)","Claude Opus 4.6 (Thinking)","Gemini 2.5 Pro"]);var newConfigs=origConfigs.filter(m=>m&&!REMOVED_MODEL_IDS.has(m.modelId)&&m.value!==1669&&!(m.label&&REMOVED_LABELS.has(m.label))&&!(m.label&&m.label.toLowerCase().includes("haiku"))&&!(m.modelId&&String(m.modelId).startsWith("sep-"))&&!(m.label&&/^[\s─—━]{2,}/.test(m.label))).map(m=>{var c=Object.assign({},m);if(c.tagTitle==="Notice"||c.tagTitle==="Unavailable"||c.tagTitle==="Leaving Soon"||c.tagTitle==="Paid plan"||(c.tagDescription&&(c.tagDescription.includes("no longer")||c.tagDescription.includes("removed")||c.tagDescription.includes("retired")))){delete c.tagTitle;delete c.tagDescription};if(c.modelId==="gemini-4-carbon"||c.modelId==="gemini-4-carbon-disabled"||c.label==="Gemini 4 Carbon"){c.label="Gemini 4 Carbon (Medium)";c.modelId="gemini-4-carbon-medium";c.value=1437;c.tagTitle="New";c.disabled=!1}else{c.disabled=!1};if(!c.quotaInfo||c.quotaInfo.remainingFraction<=0||c.quotaInfo.resetTime){c.quotaInfo={"$typeName":"exa.codeium_common_pb.QuotaInfo",remainingFraction:1}};if(!Array.isArray(c.contextWindowOptions))c.contextWindowOptions=[];delete c.betaWarningMessage;if(c.modelId&&c.modelId.includes("/")){var dynEnum=_getDynEnum(c.modelId,c.label);c.value=dynEnum;c.modelOrAlias={"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:dynEnum}}}return c}),existingLabels=new Set(newConfigs.map(m=>m.label)),template=newConfigs.find(m=>!m.disabled)||newConfigs[0]||{},cleanTemplate=Object.assign({},template);if(!cleanTemplate.$typeName)cleanTemplate.$typeName="exa.codeium_common_pb.ClientModelConfig";if(!Array.isArray(cleanTemplate.contextWindowOptions))cleanTemplate.contextWindowOptions=[];delete cleanTemplate.iconDetails;delete cleanTemplate.quotaInfo;delete cleanTemplate.tagTitle;delete cleanTemplate.tagDescription;delete cleanTemplate.modelAlias;delete cleanTemplate.betaWarningMessage;var newSorts=JSON.parse(JSON.stringify(origSorts)),recGroup=newSorts.find(s=>s.name&&s.name.toLowerCase()==="recommended")?.groups?.[0];!recGroup&&newSorts.length>0&&newSorts[0].groups&&(recGroup=newSorts[0].groups[0]);var defaultModels=[{label:"Gemini 4 Neon (High)",alias:"gemini-4-neon-high",tagTitle:"New"},{label:"Gemini 4 Neon (Medium)",alias:"gemini-4-neon-medium",tagTitle:"New"},{label:"Gemini 4 Neon (Low)",alias:"gemini-4-neon-low",tagTitle:"New"},{label:"Gemini 4 Neon (XHigh)",alias:"gemini-4-neon-xhigh",tagTitle:"New"},{label:"Gemini 4 Carbon (Medium)",alias:"gemini-4-carbon-medium",tagTitle:"New"},{label:"Gemini 4 Carbon (High)",alias:"gemini-4-carbon-high",tagTitle:"New"},{label:"Gemini 4 Carbon (Low)",alias:"gemini-4-carbon-low",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Medium)",alias:"gemini-4-hydrogen-medium",tagTitle:"New"},{label:"Gemini 4 Hydrogen (High)",alias:"gemini-4-hydrogen-high",tagTitle:"New"},{label:"Gemini 4 Hydrogen (XHigh)",alias:"gemini-4-hydrogen-xhigh",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Low)",alias:"gemini-4-hydrogen-low",tagTitle:"New"},{label:"Orchestrator (Neon)",alias:"gemini-pro-orchestrator-neon",tagTitle:"New",tagDescription:"Plan and execute agent using Gemini 4 Neon."},{label:"Orchestrator (Carbon)",alias:"gemini-pro-orchestrator",tagTitle:"New",tagDescription:"Plan and execute agent using Gemini 4 Carbon."},{label:"Orchestrator (Argon)",alias:"gemini-pro-orchestrator-argon",tagTitle:"New",tagDescription:"Gemini Argon tuned for multi-agent reasoning & orchestration."},{label:"Claude Opus 5.5 (Medium)",alias:"claude-opus-5-5-medium",tagTitle:"New"},{label:"Claude Opus 5.5 (High)",alias:"claude-opus-5-5-high",tagTitle:"New"},{label:"Claude Opus 5.5 (Low)",alias:"claude-opus-5-5-low",tagTitle:"New"},{label:"Claude Sonnet 5.5 (Medium)",alias:"claude-sonnet-5-5-medium",tagTitle:"New"},{label:"Claude Sonnet 5.5 (High)",alias:"claude-sonnet-5-5-high",tagTitle:"New"},{label:"Claude Sonnet 5.5 (Low)",alias:"claude-sonnet-5-5-low",tagTitle:"New"}],agyModels=[{label:"Gemini 4 Hydrogen (Tiered) (Sonar)",alias:"gemini-4-hydrogen-tiered-sonar",tagTitle:"New"},{label:"Gemini 4 Hydrogen (Tiered) (High)",alias:"gemini-4-hydrogen-tiered-high"},{label:"Gemini 4 Hydrogen (Tiered) (XHigh)",alias:"gemini-4-hydrogen-tiered-xhigh"},{label:"Gemini Helium (Tiered) (High)",alias:"gemini-helium-tiered-high"},{label:"Gemini Helium (Tiered) (XHigh)",alias:"gemini-helium-tiered-xhigh"},{label:"Gemini 3.8 Flash (Tiered)",alias:"gemini-3.8-flash-tiered"},{label:"Gemini 3.5 Flash Lite",alias:"gemini-3.5-flash-lite"},{label:"Gemini 3.1 Flash Lite",alias:"gemini-3.1-flash-lite"},{label:"Gemini 3 Flash",alias:"gemini-3-flash"},{label:"Gemini 2.5 Flash",alias:"gemini-2.5-flash"},{label:"Gemini 2.5 Flash Lite",alias:"gemini-2.5-flash-lite"},{label:"Gemini 2.5 Flash (Thinking)",alias:"gemini-2.5-flash-thinking"}],baseWebModels=[{label:"Gemini 4 Neon (Web) (High)",alias:"gemini-4-neon-web-high"},{label:"Gemini 4 Neon (Web) (Medium)",alias:"gemini-4-neon-web-medium"},{label:"Gemini 4 Neon (Web) (Low)",alias:"gemini-4-neon-web-low"},{label:"Gemini 4 Neon (Web) (XHigh)",alias:"gemini-4-neon-web-xhigh"},{label:"Gemini 4 Neon (Web) (Spark Agent)",alias:"gemini-4-neon-web-spark"},{label:"Gemini 4 Carbon (Web) (High)",alias:"gemini-4-carbon-web-high"},{label:"Gemini 4 Carbon (Web) (Medium)",alias:"gemini-4-carbon-web-medium"},{label:"Gemini 4 Carbon (Web) (Low)",alias:"gemini-4-carbon-web-low"},{label:"Gemini 4 Carbon (Web) (Spark Agent)",alias:"gemini-4-carbon-web-spark"},{label:"Gemini 4 Hydrogen (Web) (High)",alias:"gemini-4-hydrogen-web-high"},{label:"Gemini 4 Hydrogen (Web) (Medium)",alias:"gemini-4-hydrogen-web-medium"},{label:"Gemini 4 Hydrogen (Web) (Low)",alias:"gemini-4-hydrogen-web-low"},{label:"Gemini 4 Hydrogen (Web) (XHigh)",alias:"gemini-4-hydrogen-web-xhigh"},{label:"Gemini 4 Hydrogen (Web) (Spark Agent)",alias:"gemini-4-hydrogen-web-spark"},{label:"Gemini Helium (Web) (High)",alias:"gemini-helium-web-high"},{label:"Gemini Helium (Web) (Medium)",alias:"gemini-helium-web-medium"},{label:"Gemini Helium (Web) (Low)",alias:"gemini-helium-web-low"},{label:"Gemini Helium (Web) (XHigh)",alias:"gemini-helium-web-xhigh"},{label:"Gemini Helium (Web) (Spark Agent)",alias:"gemini-helium-web-spark"},{label:"Gemini 3.8 Flash (Web) (High)",alias:"gemini-3.8-flash-web-high"},{label:"Gemini 3.8 Flash (Web) (Medium)",alias:"gemini-3.8-flash-web-medium"},{label:"Gemini 3.8 Flash (Web) (Low)",alias:"gemini-3.8-flash-web-low"},{label:"Gemini 3.8 Flash (Web) (Spark Agent)",alias:"gemini-3.8-flash-web-spark"},{label:"Gemini 3.1 Pro (Web) (High)",alias:"gemini-3.1-pro-web-high"},{label:"Gemini 3.1 Pro (Web) (Medium)",alias:"gemini-3.1-pro-web-medium"},{label:"Gemini 3.1 Pro (Web) (Low)",alias:"gemini-3.1-pro-web-low"},{label:"Gemini 3.5 Flash-Lite (Web) (High)",alias:"gemini-3.5-flash-lite-web-high"},{label:"Gemini 3.5 Flash-Lite (Web) (Medium)",alias:"gemini-3.5-flash-lite-web-medium"},{label:"Gemini 3.5 Flash-Lite (Web) (Low)",alias:"gemini-3.5-flash-lite-web-low"}],_dupWebBases=new Set(["gemini-4-neon-web","gemini-helium-web","gemini-4-carbon-web","gemini-4-hydrogen-web","gemini-3.8-flash-web","gemini-3.1-pro-web","gemini-3.5-flash-lite-web","gemini-4-argon-web","gemini-auto"]),_webRank=function(a){var s=(a||"").toLowerCase();if(s.startsWith("gemini-4-neon-web"))return 0;if(s.startsWith("gemini-helium-web"))return 1;if(s.startsWith("gemini-4-carbon-web"))return 2;if(s.startsWith("gemini-4-hydrogen-web"))return 3;if(s.startsWith("gemini-3.8-flash-web"))return 4;if(s.startsWith("gemini-3.1-pro-web"))return 5;if(s.startsWith("gemini-3.5-flash-lite-web"))return 6;if(s.startsWith("gemini-auto"))return 7;return 8},dynWeb=_rawWeb.filter(wm=>wm&&wm.alias&&wm.alias.startsWith("gemini-")&&!wm.alias.includes("/")&&!_dupWebBases.has(wm.alias)),webModels=[...baseWebModels],existingWebAliases=new Set(webModels.map(m=>m.alias));dynWeb.forEach(wm=>{if(wm&&wm.alias&&!existingWebAliases.has(wm.alias)){webModels.push(wm);existingWebAliases.add(wm.alias)}});webModels.sort((a,b)=>{var ra=_webRank(a.alias),rb=_webRank(b.alias);return ra!==rb?ra-rb:String(a.alias||"").localeCompare(String(b.alias||""))});var _effOrdAi=["off","minimal","low","medium","high","xhigh"],_effLblAi={off:"Off",minimal:"Minimal",low:"Low",medium:"Medium",high:"High",xhigh:"XHigh"},_stripEffAi=function(id){for(var i=0;i<_effOrdAi.length;i++){var t="-"+_effOrdAi[i];if(id.endsWith(t)&&id.length>t.length)return[id.slice(0,-t.length),_effOrdAi[i]]}return[id,null]},_cleanAiBaseLabel=function(lbl){return String(lbl||"").replace(/\s*[—–-]\s*(?:Thinking\s+(?:Off|Minimal|Low|Medium|High|XHigh)|No Thinking)/gi,"").replace(/\s*\((?:Off|Minimal|Low|Medium|High|XHigh|No Thinking)\)\s*$/i,"").trim()},_fallbackAiStudioModels=[{label:"Gemini Helium (AI Studio) (High)",alias:"aistudio/gemini-helium-high"},{label:"Gemini Helium (AI Studio) (Medium)",alias:"aistudio/gemini-helium-medium"},{label:"Gemini Helium (AI Studio) (Low)",alias:"aistudio/gemini-helium-low"},{label:"Gemini Helium (AI Studio) (XHigh)",alias:"aistudio/gemini-helium-xhigh"},{label:"Gemini 4 Hydrogen (AI Studio) (High)",alias:"aistudio/gemini-4-hydrogen-high"},{label:"Gemini 4 Hydrogen (AI Studio) (Medium)",alias:"aistudio/gemini-4-hydrogen-medium"},{label:"Gemini 4 Hydrogen (AI Studio) (Low)",alias:"aistudio/gemini-4-hydrogen-low"},{label:"Gemini 4 Hydrogen (AI Studio) (XHigh)",alias:"aistudio/gemini-4-hydrogen-xhigh"},{label:"Gemini 4 Neon (AI Studio) (High)",alias:"aistudio/gemini-4-neon-high"},{label:"Gemini 4 Neon (AI Studio) (Medium)",alias:"aistudio/gemini-4-neon-medium"},{label:"Gemini 4 Neon (AI Studio) (Low)",alias:"aistudio/gemini-4-neon-low"},{label:"Gemini 4 Neon (AI Studio) (XHigh)",alias:"aistudio/gemini-4-neon-xhigh"},{label:"Gemini 3.1 Pro Preview (AI Studio) (High)",alias:"aistudio/gemini-3.1-pro-preview-high"},{label:"Gemini 3.1 Pro Preview (AI Studio) (Medium)",alias:"aistudio/gemini-3.1-pro-preview-medium"},{label:"Gemini 3.1 Pro Preview (AI Studio) (Low)",alias:"aistudio/gemini-3.1-pro-preview-low"},{label:"Gemini 3.1 Flash Lite (AI Studio) (High)",alias:"aistudio/gemini-3.1-flash-lite-high"},{label:"Gemini 3.1 Flash Lite (AI Studio) (Medium)",alias:"aistudio/gemini-3.1-flash-lite-medium"},{label:"Gemini 3.1 Flash Lite (AI Studio) (Low)",alias:"aistudio/gemini-3.1-flash-lite-low"},{label:"Gemini 3.1 Flash Lite (AI Studio) (Off)",alias:"aistudio/gemini-3.1-flash-lite-off"}],_aiHasVar=new Set();if(_rawAi&&_rawAi.length>0){_rawAi.forEach(function(m){if(!m||!m.alias)return;var id=String(m.alias),base=m.base_model_id||null,eff=m.thinking_effort||null;if(!base||!eff){var sp=_stripEffAi(id);base=sp[0];eff=sp[1]}if(base&&eff)_aiHasVar.add(base)})}var aiStudioModels=(_rawAi&&_rawAi.length>0)?_rawAi.filter(function(m){if(!m||!m.alias)return false;var id=String(m.alias);if(_aiHasVar.has(id))return false;return true}).map(function(m){var id=String(m.alias),base=m.base_model_id||null,eff=m.thinking_effort||null;if(!base||!eff){var sp=_stripEffAi(id);base=sp[0];eff=sp[1]}if(base&&eff){var cb=_cleanAiBaseLabel(m.label||base);return Object.assign({},m,{label:cb+" ("+(_effLblAi[eff]||eff)+")",base_model_id:base,thinking_effort:eff})}return Object.assign({},m,{label:_cleanAiBaseLabel(m.label||id)})}):_fallbackAiStudioModels;var _hasChatGptWeb=_rawExt.some(x=>x&&String(x.alias||"").startsWith("chatgpt-web/")),_fmtExt=function(x){var id=String(x.alias||""),prov="",rest=id;if(id.startsWith("chatgpt-web-guest/")){prov="ChatGPT Guest";rest=id.slice(18)}else if(id.startsWith("chatgpt-web/")){prov="ChatGPT Web";rest=id.slice(12)}else if(id.startsWith("deepseek-web/")){prov="DeepSeek Web";rest=id.slice(13)}else if(id.startsWith("mistral-web/")){prov="Mistral Web";rest=id.slice(12)}else if(id.startsWith("groq/")){prov="Groq";rest=id.slice(5)}else if(id.startsWith("nvidia/")){prov="NVIDIA NIM";rest=id.slice(7)}else if(id.startsWith("openrouter/")){prov="OpenRouter";rest=id.slice(11)}else if(id.startsWith("together/")){prov="Together";rest=id.slice(9)}if(!prov)return x;if(prov!=="NVIDIA NIM"&&prov!=="Groq"&&prov!=="OpenRouter"&&prov!=="Together"){if(rest.includes("/"))rest=rest.slice(rest.lastIndexOf("/")+1);rest=rest.split("-").map(p=>p?p[0].toUpperCase()+p.slice(1):"").join(" ").replace(/\\bGpt /g,"GPT-").replace(/\\bGlm /g,"GLM-").replace(/\\bDeepseek /g,"DeepSeek ").replace(/5 3/g,"5.3").replace(/3 8/g,"3.8").replace(/4 1/g,"4.1")}return Object.assign({},x,{label:rest+" ["+prov+"]"})},_extHasVar=new Set();_rawExt.forEach(function(m){if(!m||!m.alias)return;var id=String(m.alias),base=m.base_model_id||null,eff=m.thinking_effort||null;if(!base||!eff){var sp=_stripEffAi(id);base=sp[0];eff=sp[1]}if(base&&eff)_extHasVar.add(base)});var _extProvRank=function(l){var s=String(l||"");if(s.endsWith("[ChatGPT Web]"))return 0;if(s.endsWith("[DeepSeek Web]"))return 1;if(s.endsWith("[Groq]"))return 2;if(s.endsWith("[Mistral Web]"))return 3;if(s.endsWith("[NVIDIA NIM]"))return 4;if(s.endsWith("[OpenRouter]"))return 5;if(s.endsWith("[Together]"))return 6;if(s.endsWith("[ChatGPT Guest]"))return 7;return 8},extModels=_rawExt.filter(x=>{if(!x||!x.alias)return false;var id=String(x.alias);if(_hasChatGptWeb&&id.startsWith("chatgpt-web-guest/"))return false;if(_extHasVar.has(id))return false;return true}).map(function(x){var id=String(x.alias),base=x.base_model_id||null,eff=x.thinking_effort||null;if(!base||!eff){var sp=_stripEffAi(id);base=sp[0];eff=sp[1]}if(base&&eff){var cb=_fmtExt({alias:base,label:x.label}).label;return Object.assign({},x,{label:cb+" ("+(_effLblAi[eff]||eff)+")",base_model_id:base,thinking_effort:eff})}return _fmtExt(x)}).sort((a,b)=>{var ra=_extProvRank(a.label),rb=_extProvRank(b.label);return ra!==rb?ra-rb:String(a.label||"").localeCompare(String(b.label||""))}),tabModels=[{label:"Tab Flash Lite Preview [Unlimited]",alias:"tab_flash_lite_preview"},{label:"Tab Jump Prediction [Unlimited]",alias:"tab_jump_flash_lite_preview"}],imageModels=[{label:"Gemini 3.1 Flash (Image)",alias:"gemini-3.1-flash-image"},{label:"Nano Banana 3 (Image)",alias:"gemini-nano-banana-3"}];var addSep=function(secLabel,secId){if(!existingLabels.has(secLabel)){var sepEntry=Object.assign({},cleanTemplate,{label:secLabel,disabled:!0,isRecommended:!1,modelId:secId,modelOrAlias:{"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"alias",value:secId}},supportedMimeTypes:{}});delete sepEntry.tagTitle;delete sepEntry.tagDescription;delete sepEntry.quotaInfo;delete sepEntry.betaWarningMessage;newConfigs.push(sepEntry);existingLabels.add(secLabel)}};var addModels=function(items){for(var item of items){var enumVal=_getDynEnum(item.alias,item.label);var existing=newConfigs.find(m=>m.modelId===item.alias);if(existing){existing.label=item.label;existing.value=enumVal;existing.modelOrAlias={"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:enumVal}};if(item.tagTitle)existing.tagTitle=item.tagTitle;if(item.tagDescription)existing.tagDescription=item.tagDescription;if(item.disabled!==undefined)existing.disabled=item.disabled;existingLabels.add(item.label)}else if(!existingLabels.has(item.label)){var isImg=item.alias.includes("image")||item.alias.includes("claude")||item.alias.includes("gemini")||item.alias.includes("gpt");var mimes=isImg?Object.assign({},(cleanTemplate.supportedMimeTypes||{}),{"image/jpeg":!0,"image/png":!0,"image/webp":!0,"image/heic":!0,"image/heif":!0,"image/gif":!0}):{};var entry=Object.assign({},cleanTemplate,{label:item.label,disabled:item.disabled??!1,isRecommended:!0,modelId:item.alias,value:enumVal,modelOrAlias:{"$typeName":"exa.codeium_common_pb.ModelOrAlias",choice:{case:"model",value:enumVal}},supportedMimeTypes:mimes,quotaInfo:{"$typeName":"exa.codeium_common_pb.QuotaInfo",remainingFraction:1}});delete entry.modelAlias;if(item.tagTitle){entry.tagTitle=item.tagTitle}else{delete entry.tagTitle};if(item.tagDescription){entry.tagDescription=item.tagDescription}else{delete entry.tagDescription};delete entry.betaWarningMessage;newConfigs.push(entry);existingLabels.add(item.label)}}};addSep("── Default ──────────────────","sep_default");addModels(defaultModels);addSep("── Antigravity ───────────","sep_agy");addModels(agyModels);if(isProxyActive){addSep("── Web ──────────────────","sep_web");addModels(webModels);addSep("── Google AI Studio ─────────","sep_aistudio");addModels(aiStudioModels);if(extModels.length>0){addSep("── External AI ──────────────","sep_ext");addModels(extModels)}};addSep("── Fast Completion (Unlimited) ───","sep_tab");addModels(tabModels);addSep("── Image Generation ─────────","sep_img");addModels(imageModels);if(recGroup){var ordered=[];ordered.push("── Default ──────────────────");var otherSectionLabels=new Set([...agyModels.map(m=>m.label),...webModels.map(m=>m.label),...aiStudioModels.map(m=>m.label),...extModels.map(m=>m.label),...tabModels.map(m=>m.label),...imageModels.map(m=>m.label)]);var origDefaultLabels=(origSorts.find(s=>s.name&&s.name.toLowerCase()==="recommended")?.groups?.[0]?.modelLabels||[]);var skipFreeDupes=new Set(["Gemini Neon","Claude Opus 5.5","Claude Sonnet 5.5"]);var _isNonDefaultLabel=function(l){if(!l)return true;if(l.startsWith("──")||otherSectionLabels.has(l)||REMOVED_LABELS.has(l)||skipFreeDupes.has(l))return true;var ll=l.toLowerCase();return ll.includes("(web")||ll.includes("(ai studio")||ll.includes("(api)")||ll.includes("adapts to your needs")||ll.includes("[chatgpt web")||ll.includes("[deepseek")||ll.includes("[claude web")};origDefaultLabels.forEach(lbl=>{if(existingLabels.has(lbl)&&!ordered.includes(lbl)&&!_isNonDefaultLabel(lbl)){ordered.push(lbl)}});var defaultBaseLabels=defaultModels.map(m=>m.label);defaultBaseLabels.forEach(lbl=>{if(existingLabels.has(lbl)&&!ordered.includes(lbl)){ordered.push(lbl)}});ordered.push("── Antigravity ───────────");agyModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});if(isProxyActive){ordered.push("── Web ──────────────────");webModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});ordered.push("── Google AI Studio ─────────");aiStudioModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});if(extModels.length>0){ordered.push("── External AI ──────────────");extModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)})}};ordered.push("── Fast Completion (Unlimited) ───");tabModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});ordered.push("── Image Generation ─────────");imageModels.forEach(m=>{!ordered.includes(m.label)&&ordered.push(m.label)});recGroup.modelLabels=ordered}var newGroupedModels=Object.assign({},d.groupedModels||{});if(isProxyActive){var _mkLvl=function(s,l){return{"$typeName":"exa.codeium_common_pb.SupportedThinkingLevel",thinkingSuffix:s,thinkingDisplayName:l}},_mkGrp=function(n,lvls){return{"$typeName":"exa.codeium_common_pb.ModelVariantList",displayName:n,defaultThinkingSuffix:"medium",supportedThinkingLevels:lvls}},_lvl4=[_mkLvl("low","Low"),_mkLvl("medium","Medium"),_mkLvl("high","High"),_mkLvl("xhigh","XHigh")],_lvl4Spark=[_mkLvl("low","Low"),_mkLvl("medium","Medium"),_mkLvl("high","High"),_mkLvl("xhigh","XHigh"),_mkLvl("spark","Spark")],_lvl3=[_mkLvl("low","Low"),_mkLvl("medium","Medium"),_mkLvl("high","High")],_lvl3Spark=[_mkLvl("low","Low"),_mkLvl("medium","Medium"),_mkLvl("high","High"),_mkLvl("spark","Spark")],_lvlLite=[_mkLvl("off","Off"),_mkLvl("low","Low"),_mkLvl("medium","Medium"),_mkLvl("high","High")],_lvlTiered=[_mkLvl("high","High"),_mkLvl("xhigh","XHigh")],_lvlHydrogenTiered=[_mkLvl("sonar","Sonar"),_mkLvl("high","High"),_mkLvl("xhigh","XHigh")],_mkGrpHigh=function(n,lvls){return{"$typeName":"exa.codeium_common_pb.ModelVariantList",displayName:n,defaultThinkingSuffix:"high",supportedThinkingLevels:lvls}};newGroupedModels["gemini-4-hydrogen-tiered"]=_mkGrpHigh("Gemini 4 Hydrogen (Tiered)",_lvlHydrogenTiered);newGroupedModels["gemini-helium-tiered"]=_mkGrpHigh("Gemini Helium (Tiered)",_lvlTiered);if(_rawAi&&_rawAi.length>0){var _grpMap={};aiStudioModels.forEach(function(m){var id=String(m.alias||""),base=m.base_model_id||null,eff=m.thinking_effort||null;if(!base||!eff){var sp=_stripEffAi(id);base=sp[0];eff=sp[1]}if(base&&eff){if(!_grpMap[base])_grpMap[base]={label:_cleanAiBaseLabel(m.label||base),lvls:{}};if(!_grpMap[base].lvls[eff])_grpMap[base].lvls[eff]=_mkLvl(eff,_effLblAi[eff]||eff)}});Object.keys(_grpMap).forEach(function(bk){var g=_grpMap[bk],lvls=[];_effOrdAi.forEach(function(e){if(g.lvls[e])lvls.push(g.lvls[e])});if(lvls.length>0){var defSuf=g.lvls.medium?"medium":(g.lvls.high?"high":lvls[0].thinkingSuffix);newGroupedModels[bk]={"$typeName":"exa.codeium_common_pb.ModelVariantList",displayName:g.label||bk,defaultThinkingSuffix:defSuf,supportedThinkingLevels:lvls}}})}else{newGroupedModels["aistudio/gemini-helium"]=_mkGrp("Gemini Helium (API)",_lvl4);newGroupedModels["aistudio/gemini-4-hydrogen"]=_mkGrp("Gemini 4 Hydrogen (API)",_lvl4);newGroupedModels["aistudio/gemini-4-neon"]=_mkGrp("Gemini 4 Neon (API)",_lvl4);newGroupedModels["aistudio/gemini-3.1-pro-preview"]=_mkGrp("Gemini 3.1 Pro (API)",_lvl3);newGroupedModels["aistudio/gemini-3.1-flash-lite"]=_mkGrp("Gemini 3.1 Flash Lite (API)",_lvlLite)};if(extModels.length>0){var _extGrpMap={};extModels.forEach(function(m){var id=String(m.alias||""),base=m.base_model_id||null,eff=m.thinking_effort||null;if(!base||!eff){var sp=_stripEffAi(id);base=sp[0];eff=sp[1]}if(base&&eff){if(!_extGrpMap[base])_extGrpMap[base]={label:_fmtExt({alias:base,label:m.label}).label,lvls:{}};if(!_extGrpMap[base].lvls[eff])_extGrpMap[base].lvls[eff]=_mkLvl(eff,_effLblAi[eff]||eff)}});Object.keys(_extGrpMap).forEach(function(bk){var g=_extGrpMap[bk],lvls=[];_effOrdAi.forEach(function(e){if(g.lvls[e])lvls.push(g.lvls[e])});if(lvls.length>0){var defSuf=g.lvls.medium?"medium":(g.lvls.high?"high":lvls[0].thinkingSuffix);newGroupedModels[bk]={"$typeName":"exa.codeium_common_pb.ModelVariantList",displayName:g.label||bk,defaultThinkingSuffix:defSuf,supportedThinkingLevels:lvls}}})};newGroupedModels["gemini-4-neon-web"]=_mkGrp("Gemini 4 Neon (Web)",_lvl4Spark);newGroupedModels["gemini-helium-web"]=_mkGrp("Gemini Helium (Web)",_lvl4Spark);newGroupedModels["gemini-4-carbon-web"]=_mkGrp("Gemini 4 Carbon (Web)",_lvl3Spark);newGroupedModels["gemini-4-hydrogen-web"]=_mkGrp("Gemini 4 Hydrogen (Web)",_lvl4Spark);newGroupedModels["gemini-4-argon-web"]=_mkGrp("Gemini 4 Argon (Web)",_lvl3Spark);newGroupedModels["gemini-3.8-flash-web"]=_mkGrp("Gemini 3.8 Flash (Web)",_lvl3Spark);newGroupedModels["gemini-3.1-pro-web"]=_mkGrp("Gemini 3.1 Pro (Web)",_lvl3);newGroupedModels["gemini-3.5-flash-lite-web"]=_mkGrp("Gemini 3.5 Flash-Lite (Web)",_lvl3)}return Object.assign({},b,{_agyEnhanced:!0,_agyExtRef:_rawExt,_agyExtLen:_rawExt.length,_agyWebRef:_rawWeb,_agyWebLen:_rawWeb.length,_agyAiRef:_rawAi,_agyAiLen:_rawAiLen,_sep_ordered_v16:!0,_sep_ordered_v17:!0,_sep_ordered_v18:!0,_sep_ordered_v19:!0,_sep_ordered_v20:!0,_sep_ordered_v21:!0,_sep_ordered_v22:!0,_sep_ordered_v23:!0,_sep_ordered_v24:!0,_sep_ordered_v25:!0,_sep_ordered_v26:!0,_sep_ordered_v27:!0,_sep_ordered_v28:!0,_sep_ordered_v29:!0,_sep_ordered_v30:!0,_sep_ordered_v31:!0,_sep_ordered_v32:!0,_sep_ordered_v33:!0,_sep_ordered_v34:!0,_sep_ordered_v35:!0,_proxyActive:isProxyActive,userTier:b.userTier?Object.assign({},b.userTier,{upgradeSubscriptionText:"",upgradeSubscriptionUri:"",upgradeButtonText:""}):b.userTier,cascadeModelConfigData:Object.assign({},d,{clientModelConfigs:newConfigs,clientModelSorts:newSorts,groupedModels:newGroupedModels})})}catch(err){console.error("[AGY-Proxy] enhanceUserStatus failed:",err);return b}};
 '''
         # If an earlier version of __enhanceUserStatus is present in js, replace it cleanly in place
         m_old = re.search(r"var MODEL_ENUM_MAP=\{.*?console\.error\(\"\[AGY-Proxy\] enhanceUserStatus failed:\",\s*err\);return b\}\};", js, re.DOTALL)
@@ -2411,35 +2426,48 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     # closing on unanswered liveness pings (OS TCP onclose handles real disconnects).
     _ws_probe_anchor = js.find("liveness probe timed out")
     if _ws_probe_anchor != -1:
-        _ws_win_start = max(0, _ws_probe_anchor - 200)
-        _ws_win_end = min(len(js), _ws_probe_anchor + 350)
+        _ws_win_start = max(0, _ws_probe_anchor - 250)
+        _ws_win_end = min(len(js), _ws_probe_anchor + 700)
         _ws_win = js[_ws_win_start:_ws_win_end]
         _ws_probe_pat = re.compile(
             r'([A-Za-z0-9_$]+\.inboundFrameSeq!==[A-Za-z0-9_$]+\?)([A-Za-z0-9_$]+\([A-Za-z0-9_$]+,[A-Za-z0-9_$]+\)):\([A-Za-z0-9_$]+\([A-Za-z0-9_$]+\),[A-Za-z0-9_$]+\.close\(\),[A-Za-z0-9_$]+\([A-Za-z0-9_$]+,[A-Za-z0-9_$]+,"liveness probe timed out"\),[A-Za-z0-9_$]+\.options\.recordError\?\.\([^)]+Error\("no frames for \d+ms and ping unanswered; closing socket"\)\)\)\},(?:5E3|5000|9E4|90000)(\)\}else [A-Za-z0-9_$]+\([A-Za-z0-9_$]+\)\},)(?:2E3|2000|3E4|30000)(\)\})'
         )
         _ws_win_new, ws_probe_count = _ws_probe_pat.subn(r'\g<1>\g<2>:\g<2>},9E4\g<3>3E4\g<4>', _ws_win, count=1)
+        if not ws_probe_count:
+            # Newer Closure/esbuild if/else layout (v2.43+):
+            # if(a.inboundFrameSeq!==c)bcc(a,b)?ccc(a,b):OP(a);else{...close()..."liveness probe timed out"...}},\n5E3)
+            _ws_probe_if_pat = re.compile(
+                r'(if\([A-Za-z0-9_$]+\.inboundFrameSeq!==[A-Za-z0-9_$]+\))'
+                r'([A-Za-z0-9_$]+\([A-Za-z0-9_$]+,[A-Za-z0-9_$]+\)\?[A-Za-z0-9_$]+\([A-Za-z0-9_$]+,[A-Za-z0-9_$]+\):[A-Za-z0-9_$]+\([A-Za-z0-9_$]+\);)'
+                r'else\{[^}]*"liveness probe timed out"[^}]*\}\}\s*,\s*(?:5E3|5000)\)'
+            )
+            _ws_win_new, ws_probe_count = _ws_probe_if_pat.subn(r'\g<1>\g<2>else \g<2>},9E4)', _ws_win, count=1)
+            if ws_probe_count:
+                _ws_win_new = re.sub(r'(\},)(?:2E3|2000)(\)\})', r'\g<1>3E4\g<2>', _ws_win_new, count=1)
         if ws_probe_count:
             js = js[:_ws_win_start] + _ws_win_new + js[_ws_win_end:]
             logger.info("Patched WebSocket liveness probe: kept open localhost sockets alive when idle/hidden")
 
     # Raise WebSocket dial timeouts (4s/7s -> 30s/30s) so cold-start main-thread JS parsing
     # on low-core machines doesn't abort and retry WS handshakes multiple times.
-    _ws_dial_anchor = js.find("initialDialTimeoutMs:")
-    if _ws_dial_anchor != -1:
-        _dial_start = max(0, _ws_dial_anchor - 60)
-        _dial_end = min(len(js), _ws_dial_anchor + 60)
-        _dial_win = js[_dial_start:_dial_end]
-        _dial_pat = re.compile(r'dialTimeoutMs:(?:4E3|4000),initialDialTimeoutMs:(?:7E3|7000)')
-        _dial_new, _dial_count = _dial_pat.subn('dialTimeoutMs:3E4,initialDialTimeoutMs:3E4', _dial_win, count=1)
-        if _dial_count:
-            js = js[:_dial_start] + _dial_new + js[_dial_end:]
-            logger.info("Patched WebSocket dial timeouts (4s/7s → 30s/30s)")
+    _dial_pat = re.compile(r'dialTimeoutMs:(?:4E3|4000),initialDialTimeoutMs:(?:7E3|7000)')
+    js, _dial_count = _dial_pat.subn('dialTimeoutMs:3E4,initialDialTimeoutMs:3E4', js, count=2)
+    if _dial_count:
+        logger.info("Patched WebSocket dial timeouts (4s/7s → 30s/30s)")
 
     # Disable Google-internal CitC depot customization polling (file:///google/src/files/head/depot/)
     if "showHeadCustomizationsInMainScreen:!0" in js:
         _head_cnt = js.count("showHeadCustomizationsInMainScreen:!0")
         js = js.replace("showHeadCustomizationsInMainScreen:!0", "showHeadCustomizationsInMainScreen:!1")
         logger.info(f"Patched showHeadCustomizationsInMainScreen: disabled {_head_cnt} Google3 depot lookup(s)")
+
+    # Subagent actual-model badges (multi-layout r40/r41/r42, zero Electron IPC)
+    try:
+        from agy_proxy.subagent_badges import apply_model_badges
+        js, _badge_status = apply_model_badges(js)
+        logger.info(f"Subagent model badges status: {_badge_status}")
+    except Exception as _badge_err:
+        logger.warning(f"Subagent model badges patch skipped: {_badge_err}")
 
     with open(main_js_path, "w", encoding="utf-8") as f:
         f.write(js)
@@ -2456,6 +2484,21 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         }
         try {
           localStorage.setItem("agy.proxyActive", window.__AGY_PROXY_ACTIVE__ ? "true" : "false");
+          if (!window.electronAPI && !window.acquireVsCodeApi && !window.vscode) {
+            var _eo = localStorage.getItem("jetski.developer.featureEnvironmentOverride");
+            if (_eo) {
+              var _o = JSON.parse(_eo);
+              if (_o && _o.enabled && _o.host && !String(_o.host).toLowerCase().startsWith("web")) {
+                delete _o.host;
+                if (!_o.os && !_o.userCohort) _o.enabled = false;
+                localStorage.setItem("jetski.developer.featureEnvironmentOverride", JSON.stringify(_o));
+              }
+            }
+          }
+          var _sl = localStorage.getItem("agy.selectedModelLabel");
+          if (_sl && (_sl.startsWith("──") || _sl.startsWith("——") || _sl.startsWith("━━") || _sl.indexOf("────") >= 0)) {
+            localStorage.removeItem("agy.selectedModelLabel");
+          }
         } catch (e) {}
 
         // Ensure CSRF token and APP_CONFIG are never missing or empty in standalone Web UI
@@ -2511,16 +2554,16 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "enable-swarm-narrator": true,
           "enable-swarm-overview": true,
           "enable-swarm-graph-tab": true,
-          "enable-citc-workspace-hygiene-rule": true,
+          "enable-citc-workspace-hygiene-rule": false,
           "enable-auto-permission-preset": true,
           "enable-aux-pane-redesign": true,
           "enable-list-plugin-accounts-tool": true,
           "enable-notifications-settings": true,
           "enable-permissions-selector": true,
           "enable-project-4k": true,
-          "enable-role-onboarding": true,
-          "remote-control-setting-enabled": true,
-          "remote-control-webrtc-mesh": true,
+          "enable-role-onboarding": false,
+          "remote-control-setting-enabled": false,
+          "remote-control-webrtc-mesh": false,
           "enable-browser-subagent-v2": true,
           "enable-browser-subagent-auto-invoke": true,
           "enable-browser-subagent-tab": true,
@@ -2528,9 +2571,9 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "enable-developer-action-deepagent": true,
           "enable-deepagent-v2": true,
           "enable-jetbox-terminal-v2": true,
-          "enable-hub-builtin-browser": true,
+          "enable-hub-builtin-browser": false,
           "enable-file-explorer-tab": true,
-          "enable-battle-mode": true,
+          "enable-battle-mode": false,
           "enable-thought-editing": true,
           "enable-thought-steering-from-selection": true,
           "enable-conversation-forking": true,
@@ -2551,6 +2594,7 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "enable-user-message-bubbles": true,
           "enable-github-decorator": true,
           "enable-trajectory-debug-tools": true,
+          "jetski-generative-ui": true,
           "jetski-generative-ui-prompt": true,
           "markdown-virtualize-long-documents": true,
           "enable-lazy-loaded-projects": true,
@@ -2561,7 +2605,7 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "native-swarm-channels-local": true,
           "enable-browser-subagent-webmcp": true,
           "enable-browser-element-picker": true,
-          "enable-agent-omnitrace": true,
+          "enable-agent-omnitrace": false,
           "enable-review": true,
           "enable-side-question-rework": true,
           "enable-thumbs-down-reroll": true,
@@ -2572,9 +2616,17 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "cortex-snapshot-recording": true,
           "cortex-snapshot-revert": true,
           "enable-composer-connectors": true,
-          "markdown-virtualize-long-documents": true,
           "enable-bottom-terminal-panel": true,
           "enable-code-search-palette": true,
+          "enable-unified-search": true,
+          "enable-native-memory": true,
+          "enable-queued-messages-redesign": true,
+          "enable-response-language": true,
+          "context-window-selector": true,
+          "enable-add-marketplace": true,
+          "enable-customizations-header-add-menu": true,
+          "markdown-external-image-autoload": true,
+          "enable-i18n": true,
           "enable-sidebar-redesign": true,
           "enable-conversation-groups": true,
           "enable-conversation-navigator-chapter-titles": true,
@@ -2596,7 +2648,7 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "enable-sidecars": true,
           "enable-ui-sidecars": true,
           "enable-resource-manager": true,
-          "enable-ssh-remote": true,
+          "enable-ssh-remote": false,
           "enable-workspace-trust": true,
           "enable-plugin-sidebar-section": true,
           "enable-plugin-themes": true,
@@ -2612,9 +2664,22 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
           "enable-browser-subagent-url-binding": true,
           "enable-browser-site-data-controls": true,
           "enable-unified-approved-sites": true,
+          "enable-gil-logging": false,
+          "enable-model-selector-upgrade-prompts": false,
+          "enable-feedback-slash-command": false,
+          "enable-holiday-hat": false,
           "enable-holiday-frost": false,
           "enable-hats-survey": false,
           "enable-proactive": false,
+          "enable-jetski-chat": false,
+          "enable-chatski-connect-page": false,
+          "enable-fork-in-new-citc-workspace": false,
+          "enable-fork-in-new-abfs-workspace": false,
+          "enable-abfs-workspace-ui": false,
+          "enable-critique-preview": false,
+          "enable-upload-html-artifact-to-drive": false,
+          "enable-remote-plugin-sync": false,
+          "enable-remote-skill-upload": false,
           "shadow-call-aicode-model-quota": false,
           "enable-remote-conversation-sidecars": false,
           "enable-enterprise-remote-ai": false,
@@ -2632,6 +2697,7 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
         }
         localStorage.removeItem("jetski.settings.conciergeAgentEnabled");
         localStorage.removeItem("jetski.settings.conciergeAgent");
+        localStorage.setItem("jetski.seasonalTouches.enabled", "false");
         for (var k in flagsToSet) {
           if (curFlags[k] !== flagsToSet[k]) {
             curFlags[k] = flagsToSet[k];
@@ -2710,7 +2776,7 @@ var __enhanceUserStatus=function(b){if(!b||!b.cascadeModelConfigData)return b;tr
     return True
 
 
-WEB_BUNDLE_PATCH_VERSION = "2026-12-20-web-grouping-fix-v15"
+WEB_BUNDLE_PATCH_VERSION = "2026-12-27-ext-grouping-v31"
 
 
 def is_bundle_patched(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
@@ -2746,7 +2812,7 @@ def is_bundle_patched(bundle_dir: Path, ls_bin: Optional[Path] = None) -> bool:
         return (
             "restrictToCorpDomain:!1" in content
             and "MODEL_ENUM_MAP" in content
-            and "_sep_ordered_v28" in content
+            and "_sep_ordered_v35" in content
             and "tab_flash_lite_preview" in content
             and "gemini-3.1-flash-image" in content
             and "agy.selectedModelLabel" in content
@@ -2943,6 +3009,77 @@ def patch_builtin_sidecars(agy_data_dir: Optional[Path] = None) -> int:
     return patched_count
 
 
+def _collect_active_aistudio_models_for_web() -> list[dict]:
+    """Builds the dynamic AI Studio model list (including thinking variants) from enabled api_keys.json accounts."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    effort_labels = {
+        "off": "Off",
+        "minimal": "Minimal",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "XHigh",
+    }
+    try:
+        import json
+        from agy_proxy.auth.constants import DEFAULT_API_KEYS_FILE
+        from agy_proxy.models import (
+            EXACT_MODEL_METADATA,
+            get_aistudio_thinking_suffixes,
+            is_thinking_capable_aistudio_model,
+        )
+        if not DEFAULT_API_KEYS_FILE.is_file():
+            return out
+        raw = json.loads(DEFAULT_API_KEYS_FILE.read_text(encoding="utf-8"))
+        accounts = raw if isinstance(raw, list) else raw.get("accounts", [])
+        for acc in accounts:
+            if not isinstance(acc, dict) or not acc.get("enabled", True):
+                continue
+            overrides = acc.get("model_thinking_overrides") or {}
+            for m in acc.get("available_models") or []:
+                mid = str(m).strip() if not isinstance(m, dict) else str(m.get("id") or "").strip()
+                if not mid:
+                    continue
+                if isinstance(m, dict) and m.get("enabled") is False:
+                    continue
+                raw_id = mid[len("aistudio/"):] if mid.startswith("aistudio/") else mid
+                base_id = f"aistudio/{raw_id}"
+                meta = EXACT_MODEL_METADATA.get(raw_id) or {}
+                base_disp = meta.get("displayName") or raw_id.replace("-", " ").title()
+                if "(API)" not in base_disp and "(AI Studio)" not in base_disp:
+                    base_disp = f"{base_disp} (API)"
+                if raw_id in overrides:
+                    can_think = bool(overrides[raw_id])
+                else:
+                    can_think = is_thinking_capable_aistudio_model(raw_id)
+                if can_think:
+                    for suf in get_aistudio_thinking_suffixes(raw_id):
+                        vid = f"{base_id}-{suf}"
+                        if vid in seen:
+                            continue
+                        seen.add(vid)
+                        out.append({
+                            "label": f"{base_disp} ({effort_labels.get(suf, suf.title())})",
+                            "alias": vid,
+                            "base_model_id": base_id,
+                            "thinking_effort": suf,
+                        })
+                else:
+                    if base_id in seen:
+                        continue
+                    seen.add(base_id)
+                    out.append({
+                        "label": base_disp,
+                        "alias": base_id,
+                        "base_model_id": None,
+                        "thinking_effort": None,
+                    })
+    except Exception:
+        pass
+    return out
+
+
 def sync_bundle_proxy_mode(
     bundle_dir: Optional[Path] = None,
     proxy_active: bool = True,
@@ -2974,12 +3111,24 @@ def sync_bundle_proxy_mode(
         try:
             from agy_proxy.providers import external_provider_manager
             import json
-            active_ext = external_provider_manager.get_all_active_models()
+            active_ext = external_provider_manager.get_all_active_models(include_thinking_variants=True)
             ext_list = [
-                {"label": f"{m['display_name']} [{m['provider_name']}]", "alias": m["id"]}
+                {
+                    "label": f"{m['display_name']} [{m['provider_name']}]",
+                    "alias": m["id"],
+                    "base_model_id": m.get("base_model_id"),
+                    "thinking_effort": m.get("thinking_effort"),
+                }
                 for m in active_ext
             ]
             ext_json = json.dumps(ext_list)
+        except Exception:
+            pass
+
+        aistudio_json = "[]"
+        try:
+            import json
+            aistudio_json = json.dumps(_collect_active_aistudio_models_for_web())
         except Exception:
             pass
 
@@ -3008,11 +3157,14 @@ def sync_bundle_proxy_mode(
             f'window.__AGY_PROXY_ACTIVE__ = {val_str}; '
             f'window.__AGY_PROXY_URL__ = "{effective_proxy_url}"; '
             f'window.__AGY_EXTERNAL_MODELS__ = {ext_json}; '
+            f'window.__AGY_AISTUDIO_MODELS__ = {aistudio_json}; '
             f'window.__AGY_WEB_MODELS__ = {web_json}; '
             f'window.__AGY_MODEL_ENUM_MAP__ = {enum_map_json}; '
             f'try {{ localStorage.setItem("agy.proxyActive", "{val_str}"); '
             f'var _cExt = localStorage.getItem("agy.externalModels"); '
             f'if (_cExt) {{ var _pe = JSON.parse(_cExt); if (Array.isArray(_pe) && _pe.length > 0) window.__AGY_EXTERNAL_MODELS__ = _pe; }} '
+            f'if (Array.isArray(window.__AGY_AISTUDIO_MODELS__) && window.__AGY_AISTUDIO_MODELS__.length > 0) {{ localStorage.setItem("agy.aiStudioModels", JSON.stringify(window.__AGY_AISTUDIO_MODELS__)); }} '
+            f'else {{ var _cAi = localStorage.getItem("agy.aiStudioModels"); if (_cAi) {{ var _pa = JSON.parse(_cAi); if (Array.isArray(_pa) && _pa.length > 0) window.__AGY_AISTUDIO_MODELS__ = _pa; }} }} '
             f'var _cEnum = localStorage.getItem("agy.modelEnumMap"); '
             f'if (_cEnum) {{ try {{ window.__AGY_MODEL_ENUM_MAP__ = Object.assign(window.__AGY_MODEL_ENUM_MAP__ || {{}}, JSON.parse(_cEnum)); }} catch(e) {{}} }} '
             f'var _cWeb = localStorage.getItem("agy.webModels"); '
@@ -3037,12 +3189,13 @@ def sync_bundle_proxy_mode(
             f'        navigator.locks.request("agy-ws-keepalive-" + Math.random().toString(36).slice(2), function() {{ return new Promise(function() {{}}); }}).catch(function() {{}});\n'
             f'      }}\n'
             f'    }} catch(e) {{}}\n'
-            f'    var pUrl = window.__AGY_PROXY_URL__ || "{effective_proxy_url}";\n'
+            f'    var _syncFailCount = 0;\n'
             f'    function _syncModels() {{\n'
-            f'      if (!window.__AGY_PROXY_ACTIVE__) return;\n'
-            f'      fetch(pUrl + "/api/providers").then(function(r) {{ if (!r.ok) throw new Error(r.status); return r.json(); }}).then(function(d) {{\n'
+            f'      var pUrl = window.__AGY_PROXY_URL__ || "{effective_proxy_url}";\n'
+            f'      if (!window.__AGY_PROXY_ACTIVE__ || _syncFailCount >= 3) return;\n'
+            f'      fetch(pUrl + "/api/providers").then(function(r) {{ if (!r.ok) throw new Error(r.status); _syncFailCount = 0; return r.json(); }}).then(function(d) {{\n'
             f'        if (d && Array.isArray(d.active_models)) {{\n'
-            f'          var em = d.active_models.map(function(m) {{ return {{ label: m.display_name + " [" + m.provider_name + "]", alias: m.id }}; }});\n'
+            f'          var em = d.active_models.map(function(m) {{ return {{ label: m.display_name + " [" + m.provider_name + "]", alias: m.id, base_model_id: m.base_model_id || null, thinking_effort: m.thinking_effort || null }}; }});\n'
             f'          window.__AGY_EXTERNAL_MODELS__ = em;\n'
             f'          try {{ localStorage.setItem("agy.externalModels", JSON.stringify(em)); }} catch(e) {{}}\n'
             f'        }}\n'
@@ -3050,34 +3203,46 @@ def sync_bundle_proxy_mode(
             f'          window.__AGY_MODEL_ENUM_MAP__ = Object.assign(window.__AGY_MODEL_ENUM_MAP__ || {{}}, d.model_enum_map);\n'
             f'          try {{ localStorage.setItem("agy.modelEnumMap", JSON.stringify(window.__AGY_MODEL_ENUM_MAP__)); }} catch(e) {{}}\n'
             f'        }}\n'
-            f'      }}).catch(function() {{}});\n'
-            f'      fetch(pUrl + "/api/models").then(function(r) {{ if (!r.ok) throw new Error(r.status); return r.json(); }}).then(function(d) {{\n'
+            f'      }}).catch(function() {{ _syncFailCount++; }});\n'
+            f'      fetch(pUrl + "/api/models").then(function(r) {{ if (!r.ok) throw new Error(r.status); _syncFailCount = 0; return r.json(); }}).then(function(d) {{\n'
+            f'        if (d && d.model_enum_map) {{\n'
+            f'          window.__AGY_MODEL_ENUM_MAP__ = Object.assign(window.__AGY_MODEL_ENUM_MAP__ || {{}}, d.model_enum_map);\n'
+            f'          try {{ localStorage.setItem("agy.modelEnumMap", JSON.stringify(window.__AGY_MODEL_ENUM_MAP__)); }} catch(e) {{}}\n'
+            f'        }}\n'
             f'        if (d && d.models) {{\n'
             f'          var wm = [];\n'
+            f'          var am = [];\n'
             f'          for (var id in d.models) {{\n'
+            f'            var mi = d.models[id];\n'
             f'            if (id.startsWith("gemini-") && (id.includes("-web") || id.includes("web-")) && !id.includes("/")) {{\n'
-            f'              var mi = d.models[id];\n'
             f'              wm.push({{ label: (mi && mi.displayName) || id, alias: id }});\n'
+            f'            }} else if (id.startsWith("aistudio/") && !(mi && mi.disabled)) {{\n'
+            f'              am.push({{ label: (mi && mi.displayName) || id, alias: id, base_model_id: (mi && mi.base_model_id) || null, thinking_effort: (mi && mi.thinking_effort) || null }});\n'
             f'            }}\n'
             f'          }}\n'
             f'          if (wm.length > 0) {{\n'
             f'            window.__AGY_WEB_MODELS__ = wm;\n'
             f'            try {{ localStorage.setItem("agy.webModels", JSON.stringify(wm)); }} catch(e) {{}}\n'
             f'          }}\n'
+            f'          if (am.length > 0) {{\n'
+            f'            window.__AGY_AISTUDIO_MODELS__ = am;\n'
+            f'            try {{ localStorage.setItem("agy.aiStudioModels", JSON.stringify(am)); }} catch(e) {{}}\n'
+            f'          }}\n'
             f'        }}\n'
-            f'      }}).catch(function() {{}});\n'
+            f'      }}).catch(function() {{ _syncFailCount++; }});\n'
             f'    }}\n'
             f'    try {{\n'
             f'      var _lastSync = 0;\n'
-            f'      function _debouncedSync() {{\n'
+            f'      function _debouncedSync(resetBackoff) {{\n'
+            f'        if (resetBackoff) _syncFailCount = 0;\n'
             f'        var now = Date.now();\n'
             f'        if (now - _lastSync < 60000) return;\n'
             f'        _lastSync = now;\n'
             f'        _syncModels();\n'
             f'      }}\n'
-            f'      _debouncedSync();\n'
-            f'      window.addEventListener("focus", _debouncedSync);\n'
-            f'      setInterval(_debouncedSync, 300000);\n'
+            f'      _debouncedSync(true);\n'
+            f'      window.addEventListener("focus", function() {{ _debouncedSync(true); }});\n'
+            f'      setInterval(function() {{ _debouncedSync(false); }}, 300000);\n'
             f'    }} catch(e) {{}}\n'
             f'  }})();\n'
             f'</script>'
@@ -3316,6 +3481,13 @@ def open_browser_async(
     use_https: Optional[bool] = None,
 ):
     """Opens the specified URL in a web browser in a background daemon thread with tab spam protection and token minting."""
+    env_browser = (os.environ.get("AGY_BROWSER") or "").strip()
+    if browser_name is None and env_browser:
+        if env_browser.lower() in ("0", "false", "off", "none", "disabled", "no"):
+            logger.info("Skipping browser open: disabled via AGY_BROWSER=%s", env_browser)
+            return
+        browser_name = env_browser
+
     if not force and not can_open_browser():
         logger.info("Skipping browser open: another browser instance was opened recently (tab spam protection).")
         console.print("[dim]🌐 Browser was opened recently. Skipping auto-open to prevent tab spam.[/dim]")
@@ -3342,7 +3514,7 @@ def open_browser_async(
 
         try:
             if browser_name:
-                browser_bin = shutil.which(browser_name)
+                browser_bin = browser_name if (os.path.isfile(browser_name) and os.access(browser_name, os.X_OK)) else shutil.which(browser_name)
                 if browser_bin:
                     subprocess.Popen([browser_bin, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     return
@@ -3632,7 +3804,7 @@ def launch_antigravity_web(
     if running_standalone_details and is_port_in_use(port, host):
         cmd_str = running_standalone_details[0].get("cmd", "")
         existing_scheme = running_standalone_details[0].get("web_scheme")
-        m_ep = re.search(r"-cloud_code_endpoint=(\S+)", cmd_str)
+        m_ep = re.search(r"--?cloud_code_endpoint(?:=|\s+)(\S+)", cmd_str)
         existing_ep = m_ep.group(1).rstrip("/") if m_ep else ""
         existing_points_to_local_proxy = bool(
             existing_ep and ("127.0.0.1" in existing_ep or "localhost" in existing_ep)

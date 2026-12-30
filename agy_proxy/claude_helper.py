@@ -622,6 +622,12 @@ _PRIORITY_WEB_MODELS = [
     "gemini-4-neon-web-low",
     "gemini-4-neon-web-spark",
     "gemini-4-neon-web",
+    "gemini-helium-web-xhigh",
+    "gemini-helium-web-high",
+    "gemini-helium-web-medium",
+    "gemini-helium-web-low",
+    "gemini-helium-web-spark",
+    "gemini-helium-web",
     "gemini-4-argon-web-high",
     "gemini-4-argon-web-medium",
     "gemini-4-argon-web-low",
@@ -796,6 +802,7 @@ def build_dynamic_claude_models_bundle(
     # Deduplicate redundant Gemini Web alias keys when canonical *-web* key is already live
     for alias_id, canon_id in (
         ("gemini-4-neon-spark", "gemini-4-neon-web-spark"),
+        ("gemini-helium-spark", "gemini-helium-web-spark"),
         ("gemini-4-hydrogen-spark", "gemini-4-hydrogen-web-spark"),
         ("gemini-4-carbon-spark", "gemini-4-carbon-web-spark"),
         ("gemini-auto", "gemini-auto-web"),

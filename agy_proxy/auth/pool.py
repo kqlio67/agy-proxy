@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -600,11 +601,15 @@ class AccountPool:
                     
                     _load_sensitive_data(acc_id, item)
                     raw_key = item.get("api_key") or item.get("refresh_token") or item.get("access_token") or raw_key
+                    keys_list = item.get("api_keys") or []
+                    if not keys_list and raw_key:
+                        keys_list = [k.strip() for k in re.split(r'[\r\n,]+', str(raw_key)) if k.strip()]
                     
                     proxy_val = item.get("proxy_url") or item.get("proxy") or existing_stats.get(acc_id, {}).get("proxy_url")
                     acc = AIStudioApiKeySession(
                         account_id=acc_id,
-                        api_key=raw_key,
+                        api_key=keys_list[0] if keys_list else raw_key,
+                        api_keys=keys_list,
                         name=item.get("name"),
                         email=item.get("email"),
                         picture=item.get("picture"),
@@ -882,7 +887,8 @@ class AccountPool:
                 if acc.auth_method == "consumer" and acc.email and acc.email != "unknown@gmail.com":
                     dedup_key = ("consumer", acc.email.lower())
                 elif acc.auth_method == "api_key":
-                    raw_k = getattr(acc, "api_key", "") or acc.refresh_token or ""
+                    keys_arr = getattr(acc, "api_keys", None)
+                    raw_k = ",".join(keys_arr) if keys_arr else (getattr(acc, "api_key", "") or acc.refresh_token or "")
                     dedup_key = ("api_key", raw_k if raw_k else acc.account_id)
                 elif acc.auth_method == "gemini_web":
                     u = getattr(acc, "auth_user", 0) or 0
@@ -926,6 +932,7 @@ class AccountPool:
                     oauth_list.append(entry_dict)
                 elif acc.auth_method == "api_key":
                     raw_key = getattr(acc, "api_key", "") or acc.refresh_token or ""
+                    api_keys_arr = getattr(acc, "api_keys", None) or [raw_key]
                     entry_dict = {
                         "account_id": acc.account_id,
                         "email": acc.email,
@@ -934,10 +941,13 @@ class AccountPool:
                         "project_id": getattr(acc, "project_id", None),
                         "enabled": acc.enabled,
                         "is_primary": acc.is_primary,
+                        "api_keys": api_keys_arr,
                     }
                     if getattr(acc, "proxy_url", None):
                         entry_dict["proxy_url"] = acc.proxy_url
-                    sensitive = {"api_key": raw_key}
+                    if getattr(acc, "available_models", None):
+                        entry_dict["available_models"] = acc.available_models
+                    sensitive = {"api_key": raw_key, "api_keys": api_keys_arr}
                     _save_sensitive_data(acc.account_id, sensitive, entry_dict)
                     key_list.append(entry_dict)
                 elif acc.auth_method == "gemini_web":
@@ -1155,6 +1165,15 @@ class AccountPool:
                     clean_key = new_api_key.strip()
                     acc.api_key = clean_key
                     acc.refresh_token = clean_key
+                    if hasattr(acc, "api_keys") and isinstance(acc.api_keys, list):
+                        if acc.api_keys:
+                            acc.api_keys[0] = clean_key
+                        else:
+                            acc.api_keys.append(clean_key)
+                    if hasattr(acc, "_key_index"):
+                        acc._key_index = 0
+                    if hasattr(acc, "rate_limited_models") and isinstance(acc.rate_limited_models, dict):
+                        acc.rate_limited_models.clear()
                     if hasattr(acc, "error_message"):
                         acc.error_message = None
                 if update_proxy:
@@ -1280,6 +1299,7 @@ class AccountPool:
         active_pool = [acc for acc in active_pool if acc.is_model_supported(norm_model)]
 
         from agy_proxy.models import (
+            is_aistudio_model,
             is_argon_model,
             is_carbon_model,
             is_claude_5_5_model,
@@ -1289,73 +1309,36 @@ class AccountPool:
             is_hydrogen_model,
             is_neon_model,
         )
-        is_web = is_gemini_web_model(norm_model) or is_gemini_web_model(model)
-        is_g4_cloudcode = (not is_web) and (
+        # Strict namespace isolation:
+        #   - aistudio/*      -> ONLY Google AI Studio API Key accounts (auth_method == "api_key")
+        #   - *-web / web-*   -> ONLY Gemini Web browser sessions (auth_method == "gemini_web")
+        #   - everything else -> ONLY OAuth / CloudCode accounts (never api_key or gemini_web)
+        is_aistudio = is_aistudio_model(model) or is_aistudio_model(norm_model)
+        is_web = (not is_aistudio) and (is_gemini_web_model(norm_model) or is_gemini_web_model(model))
+        is_g4_cloudcode = (not is_aistudio) and (not is_web) and (
             is_hydrogen_model(norm_model) or is_neon_model(norm_model) or is_carbon_model(norm_model) or is_helium_model(norm_model)
         )
-        is_aistudio = str(model or "").strip().lower().startswith("aistudio/")
         if is_aistudio:
             active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "api_key"]
         elif is_web:
             active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "gemini_web"]
-        elif is_g4_cloudcode:
-            # Non-web Gemini 4 Neon/Carbon/Hydrogen models must route to CloudCode OAuth,
-            # never GeminiWeb, and only to api_key if no OAuth accounts exist or explicitly supported.
-            oauth_g4 = [
+        else:
+            active_pool = [
                 acc for acc in active_pool
                 if getattr(acc, "auth_method", "") not in ("gemini_web", "api_key")
             ]
-            explicit_api_key_g4 = [
-                acc for acc in active_pool
-                if getattr(acc, "auth_method", "") == "api_key"
-                and getattr(acc, "available_models", None)
-                and norm_model in acc.available_models
-                and not bool(acc.available_models[norm_model].get("disabled", False))
-            ]
-            non_web_g4 = oauth_g4 + explicit_api_key_g4
-            if not non_web_g4:
-                non_web_g4 = [
-                    acc for acc in active_pool
-                    if getattr(acc, "auth_method", "") != "gemini_web"
-                ]
-            if non_web_g4:
+            if is_g4_cloudcode and active_pool:
                 confirmed_g4 = [
-                    acc for acc in non_web_g4
-                    if getattr(acc, "auth_method", "") not in ("gemini_web", "api_key")
-                    and (
+                    acc for acc in active_pool
+                    if (
                         getattr(acc, "available_models", None)
                         and norm_model in acc.available_models
                         and not bool(acc.available_models[norm_model].get("disabled", False))
                     )
                 ]
                 if confirmed_g4:
-                    unconfirmed_g4 = [acc for acc in non_web_g4 if acc not in confirmed_g4]
+                    unconfirmed_g4 = [acc for acc in active_pool if acc not in confirmed_g4]
                     active_pool = confirmed_g4 + unconfirmed_g4
-                else:
-                    active_pool = non_web_g4
-            else:
-                has_enabled_non_web = any(
-                    acc.enabled
-                    and getattr(acc, "auth_method", "") != "gemini_web"
-                    and (
-                        getattr(acc, "auth_method", "") == "api_key"
-                        or (
-                            norm_model not in (getattr(acc, "unsupported_models", None) or ())
-                            and model not in (getattr(acc, "unsupported_models", None) or ())
-                        )
-                    )
-                    for acc in self.accounts.values()
-                )
-                if has_enabled_non_web:
-                    active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") != "gemini_web"]
-        elif is_argon_model(norm_model):
-            # Retired non-web gemini-4-argon* must not silently hijack to GeminiWeb when OAuth/API-key accounts exist
-            has_enabled_non_web = any(
-                acc.enabled and getattr(acc, "auth_method", "") != "gemini_web"
-                for acc in self.accounts.values()
-            )
-            if has_enabled_non_web:
-                active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") != "gemini_web"]
 
         # For Claude 5.5 models: prioritize confirmed accounts first, or auto-fallback to 4.6
         is_c55 = is_claude_5_5_model(norm_model)
@@ -1378,11 +1361,16 @@ class AccountPool:
                 active_pool = confirmed + unconfirmed
 
         if not active_pool:
-            if allow_auto_routing:
+            if allow_auto_routing and not is_aistudio and not is_web:
                 from agy_proxy.models import is_claude_4_6_model, get_claude_5_5_upgrade_model, is_argon_model, get_argon_fallback_model
                 if is_claude_4_6_model(norm_model):
                     upgrade_m = get_claude_5_5_upgrade_model(norm_model)
-                    c55_pool = [a for a in self.accounts.values() if a.enabled and a.is_model_supported(upgrade_m)]
+                    c55_pool = [
+                        a for a in self.accounts.values()
+                        if a.enabled
+                        and getattr(a, "auth_method", "") not in ("api_key", "gemini_web")
+                        and a.is_model_supported(upgrade_m)
+                    ]
                     if c55_pool:
                         logger.warning(
                             "[Model Upgrade] Claude 4.6 (%s) is not supported on available accounts. Auto-routing to account with Claude 5.5 (%s) to avoid interruption.",
@@ -1395,16 +1383,27 @@ class AccountPool:
                             preferred_account_id=preferred_account_id,
                             allow_auto_routing=False,
                         )
-                if is_argon_model(norm_model) and not is_gemini_web_model(norm_model):
+                if is_argon_model(norm_model):
                     raise RuntimeError(
                         f"Model '{norm_model}' is supported in Google CloudCode API, but is not included in the subscription tier of your active accounts. Please connect an account with Argon access or select a Gemini 3.8 / Web model."
                     )
 
+            if is_aistudio:
+                raise RuntimeError(
+                    f"No enabled Google AI Studio API Key accounts available for '{model}'. Add or enable an AI Studio Key in the Dashboard."
+                )
+            if is_web:
+                raise RuntimeError(
+                    f"No enabled Gemini Web session accounts available for '{norm_model}'. Connect a Gemini Web session in the Dashboard."
+                )
             is_3p = is_3p_model(norm_model)
             if is_3p:
                 raise RuntimeError("No active Google OAuth accounts available for Claude / 3P models.")
             else:
-                raise RuntimeError(f"No active accounts in pool support model {norm_model}.")
+                raise RuntimeError(
+                    f"No active Google OAuth accounts in pool support model '{norm_model}'. "
+                    f"(AI Studio Keys and Gemini Web sessions are isolated — use 'aistudio/{norm_model}' for AI Studio Keys or '*-web' for Gemini Web.)"
+                )
 
         # Available candidates: accounts that are neither rate-limited nor quota-exhausted for the requested model
         available = [
@@ -1412,13 +1411,15 @@ class AccountPool:
             if not acc.is_rate_limited(norm_model) and not acc.is_quota_exhausted(norm_model)
         ]
         if not available:
-            if allow_auto_routing:
+            if allow_auto_routing and not is_aistudio and not is_web:
                 from agy_proxy.models import is_claude_4_6_model, is_claude_5_5_model, get_claude_5_5_upgrade_model, get_claude_fallback_model, is_argon_model, get_argon_fallback_model
                 if is_claude_4_6_model(norm_model):
                     upgrade_m = get_claude_5_5_upgrade_model(norm_model)
                     c55_pool = [
                         a for a in self.accounts.values()
-                        if a.enabled and a.is_model_supported(upgrade_m)
+                        if a.enabled
+                        and getattr(a, "auth_method", "") not in ("api_key", "gemini_web")
+                        and a.is_model_supported(upgrade_m)
                         and not a.is_rate_limited(upgrade_m) and not a.is_quota_exhausted(upgrade_m)
                     ]
                     if c55_pool:
@@ -1437,7 +1438,12 @@ class AccountPool:
                     fallback_m = get_claude_fallback_model(norm_model)
                     c46_pool = [
                         a for a in self.accounts.values()
-                        if a.enabled and a.is_model_supported(fallback_m)
+                        if a.enabled
+                        and getattr(a, "auth_method", "") not in ("api_key", "gemini_web")
+                        and a.is_model_supported(fallback_m)
+                        and isinstance(getattr(a, "available_models", None), dict)
+                        and fallback_m in a.available_models
+                        and not bool(a.available_models[fallback_m].get("disabled", False))
                         and not a.is_rate_limited(fallback_m) and not a.is_quota_exhausted(fallback_m)
                     ]
                     if c46_pool:
@@ -1452,11 +1458,13 @@ class AccountPool:
                             preferred_account_id=preferred_account_id,
                             allow_auto_routing=False,
                         )
-                if "pro" in norm_model and not is_gemini_web_model(norm_model):
+                if "pro" in norm_model:
                     fallback_m = "gemini-4-hydrogen-high"
                     fb_pool = [
                         a for a in self.accounts.values()
-                        if a.enabled and a.is_model_supported(fallback_m)
+                        if a.enabled
+                        and getattr(a, "auth_method", "") not in ("api_key", "gemini_web")
+                        and a.is_model_supported(fallback_m)
                         and not a.is_rate_limited(fallback_m) and not a.is_quota_exhausted(fallback_m)
                     ]
                     if fb_pool:
@@ -1475,7 +1483,9 @@ class AccountPool:
                     fallback_m = get_argon_fallback_model(norm_model) or "gemini-4-hydrogen-high"
                     fb_pool = [
                         a for a in self.accounts.values()
-                        if a.enabled and a.is_model_supported(fallback_m)
+                        if a.enabled
+                        and getattr(a, "auth_method", "") not in ("api_key", "gemini_web")
+                        and a.is_model_supported(fallback_m)
                         and not a.is_rate_limited(fallback_m) and not a.is_quota_exhausted(fallback_m)
                     ]
                     if fb_pool:
@@ -1495,18 +1505,11 @@ class AccountPool:
             available = not_rate_limited if not_rate_limited else list(active_pool)
 
         if is_aistudio:
-            # Explicit Google AI Studio model request (aistudio/<model>): only route to enabled API key accounts
-            active_pool = [acc for acc in active_pool if getattr(acc, "auth_method", "") == "api_key"]
-            available = [acc for acc in available if getattr(acc, "auth_method", "") == "api_key"]
-            if not available and active_pool:
-                available = list(active_pool)
-            auth_priority = {"api_key": 0, "consumer": 1, "gemini_web": 2}
+            auth_priority = {"api_key": 0}
         elif is_web:
-            # For Gemini Web models, gemini_web browser session is the native engine
-            auth_priority = {"gemini_web": 0, "consumer": 1, "api_key": 2}
+            auth_priority = {"gemini_web": 0}
         else:
-            # Prioritize full API accounts (consumer OAuth, API key) over reverse-engineered browser sessions (gemini_web)
-            auth_priority = {"consumer": 0, "api_key": 1, "gemini_web": 2}
+            auth_priority = {"consumer": 0, "workforce": 0, "service_account": 0}
 
         # If preferred sticky account is valid and healthy in available pool, place it FIRST
         # Guard: a pinned gemini_web or api_key account must not hijack standard non-web API models when OAuth accounts are healthy
@@ -1573,19 +1576,100 @@ class AccountPool:
     async def get_pool_models(self, include_disabled: bool = False) -> dict[str, Any]:
         """
         Aggregates models, calculating pool-wide availability and per-account quotas across active accounts.
-        If include_disabled is False, only models with at least one active/enabled account are returned.
+        Strictly isolates namespaces so OAuth Accounts, Google AI Studio Keys (aistudio/*), and
+        Gemini Web sessions never merge into the same model entry.
+        AI Studio thinking-capable models automatically expand into -low, -medium, -high, -xhigh (and -off for flash/lite).
         """
+        from agy_proxy.models import (
+            EXACT_MODEL_METADATA,
+            get_aistudio_thinking_suffixes,
+            is_thinking_capable_aistudio_model,
+        )
+
         combined_models: dict[str, Any] = {}
+        effort_labels = {
+            "low": "Low",
+            "medium": "Medium",
+            "high": "High",
+            "xhigh": "XHigh",
+            "minimal": "Minimal",
+            "off": "No Thinking",
+        }
 
         # Target accounts: only enabled accounts unless explicitly asked
         active_accounts = [acc for acc in self.accounts.values() if acc.enabled]
         target_accounts = active_accounts if not include_disabled else list(self.accounts.values())
+
+        def _register_entry(
+            emit_id: str,
+            disp: str,
+            max_tok: int,
+            is_disabled: bool,
+            tag_title: str,
+            source: str,
+            auth_method_tag: str,
+            acc: AccountSession,
+            quota_model_id: str,
+            thinking_effort: str | None = None,
+            base_model_id: str | None = None,
+        ) -> None:
+            if emit_id not in combined_models:
+                entry: dict[str, Any] = {
+                    "displayName": disp,
+                    "maxTokens": max_tok,
+                    "disabled": is_disabled,
+                    "status": "unavailable" if is_disabled else "available",
+                    "tagTitle": tag_title,
+                    "source": source,
+                    "auth_method": auth_method_tag,
+                    "quotaInfo": {},
+                    "accounts": {},
+                    "available_accounts": 0,
+                    "total_accounts": 0,
+                    "pool_remaining_fraction": 0.0,
+                }
+                if thinking_effort is not None:
+                    entry["thinking_effort"] = thinking_effort
+                if base_model_id is not None:
+                    entry["base_model_id"] = base_model_id
+                combined_models[emit_id] = entry
+
+            combined_models[emit_id]["total_accounts"] += 1
+
+            q_data = acc.get_model_quota(quota_model_id)
+            rem = q_data["remainingFraction"]
+            reset_time = q_data["resetTime"]
+
+            combined_models[emit_id]["accounts"][acc.email or acc.account_id] = {
+                "remainingFraction": rem,
+                "resetTime": reset_time,
+                "is_rate_limited": acc.is_rate_limited(quota_model_id) or rem <= 0.001,
+                "enabled": acc.enabled,
+                "auth_method": auth_method_tag,
+                "source": source,
+            }
+
+            if rem > 0.001 and not acc.is_rate_limited(quota_model_id) and not is_disabled:
+                combined_models[emit_id]["available_accounts"] += 1
+
+            if rem > combined_models[emit_id]["pool_remaining_fraction"]:
+                combined_models[emit_id]["pool_remaining_fraction"] = rem
+                combined_models[emit_id]["quotaInfo"] = {
+                    "remainingFraction": max(rem, 0.05) if rem > 0 else 0.05,
+                    "resetTime": reset_time,
+                }
+            elif not combined_models[emit_id]["quotaInfo"].get("resetTime") and reset_time:
+                combined_models[emit_id]["quotaInfo"]["resetTime"] = reset_time
 
         for acc in target_accounts:
             try:
                 models = acc.available_models or await acc.fetch_models()
             except Exception:
                 models = acc.available_models or {}
+
+            acc_auth = getattr(acc, "auth_method", "consumer")
+            is_api_key_acc = acc_auth == "api_key"
+            is_web_acc = acc_auth == "gemini_web"
 
             for m_id, info in models.items():
                 is_disabled = (
@@ -1602,61 +1686,99 @@ class AccountPool:
                     continue
 
                 canonical_id = m_id[:-9] if m_id.endswith("-disabled") else m_id
+                meta = EXACT_MODEL_METADATA.get(canonical_id, {})
+                disp = meta.get("displayName") or info.get("displayName") or info.get("display_name") or canonical_id
+                # Clean up Google's mislabeled models if any
+                if canonical_id == "gemini-2.5-flash" and "3.5" in str(disp):
+                    disp = "Gemini 2.5 Flash"
+                elif canonical_id == "gemini-2.5-flash-thinking" and "3.5" in str(disp):
+                    disp = "Gemini 2.5 Flash (Thinking)"
+                elif canonical_id == "gemini-3-flash-agent" and "3.5" in str(disp):
+                    disp = "Gemini 3 Flash Agent"
+                elif canonical_id == "gemini-pro-agent" and "3.1" in str(disp):
+                    disp = "Gemini Pro Agent"
 
-                if canonical_id not in combined_models:
-                    from agy_proxy.models import EXACT_MODEL_METADATA
-                    meta = EXACT_MODEL_METADATA.get(canonical_id, {})
-                    disp = meta.get("displayName") or info.get("displayName") or info.get("display_name") or canonical_id
-                    # Clean up Google's mislabeled models if any
-                    if canonical_id == "gemini-2.5-flash" and "3.5" in str(disp):
-                        disp = "Gemini 2.5 Flash"
-                    elif canonical_id == "gemini-2.5-flash-thinking" and "3.5" in str(disp):
-                        disp = "Gemini 2.5 Flash (Thinking)"
-                    elif canonical_id == "gemini-3-flash-agent" and "3.5" in str(disp):
-                        disp = "Gemini 3 Flash Agent"
-                    elif canonical_id == "gemini-pro-agent" and "3.1" in str(disp):
-                        disp = "Gemini Pro Agent"
+                max_tok = meta.get("maxTokens") or info.get("maxTokens", 0)
+                tag_title = info.get("tagTitle", "Unavailable" if "carbon" in canonical_id else "")
 
-                    max_tok = meta.get("maxTokens") or info.get("maxTokens", 0)
-
-                    combined_models[canonical_id] = {
-                        "displayName": disp,
-                        "maxTokens": max_tok,
-                        "disabled": is_disabled,
-                        "status": "unavailable" if is_disabled else "available",
-                        "tagTitle": info.get("tagTitle", "Unavailable" if "carbon" in canonical_id else ""),
-                        "quotaInfo": {},
-                        "accounts": {},
-                        "available_accounts": 0,
-                        "total_accounts": 0,
-                        "pool_remaining_fraction": 0.0,
-                    }
-
-                combined_models[canonical_id]["total_accounts"] += 1
-
-                # Real calculated quota from get_model_quota
-                q_data = acc.get_model_quota(m_id)
-                rem = q_data["remainingFraction"]
-                reset_time = q_data["resetTime"]
-
-                combined_models[canonical_id]["accounts"][acc.email or acc.account_id] = {
-                    "remainingFraction": rem,
-                    "resetTime": reset_time,
-                    "is_rate_limited": acc.is_rate_limited(m_id) or rem <= 0.001,
-                    "enabled": acc.enabled,
-                }
-
-                if rem > 0.001 and not acc.is_rate_limited(m_id) and not is_disabled:
-                    combined_models[canonical_id]["available_accounts"] += 1
-
-                if rem > combined_models[canonical_id]["pool_remaining_fraction"]:
-                    combined_models[canonical_id]["pool_remaining_fraction"] = rem
-                    combined_models[canonical_id]["quotaInfo"] = {
-                        "remainingFraction": max(rem, 0.05) if rem > 0 else 0.05,
-                        "resetTime": reset_time,
-                    }
-                elif not combined_models[canonical_id]["quotaInfo"].get("resetTime") and reset_time:
-                    combined_models[canonical_id]["quotaInfo"]["resetTime"] = reset_time
+                if is_api_key_acc:
+                    raw_id = canonical_id
+                    if raw_id.lower().startswith("models/"):
+                        raw_id = raw_id[len("models/"):]
+                    if raw_id.lower().startswith("aistudio/"):
+                        raw_id = raw_id[len("aistudio/"):]
+                    explicit_think = info.get("supports_thinking") if isinstance(info, dict) else None
+                    should_expand = (explicit_think is True) or (
+                        explicit_think is None and is_thinking_capable_aistudio_model(raw_id)
+                    )
+                    custom_suffixes = info.get("thinking_suffixes") if isinstance(info, dict) else None
+                    suffixes = (
+                        tuple(s for s in custom_suffixes if isinstance(s, str) and s.strip())
+                        if isinstance(custom_suffixes, list) and custom_suffixes
+                        else get_aistudio_thinking_suffixes(raw_id)
+                    )
+                    base_emit_id = f"aistudio/{raw_id}"
+                    base_disp = disp if "(AI Studio)" in str(disp) else f"{disp} (AI Studio)"
+                    _register_entry(
+                        emit_id=base_emit_id,
+                        disp=base_disp,
+                        max_tok=max_tok,
+                        is_disabled=is_disabled,
+                        tag_title=tag_title or "AI Studio",
+                        source="aistudio",
+                        auth_method_tag="api_key",
+                        acc=acc,
+                        quota_model_id=m_id,
+                    )
+                    combined_models[base_emit_id]["supports_thinking"] = bool(should_expand)
+                    if should_expand:
+                        for effort in suffixes:
+                            lbl = effort_labels.get(effort, effort.title())
+                            v_id = f"{base_emit_id}-{effort}"
+                            if effort == "off":
+                                v_disp = f"{disp} — No Thinking (AI Studio)"
+                                v_tag = "No Thinking"
+                            else:
+                                v_disp = f"{disp} — Thinking {lbl} (AI Studio)"
+                                v_tag = f"Thinking {lbl}"
+                            _register_entry(
+                                emit_id=v_id,
+                                disp=v_disp,
+                                max_tok=max_tok,
+                                is_disabled=is_disabled,
+                                tag_title=v_tag,
+                                source="aistudio",
+                                auth_method_tag="api_key",
+                                acc=acc,
+                                quota_model_id=m_id,
+                                thinking_effort=effort,
+                                base_model_id=base_emit_id,
+                            )
+                            combined_models[v_id]["supports_thinking"] = True
+                elif is_web_acc:
+                    _register_entry(
+                        emit_id=canonical_id,
+                        disp=disp,
+                        max_tok=max_tok,
+                        is_disabled=is_disabled,
+                        tag_title=tag_title or "Web",
+                        source="gemini_web",
+                        auth_method_tag="gemini_web",
+                        acc=acc,
+                        quota_model_id=m_id,
+                    )
+                else:
+                    _register_entry(
+                        emit_id=canonical_id,
+                        disp=disp,
+                        max_tok=max_tok,
+                        is_disabled=is_disabled,
+                        tag_title=tag_title,
+                        source="oauth",
+                        auth_method_tag="consumer",
+                        acc=acc,
+                        quota_model_id=m_id,
+                    )
 
         # Ensure that models with active accounts never expose a 0 remainingFraction to prevent IDE/Web UI send locks
         for m_id, m_dict in combined_models.items():
@@ -1997,18 +2119,23 @@ class AccountPool:
             return acc
 
     async def add_api_key_account(self, api_key: str, name: str | None = None, proxy_url: str | None = None) -> AccountSession:
-        """Adds a Google AI Studio / Gemini API Key to the pool."""
-        key_clean = api_key.strip()
-        if not key_clean:
+        """Adds one or multiple Google AI Studio / Gemini API Keys to the pool (supports comma/newline separation for multiple keys)."""
+        import re
+        keys_list = [k.strip() for k in re.split(r'[\r\n,]+', str(api_key)) if k.strip()]
+        if not keys_list:
             raise ValueError("API Key cannot be empty.")
 
+        # If multiple keys are provided, we can either add them as a multi-key session or separate accounts.
+        # Allowing multi-key per account or separate accounts: let's support multi-key rotation within the session AND adding them cleanly.
+        key_clean = keys_list[0] if len(keys_list) == 1 else ",".join(keys_list)
+
         acc_id = f"key_{hashlib.sha256(key_clean.encode()).hexdigest()[:8]}"
-        display_name = name.strip() if (name and name.strip()) else "Gemini API Key"
-        masked_key = f"{key_clean[:6]}...{key_clean[-4:]}" if len(key_clean) > 10 else "api_key"
+        display_name = name.strip() if (name and name.strip()) else ("Gemini API Keys" if len(keys_list) > 1 else "Gemini API Key")
+        masked_key = f"{keys_list[0][:6]}...{keys_list[0][-4:]}" if len(keys_list[0]) > 10 else "api_key"
 
         acc = AIStudioApiKeySession(
             account_id=acc_id,
-            api_key=key_clean,
+            api_keys=keys_list,
             name=display_name,
             is_primary=len(self.accounts) == 0,
             on_token_refreshed=self.save_accounts,
@@ -2017,7 +2144,7 @@ class AccountPool:
 
         self.accounts[acc_id] = acc
         self.save_accounts()
-        logger.info("Successfully added API key account %s (%s) to pool!", acc_id, masked_key)
+        logger.info("Successfully added API key account %s (%d key(s), primary: %s) to pool!", acc_id, len(keys_list), masked_key)
         return acc
 
     async def add_gemini_web_account(
