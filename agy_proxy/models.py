@@ -2300,6 +2300,12 @@ def apply_aistudio_thinking_config(
                 tc.setdefault("includeThoughts", True)
                 tc.setdefault("thinkingLevel", "HIGH")
 
+    # Gemini Developer API rejects thinkingBudget together with thinkingLevel (400)
+    if isinstance(gen_cfg, dict) and isinstance(gen_cfg.get("thinkingConfig"), dict):
+        _tc = gen_cfg["thinkingConfig"]
+        if _tc.get("thinkingLevel") and "thinkingBudget" in _tc:
+            _tc.pop("thinkingBudget", None)
+
     # Resolve live guard settings from dashboard routing config
     rs = routing_settings
     if rs is None:

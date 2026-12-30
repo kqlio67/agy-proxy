@@ -205,6 +205,9 @@ class CloudCodeClient:
             for cand in ("gemini-helium", "gemini-4-helium"):
                 if cand in available_models:
                     return cand
+            # Not in the (possibly stale/partial) model list: still send it as-is
+            # instead of silently falling back to an unrelated model.
+            return "gemini-4-helium" if "4-helium" in base else "gemini-helium"
         if "hydrogen" in base and "gemini-4-hydrogen" in available_models:
             return "gemini-4-hydrogen"
         if "neon" in base and "gemini-4-neon" in available_models:
