@@ -762,10 +762,24 @@ def _get_stream_read_timeout(is_deep: bool = False) -> float:
     return default_t
 
 
+def _get_stream_write_timeout() -> float:
+    """Returns socket write timeout (seconds) for sending large upstream request bodies."""
+    raw = os.environ.get("AGY_STREAM_WRITE_TIMEOUT", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return 120.0
+
+
 def _build_stream_timeout(is_deep: bool = False) -> httpx.Timeout:
     """Builds bounded HTTPX timeout for streaming upstream generation requests."""
     read_t = _get_stream_read_timeout(is_deep=is_deep)
-    return httpx.Timeout(read_t, connect=12.0, read=read_t, write=30.0, pool=15.0)
+    write_t = _get_stream_write_timeout()
+    return httpx.Timeout(read_t, connect=12.0, read=read_t, write=write_t, pool=15.0)
 
 
 async def _detach_pool_http_clients(pool_obj: Any, exclude_account_id: str | None = None) -> None:
@@ -841,6 +855,11 @@ def _mark_expected_stream_abort(exc: BaseException) -> None:
         pass
 
 
+import builtins as _builtins
+
+_BASE_EXCEPTION_GROUP = getattr(_builtins, "BaseExceptionGroup", None)
+
+
 def _is_expected_stream_abort(exc: BaseException | None, _seen: set[int] | None = None) -> bool:
     """Recursively checks whether an exception represents a tagged mid-stream transport abort."""
     if exc is None:
@@ -853,7 +872,7 @@ def _is_expected_stream_abort(exc: BaseException | None, _seen: set[int] | None 
     _seen.add(exc_id)
     if getattr(exc, "_agy_stream_aborted", False):
         return True
-    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+    if _BASE_EXCEPTION_GROUP is not None and isinstance(exc, _BASE_EXCEPTION_GROUP) and exc.exceptions:
         if all(_is_expected_stream_abort(sub, _seen) for sub in exc.exceptions):
             return True
     if _is_expected_stream_abort(exc.__cause__, _seen):

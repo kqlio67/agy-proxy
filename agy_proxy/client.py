@@ -113,12 +113,25 @@ def _get_default_stream_read_timeout() -> float:
     return 60.0
 
 
+def _get_default_stream_write_timeout() -> float:
+    raw = os.environ.get("AGY_STREAM_WRITE_TIMEOUT", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return 120.0
+
+
 _DEFAULT_READ_TIMEOUT = _get_default_stream_read_timeout()
+_DEFAULT_WRITE_TIMEOUT = _get_default_stream_write_timeout()
 DEFAULT_STREAM_TIMEOUT = httpx.Timeout(
     timeout=_DEFAULT_READ_TIMEOUT,
     connect=12.0,
     read=_DEFAULT_READ_TIMEOUT,
-    write=30.0,
+    write=_DEFAULT_WRITE_TIMEOUT,
     pool=15.0,
 )
 

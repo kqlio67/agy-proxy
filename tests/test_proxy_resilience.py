@@ -604,9 +604,11 @@ def test_sse_mid_stream_read_error_marks_abort_and_suppressed_by_uvicorn_filter(
         wrapper = RuntimeError("wrapped")
         wrapper.__cause__ = err
         assert log_filter.filter(_make_exc_record(wrapper)) is False
-        # Wrapped in BaseExceptionGroup
-        eg = ExceptionGroup("eg", [err])
-        assert log_filter.filter(_make_exc_record(eg)) is False
+        # Wrapped in BaseExceptionGroup (Python 3.11+)
+        import sys as _sys
+        if _sys.version_info >= (3, 11):
+            eg = ExceptionGroup("eg", [err])
+            assert log_filter.filter(_make_exc_record(eg)) is False
 
         # Unmarked ReadError must NOT be suppressed
         unmarked = httpx.ReadError("")

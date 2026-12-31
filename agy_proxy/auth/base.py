@@ -146,7 +146,7 @@ class BaseAccountSession:
                 socket_options=build_tcp_keepalive_socket_options(),
             )
             self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout=60.0, connect=12.0, read=60.0, write=30.0, pool=15.0),
+                timeout=httpx.Timeout(timeout=60.0, connect=12.0, read=60.0, write=120.0, pool=15.0),
                 transport=transport,
             )
             self._http_client_loop = current_loop
